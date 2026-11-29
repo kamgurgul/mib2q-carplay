@@ -80,7 +80,6 @@ public class BAPBridge {
     private static final String ROUTE_TEXT_PENDING = "\u2026";
     private static final String ROUTE_SIGN_OPEN = "\u2039";
     private static final String ROUTE_SIGN_CLOSE = "\u203A";
-    private static final String ROUTE_TURN_PREFIX = "\u25CF "; // filled circle + space
     /* U+25CC DOTTED CIRCLE, not a combining mark or an emoji sequence.
      * Present in VC's supplementary fonts; on-unit fallback still needs testing. */
     private static final String ROUTE_TIME_PREFIX = "\u25CC ";
@@ -1485,7 +1484,7 @@ public class BAPBridge {
             positionSuffix = ROUTE_SIGN_CLOSE;
         } else if (turnTo.length() > 0) {
             latchedPositionText = turnTo;
-            positionPrefix = ROUTE_TURN_PREFIX;
+            positionPrefix = ManeuverPresentation.resolve(s, true).textMarker() + " ";
         } else {
             latchedPositionText = normalizeRouteText(s.currentRoad);
         }

@@ -59,6 +59,13 @@ tests but have not been driven yet.
 
 ## Changed
 
+- **CarPlay route text: a turn arrow instead of the circle before the next road.** The Virtual
+  Cockpit text line showed a filled circle before the next road's name. It now shows the
+  maneuver's direction (U+2190 to U+2199; U-turns use the down arrow, as the VC font table has no
+  U-turn glyph). Roundabouts, arrival, follow road and unresolved maneuvers keep the circle. Text
+  with exit information (in angle quotes) is unchanged. Car-tested on an Audi Q5 (reported
+  2026-11-29): the arrows in every direction, the U-turn arrow and the roundabout circle
+  displayed correctly.
 - **Android Auto cluster key frame on demand is on by default** (issue
   [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). Every switch between Android Auto
   and the MMI's own screens restarts gal's main-screen decoder, so the cockpit map's decoder steps

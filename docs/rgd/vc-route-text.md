@@ -31,13 +31,17 @@ the VC's distance/arrival block).
 
 | View | Phase 0 (default) | Phase 1 (after roller OK) |
 |---|---|---|
-| Fullscreen | `‹exit/signpost›`, else `● next road`, else current road | `◌ 10:42 \| 37 min` (`1 h 05 min` over an hour) |
+| Fullscreen | `‹exit/signpost›`, else `‹arrow› next road`, else current road | `◌ 10:42 \| 37 min` (`1 h 05 min` over an hour) |
 | Smallscreen | same as fullscreen | `◌ 37 min` (arrival clock if no remaining time) |
 
 - **Input priority** - `mExitInfo` (signpost, wrapped in U+2039/U+203A) -> `mAfterRoad` (last `:`-part)
   -> `mName` -> `currentRoad` (no prefix), after whitespace normalisation.
-- **Prefixes** - U+25CF + space before the next road; U+25CC DOTTED CIRCLE + space before time. The
-  decorations are budgeted on **every** fragment.
+- **Prefixes** - a maneuver marker + space before the next road (`ManeuverPresentation.textMarker`):
+  U+2190..U+2199 for turns, keeps and lane changes, U+2193 for U-turns, and U+25CF for roundabouts,
+  arrival, follow road and anything unresolved. The arrows are in the `vc-text.bin` glyph table.
+  Car-tested on an Audi Q5 (reported 2026-11-29): the arrows, the U-turn arrow and the roundabout
+  circle displayed correctly. U+25CC DOTTED CIRCLE + space before time. The decorations are
+  budgeted on **every** fragment.
 - **Never `""`** - with no text and no estimate, active RGI publishes `…` (U+2026); an empty string makes
   the VC show its native placeholder.
 - **Phase 1 returns by itself** - `RouteGuidance` arms a 20 s hold (`INFO_TIME_HOLD_MS`) after the
