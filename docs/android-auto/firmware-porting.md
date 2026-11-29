@@ -30,6 +30,7 @@ another try without a reboot.
 | `MHI2Q_ER_AUG22_P5152` MU1329 | identical to MU0918 (gal `a659a955…` differs) | built in from the unit's files (`P5152`), validated on the car (Audi A5 F5) |
 | `MHI2Q_US_AUG22_P5087` MU1316 | identical to MU0918 (gal `cd00d89d…` differs, at P5152's two addresses) | runs as `P5152`, pinned by those addresses; validated on the car ([#34](https://github.com/kamgurgul/mib2q-carplay/issues/34) RS5, [#41](https://github.com/kamgurgul/mib2q-carplay/issues/41) S5, [#43](https://github.com/kamgurgul/mib2q-carplay/issues/43) Q7) |
 | `MHI2Q_KR_AUG22_P1201` MU1201 | identical to MU0918 (gal `e35627a0…` differs) | built in from the unit's files (`P1201`, [issue #33](https://github.com/kamgurgul/mib2q-carplay/issues/33)); car test pending |
+| `MHI2Q_JP_AUG22_P1017` MU1017 | identical to MU0918 (gal `4ec25b5b…` differs) | built in from the unit's files (`MU1017`, [issue #74](https://github.com/kamgurgul/mib2q-carplay/issues/74)); validated on the car by the reporter (Audi S4 B9) |
 
 ## 1. Get the files and the fingerprint
 

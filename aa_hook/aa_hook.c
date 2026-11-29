@@ -97,6 +97,11 @@ static const struct aa_profile profiles[] = {
      * P5152's 10757182, read from the unit). */
     { "P1201", 0xe4928, 0x102b90, 0x102af0, 0xfafc4, 0xec748, 0xfa978, 0xec294,
       0x259598, 0x252b40 },
+    /* MHI2Q_JP_AUG22_P1017 MU1017 (issue #74): libautoreceiver.so byte-identical to MU0918 as
+     * well; gal is another build (sha256 4ec25b5b..., read from the unit). Validated on the
+     * car by the reporter (Audi S4 B9, Google Maps cluster map with route guidance). */
+    { "MU1017", 0xe4928, 0x102b90, 0x102af0, 0xfafc4, 0xec748, 0xfa978, 0xec294,
+      0x2595a0, 0x252b48 },
 };
 
 /* ---- state -------------------------------------------------------------------------- */
