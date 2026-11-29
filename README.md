@@ -77,7 +77,7 @@ CarPlay or Android Auto automatically.
   that the car draws the turn card, so the app leaves its own off the cluster map and only the
   car's arrow remains (from 1.6; in 1.5 an opt-in switch). Tested on the car; the steering-wheel roller
   does not zoom the Android Auto map (Android Auto has no zoom command for it). The cluster
-  map needs a known `libautoreceiver.so` (the MU0918 one, shared by MU1329, MU1201 and MU1316);
+  map needs a known `libautoreceiver.so` (the MU0918 one, shared by MU1329, MU1201, MU1316 and MU1017);
   untested `gal` builds run with a crash guard ([firmware-porting](docs/android-auto/firmware-porting.md)). See
   [`docs/android-auto/overview.md`](docs/android-auto/overview.md).
   The updated hook and Java patch also bridge final destination, remaining trip distance and

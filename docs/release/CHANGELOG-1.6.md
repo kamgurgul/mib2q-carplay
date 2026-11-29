@@ -144,6 +144,13 @@ tests but have not been driven yet.
   how to catch a problem that only happens at power-on: persistent *Verbose logging ON*, start
   with the phone connected, save after the problem and again after the restart.
 
+- **Android Auto cluster map on Japanese firmware `MHI2Q_JP_AUG22_P1017` (MU1017, issue
+  [#74](https://github.com/kamgurgul/mib2q-carplay/issues/74)).** The unit's
+  `libautoreceiver.so` is byte-identical to the MU0918 one; its `gal` is another build. The
+  hook gets a built-in receiver profile `MU1017`, and `scripts/aa_receiver_profile.py` reports
+  that `gal` as "nothing to port". `aa_cluster_hook.log`: `init enabled profile=MU1017
+  gal=pinned`. Validated on the car by the reporter (Audi S4 B9).
+
 ## Tests
 
 - `tests/GatedPhoneCommTest.java` (in `scripts/test_java_transports.sh`): EVT_TEL_COMM frames
