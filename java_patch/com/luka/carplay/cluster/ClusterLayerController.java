@@ -69,6 +69,16 @@ public final class ClusterLayerController {
     private static volatile ViewportListener viewportListener;
     /* Last VC layout sent to the AltScreen hook (CMD_ALT_ZONE), -1 = none this video session. */
     private static int lastZoneSent = -1;
+    /* GEM "Try to fix map centering" (experimental, issue #68): a marker file. A VIEW press
+     * centres a map that stayed off-centre since connect, and all the phone gets from it is a
+     * real ViewArea change and the change back. With the marker, the same pair goes out
+     * shortly after the cluster video appears. Checked each time the video appears. */
+    static String viewBounceFile = "/mnt/app/carplay_map_recenter";
+    private static final long VIEW_BOUNCE_DELAY_MS = 1000;
+    /* Between the two changes; VIEW presses that worked were 310 to 850 ms apart. */
+    private static final long VIEW_BOUNCE_GAP_MS = 700;
+    /* Guarded by APPLY_LOCK. Every other view change or video stop cancels a pending bounce. */
+    private static int viewBounceGeneration;
 
     public interface ViewportListener {
         void onManeuverViewportChanged();
@@ -453,10 +463,13 @@ public final class ClusterLayerController {
     private static void sendAltViewArea(boolean videoActive, boolean popup, boolean shiftedSmallMap) {
         if (!videoActive) {
             lastZoneSent = -1;
+            viewBounceGeneration++;
             return;
         }
         int zone = altZone(popup, shiftedSmallMap);
         if (zone == lastZoneSent) return;
+        boolean videoStart = lastZoneSent == -1;
+        viewBounceGeneration++;
         boolean sent = sendAltZone(zone);
         if (sent) lastZoneSent = zone;
         Log.i(
@@ -464,6 +477,69 @@ public final class ClusterLayerController {
                 "AltScreen view area -> "
                         + altZoneName(zone)
                         + (sent ? "" : " (bus send dropped, retried on the next change)"));
+        if (sent && videoStart) scheduleViewBounce();
+    }
+
+    static boolean viewBounceEnabled(String path) {
+        return new java.io.File(path).exists();
+    }
+
+    /** Called under APPLY_LOCK. The waits run on their own thread: callers must not block. */
+    private static void scheduleViewBounce() {
+        if (!viewBounceEnabled(viewBounceFile)) return;
+        final int generation = viewBounceGeneration;
+        Log.i("ClusterLayers", "view bounce: in " + VIEW_BOUNCE_DELAY_MS + " ms");
+        Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                runViewBounce(generation, VIEW_BOUNCE_DELAY_MS);
+                            }
+                        },
+                        "carplay-view-bounce");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * Send the phone another ViewArea, then the visible one again. Only the phone is told; the cockpit's own view does
+     * not change.
+     */
+    private static void runViewBounce(int generation, long delayMs) {
+        try {
+            Thread.sleep(delayMs);
+            synchronized (APPLY_LOCK) {
+                if (generation != viewBounceGeneration) {
+                    Log.i("ClusterLayers", "view bounce: cancelled, the view or video changed");
+                    return;
+                }
+                int other = lastZoneSent == 0 ? 2 : 0;
+                if (!sendAltZone(other)) {
+                    Log.i("ClusterLayers", "view bounce: bus send dropped, skipped");
+                    return;
+                }
+                Log.i("ClusterLayers", "view bounce: -> " + altZoneName(other));
+            }
+            Thread.sleep(VIEW_BOUNCE_GAP_MS);
+            synchronized (APPLY_LOCK) {
+                /* A newer change already told the phone the right view, or the next video
+                 * start sends it. */
+                if (generation != viewBounceGeneration) {
+                    Log.i("ClusterLayers", "view bounce: not restored, the view or video changed");
+                    return;
+                }
+                int zone = lastZoneSent;
+                boolean sent = sendAltZone(zone);
+                if (!sent) lastZoneSent = -1;
+                Log.i(
+                        "ClusterLayers",
+                        "view bounce: back -> "
+                                + altZoneName(zone)
+                                + (sent ? "" : " (bus send dropped, retried on the next change)"));
+            }
+        } catch (InterruptedException e) {
+            Log.i("ClusterLayers", "view bounce: interrupted");
+        }
     }
 
     /** CMD_ALT_ZONE mode: 0=full, 1=sport, 2=classic. */
@@ -499,6 +575,7 @@ public final class ClusterLayerController {
                 layoutKnown = haveLayout;
             }
             if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) return;
+            viewBounceGeneration++; /* a new session: nothing pending belongs to it */
             /* Without the stock layout the small map's skin is a guess: leave the hook's wide default. */
             if (!popup && !layoutKnown) {
                 Log.i("ClusterLayers", "AltScreen view area for the new session: layout unknown, hook keeps wide (0)");

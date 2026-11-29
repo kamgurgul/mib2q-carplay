@@ -366,6 +366,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Save logs to SD (+ verbose on) | collect all logs, then turn on verbose logging (logging mod) | yes: any writable card or USB stick |
 | Cluster video (AltScreen) ON / OFF | AltScreen advertisement on/off (next phone connect) | no |
 | Route guidance ON / OFF | turn route guidance on/off at runtime | no |
+| Try to fix map centering ON / OFF | experimental, CarPlay: 1 s after the cluster map appears, the phone gets another ViewArea and then the visible one again, to centre a map that stays off-centre until VIEW is pressed (default OFF; from the next time the map appears) | no |
 | Calibration grid ON / OFF | toggle the calibration grid over the cluster video | no |
 | Apply SafeArea from SD | apply `carplay_safearea.conf` (wide VC map), `carplay_safearea_small.conf` (classic small map) and/or `carplay_safearea_sport.conf` (Sport skin small map) from the card root | yes |
 | Reset SafeArea to built-in | drop both custom SafeAreas | no |

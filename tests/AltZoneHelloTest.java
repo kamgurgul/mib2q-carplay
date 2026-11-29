@@ -3,8 +3,10 @@ package com.luka.carplay.cluster;
 import com.luka.carplay.bus.CarplayBus;
 
 import java.io.DataInputStream;
+import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.Socket;
 
 /**
@@ -74,6 +76,91 @@ public final class AltZoneHelloTest {
                 why + ": CMD_ALT_ZONE " + zone + " (got type 0x" + Integer.toHexString(f[0]) + " zone " + f[1] + ")");
     }
 
+    private static void video(boolean active, boolean popup, boolean shifted) throws Exception {
+        Method m =
+                ClusterLayerController.class.getDeclaredMethod(
+                        "sendAltViewArea", new Class[] {Boolean.TYPE, Boolean.TYPE, Boolean.TYPE});
+        m.setAccessible(true);
+        m.invoke(null, new Object[] {Boolean.valueOf(active), Boolean.valueOf(popup), Boolean.valueOf(shifted)});
+    }
+
+    private static void next(DataInputStream in, int zone, String why) throws Exception {
+        int[] f = frame(in);
+        check(
+                f[0] == CarplayBus.CMD_ALT_ZONE && f[1] == zone,
+                why + ": CMD_ALT_ZONE " + zone + " (got type 0x" + Integer.toHexString(f[0]) + " zone " + f[1] + ")");
+    }
+
+    /** Waits out a pending bounce, then proves nothing was sent before the marker. */
+    private static void quiet(CarplayBus bus, DataInputStream in, String why) throws Exception {
+        Thread.sleep(2200);
+        check(bus.sendBinary(CarplayBus.CMD_ALT_ZOOM, new byte[] {7}), "marker sent");
+        int[] f = frame(in);
+        check(
+                f[0] == CarplayBus.CMD_ALT_ZOOM && f[1] == 7,
+                why + " (got type 0x" + Integer.toHexString(f[0]) + " zone " + f[1] + ")");
+    }
+
+    /** Experimental re-centre: another ViewArea and back, 1 s after video appears. */
+    private static void viewBounce(CarplayBus bus, DataInputStream in) throws Exception {
+        File file = File.createTempFile("map-recenter", ".marker");
+        check(ClusterLayerController.viewBounceEnabled(file.getPath()), "marker present = on");
+        check(!ClusterLayerController.viewBounceEnabled(file.getPath() + ".absent"), "no marker = off");
+        ClusterLayerController.viewBounceFile = file.getPath() + ".absent";
+        video(false, true, false);
+        video(true, true, false);
+        next(in, 0, "off: video start");
+        quiet(bus, in, "off: no bounce");
+
+        ClusterLayerController.viewBounceFile = file.getPath();
+        video(false, true, false);
+        long started = System.currentTimeMillis();
+        video(true, true, false);
+        next(in, 0, "video start");
+        video(true, true, false); /* an unchanged layout does not cancel */
+        next(in, 2, "bounce from wide");
+        long first = System.currentTimeMillis();
+        check(first - started >= 900, "bounce waits for the delay: " + (first - started));
+        next(in, 0, "bounce back to wide");
+        check(System.currentTimeMillis() - first >= 500, "gap between the two changes");
+        quiet(bus, in, "one bounce per video start");
+
+        video(true, false, false);
+        next(in, 2, "VIEW press to classic");
+        quiet(bus, in, "a VIEW press starts no bounce");
+
+        video(false, false, false);
+        video(true, false, false);
+        next(in, 2, "video start in classic");
+        next(in, 0, "bounce from classic");
+        next(in, 2, "bounce back to classic");
+
+        video(false, true, false);
+        video(true, true, false);
+        next(in, 0, "video start before an early VIEW press");
+        video(true, false, true);
+        next(in, 1, "VIEW press before the bounce");
+        quiet(bus, in, "VIEW press cancels the pending bounce");
+
+        video(false, true, false);
+        video(true, true, false);
+        next(in, 0, "video start before a mid-bounce VIEW press");
+        next(in, 2, "first half");
+        video(true, false, true);
+        next(in, 1, "VIEW press mid-bounce");
+        quiet(bus, in, "the old view is not restored over a newer one");
+
+        video(false, true, false);
+        video(true, true, false);
+        next(in, 0, "video start before video stops");
+        video(false, true, false);
+        quiet(bus, in, "video stop cancels the pending bounce");
+
+        ClusterLayerController.viewBounceFile = file.getPath() + ".absent";
+        video(false, true, false);
+        file.delete();
+    }
+
     public static void main(String[] args) throws Exception {
         CarplayBus bus = CarplayBus.getInstance();
         bus.start();
@@ -113,6 +200,8 @@ public final class AltZoneHelloTest {
         /* The per-video-session resend still happens: HELLO does not mark the zone sent. */
         check(((Integer) field("lastZoneSent").get(null)).intValue() == -1, "video start still sends the zone");
 
+        viewBounce(bus, in);
+
         peer.close();
         bus.stop();
         if (failures > 0) {
@@ -121,6 +210,6 @@ public final class AltZoneHelloTest {
         }
         System.out.println(
                 "AltZoneHelloTest: wide/classic/Sport zone at bus HELLO, stock-stage fallback, "
-                        + "unknown skin left at wide, video-start resend kept PASS");
+                        + "unknown skin left at wide, video-start resend kept, view bounce and its cancels PASS");
     }
 }

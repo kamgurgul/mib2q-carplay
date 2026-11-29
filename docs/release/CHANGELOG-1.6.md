@@ -124,6 +124,18 @@ tests but have not been driven yet.
   session start. To go back to the phone map, long-press again. Deleting the file also works, but only from the next car
   start, because the choice is read once when the MMI starts.
 
+- **Experimental: try to fix an off-centre CarPlay cluster map.** *Car-tested on one car: centred the map at
+  each video start; a map that goes off-centre later (after editing the route on the phone) is
+  not covered.* On one car
+  the #68 change below did not centre the map (Yandex Navigator, Q5): only a VIEW press did,
+  and in the log all the phone got from it was `updateViewArea` to another view and back. GEM
+  **Try to fix map centering ON / OFF** (default OFF) sends that pair, 0.7 s apart, 1 s after
+  the cluster video appears. The cockpit's own view is not changed. A VIEW press or a video
+  stop cancels it. The marker is `/mnt/app/carplay_map_recenter`; `carplay_java.log` shows
+  `view bounce: ...` lines. The new button needs the GEM menu reinstalled.
+  luka-dev's alternative (mib2q-carplay-rgi `56ccb1c`: the classic SafeArea 2 px left of centre,
+  so its centre x differs from the wide one) was tried on the same car with the bounce off
+  (`classic safe=400x300@518,64` in the log) and did not centre the map.
 - **HW301 dongle images are release assets, no longer in the repository.** Every published
   release now carries the newest image, built by CI from that release's source:
   `hw301_v1180.tar` (the image to flash), `hw301_v1181.tar` (the same version with logging) and
