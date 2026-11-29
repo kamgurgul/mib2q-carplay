@@ -83,7 +83,7 @@ public final class RouteInfoPresentationTest {
         equal("native ETA never switches to duration", Integer.valueOf(1), Integer.valueOf(output.timeType));
         check("position never empty during RGI", output.position.length() > 0);
         check("UTF-8 wire budget", output.position.getBytes("UTF-8").length <= 96);
-        check("no synthetic arrow", output.position.indexOf('\u2191') < 0);
+        check("arrow only as the leading maneuver marker", output.position.indexOf('\u2191') <= 0);
         for (int i = 0; i < output.position.length(); i++) {
             char c = output.position.charAt(i);
             if (Character.isHighSurrogate(c)) {
@@ -113,13 +113,13 @@ public final class RouteInfoPresentationTest {
             equal("unknown ETA retains navigation", "\u2039Exit 12: Main Street\u203A",
                 render(bridge, output, state, small, 1).position);
             state.mExitInfo[0] = " \t\n";
-            equal("next road fallback", "\u25CF Main Street", render(bridge, output, state, small, 0).position);
+            equal("next road fallback", "\u2190 Main Street", render(bridge, output, state, small, 0).position);
             state.mAfterRoad[0] = repeat("\u0416", 70);
             String wide = render(bridge, output, state, small, 0).position;
-            check("wide Cyrillic fits pixels before wire limit", wide.startsWith("\u25CF ")
+            check("wide Cyrillic fits pixels before wire limit", wide.startsWith("\u2190 ")
                 && wide.length() > 3 && wide.length() < 20);
             state.mAfterRoad[0] = " \t";
-            equal("maneuver name fallback", "\u25CF Maneuver name", render(bridge, output, state, small, 0).position);
+            equal("maneuver name fallback", "\u2190 Maneuver name", render(bridge, output, state, small, 0).position);
             state.mName[0] = null;
             equal("current road fallback", "Current Road", render(bridge, output, state, small, 0).position);
             state.currentRoad = null;
@@ -129,6 +129,21 @@ public final class RouteInfoPresentationTest {
             state.maneuverOrder = new int[0];
             equal("empty list ignores stale maneuver slots", "Current Road",
                 render(bridge, output, state, small, 0).position);
+            // Marker before the next road: type -> arrow, circle where a side would mislead.
+            int[][] markers = {
+                {2, 0x2192}, {3, 0x2191}, {4, 0x2193}, {47, 0x2199}, {48, 0x2198},
+                {49, 0x2196}, {50, 0x2197}, {13, 0x2196}, {14, 0x2197},
+                {52, 0x2196}, {53, 0x2197},
+                {5, 0x25CF}, {6, 0x25CF}, {7, 0x25CF}, {12, 0x25CF}, {24, 0x25CF},
+                {29, 0x25CF}, {255, 0x25CF}};
+            for (int i = 0; i < markers.length; i++) {
+                state = route();
+                state.mExitInfo[0] = null;
+                state.mType[0] = markers[i][0];
+                equal("marker for maneuver type " + markers[i][0],
+                    (char) markers[i][1] + " Main Street",
+                    render(bridge, output, state, small, 0).position);
+            }
             state = route();
             state.mExitInfo[0] = "  Exit\n12\t Main  Street  ";
             equal("transport whitespace", "\u2039Exit 12 Main Street\u203A", render(bridge, output, state, small, 0).position);
