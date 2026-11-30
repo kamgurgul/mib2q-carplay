@@ -10,18 +10,26 @@ dongle only from that release). User guide: [docs/deploy/hw301-dongle.md](../../
 How it works, what was learned, and what failed: **[FINDINGS.md](FINDINGS.md)**.
 The head-unit side lives in the repo root (`altscreen_hook/`, `scripts/`, `mods/`).
 
-## Newest image: v1178
+## Newest image: v1180
 
-`fw/hw301_v1178.tar` (marker `v1178-20261124092549`, `build_dual.sh release`) is the
-newest custom image: v1176 plus the car's current view for a phone that reconnects
-within a car session (issue #68). The dongle keeps the car's cluster display for the
-whole car session, so until v1176 such a phone started in the view from the start of
-that session. Now its `/info` takes `initialViewArea` and `adjacentViewAreas` from the
+`fw/hw301_v1180.tar` (marker `v1180-20261129185611`, `build_dual.sh release`) is the
+newest custom image: v1178 plus the iPhone's battery for the cockpit's phone tab. The stock
+relay never passes the iAP2 power messages, so the car got no battery through the dongle.
+The bridge now adds them to the phone Identify, asks the phone for battery level and charging
+state once the car asks, and passes the phone's PowerUpdate to the car with those two values
+only (FINDINGS "Battery bridge"). If the phone rejects the Identify, the battery goes off and
+route guidance stays. Everything else is v1178. First car pass 2026-11-29 as v1181.
+`fw/hw301_v1181.tar` is the same version with logging (`build_dual.sh optA`).
+
+v1178 (`fw/hw301_v1178.tar`, marker `v1178-20261124092549`) is the previous image: v1176
+plus the car's current view for a phone that reconnects within a car session (issue #68).
+The dongle keeps the car's cluster display for the whole car session, so until v1176 such
+a phone started in the view from the start of that session. From v1178 its `/info` takes `initialViewArea` and `adjacentViewAreas` from the
 car's latest `updateViewArea` (dongle log: `/info initialViewArea=N from the car's last
 updateViewArea`). Everything else is v1176. Car-tested (reported 2026-11-25).
-`fw/hw301_v1179.tar` is the same version with logging (`build_dual.sh optA`).
+`fw/hw301_v1179.tar` is the same version with logging.
 
-v1176 (`fw/hw301_v1176.tar`, marker `v1176-20261104084344`) is the previous image:
+v1176 (`fw/hw301_v1176.tar`, marker `v1176-20261104084344`) is the image before that:
 v1172 plus the route guidance bridge, which relays iAP2 route
 guidance (0x5200-0x5204) between the car and the iPhone, so the HUD and the cluster
 maneuver arrow work through the dongle. Route guidance passed a first car test on
@@ -46,7 +54,9 @@ evidence, test coverage and the car result are in
 |---|---|
 | `fw/hw301_v129.tar`, `fw/v129/` | **official** stock v1.29: OTA tar + `app.img` + md5 (the build input and the rollback image) |
 | `fw/hw301_v126.tar` | official stock v1.26 |
-| `fw/hw301_v1178.tar` | **newest custom image** (marker `v1178-20261124092549`, `build_dual.sh release`): v1176 plus the car's current view (`initialViewArea`, `adjacentViewAreas`) in `/info` for a phone that reconnects within a car session (issue #68). Car-tested (reported 2026-11-25) |
+| `fw/hw301_v1180.tar` | **newest custom image** (marker `v1180-20261129185611`, `build_dual.sh release`): v1178 plus the battery bridge (iAP2 power 0xAE00-0xAE02, battery level and charging state only). First car pass 2026-11-29 as v1181. See FINDINGS "Battery bridge" |
+| `fw/hw301_v1181.tar` | **same version as v1180**, but it also contains enabled logging. OTA code 1181, marker `v1181-20261129185623`. `build_dual.sh optA` |
+| `fw/hw301_v1178.tar` | previous custom image (marker `v1178-20261124092549`): v1176 plus the car's current view (`initialViewArea`, `adjacentViewAreas`) in `/info` for a phone that reconnects within a car session (issue #68). Car-tested (reported 2026-11-25) |
 | `fw/hw301_v1179.tar` | **same version as v1178**, but it also contains enabled logging. OTA code 1179, marker `v1179-20261124092559`. `build_dual.sh optA` |
 | `fw/hw301_v1176.tar` | previous custom image (marker `v1176-20261104084344`): v1172 plus the route guidance bridge (iAP2 0x5200-0x5204 between car and phone, so the HUD and cluster maneuvers work). First car pass 2026-10-28. See FINDINGS "Route guidance bridge" |
 | `fw/hw301_v1177.tar` | **same version as v1176**, but it also contains enabled logging. OTA code 1177, marker `v1177-20261104084350` |
@@ -75,8 +85,8 @@ Needs Docker (muslcc toolchain, alpine) and squashfs-tools (`brew install squash
 
 ```bash
 cd dongle/hw301
-./work/tools/build_dual.sh release      # -> work/out/hw301_v1178.tar
-./work/tools/build_dual.sh optA         # -> work/out/hw301_v1179.tar (v1178 + logging)
+./work/tools/build_dual.sh release      # -> work/out/hw301_v1180.tar
+./work/tools/build_dual.sh optA         # -> work/out/hw301_v1181.tar (v1180 + logging)
 ```
 
 The build refuses an image whose shim imports a symbol the dongle cannot resolve.
@@ -86,7 +96,8 @@ The native proxy uses inspected v129 offsets (`+0x3ec`, `0x190`, `0x2b8`), so a
 `Native proxy ABI mismatch` means the input binaries need to be checked before
 building against them. Use the tracked stock v129 image. A rebuild gets a new build marker, so
 commit the image that goes to the car: the tracked `fw/hw301_v1178.tar` and `fw/hw301_v1179.tar`
-are the builds that were car-tested. The tracked `fw/hw301_v1176.tar` is the release
+are the builds that were car-tested, `fw/hw301_v1180.tar` and `fw/hw301_v1181.tar` the builds
+that go to the next car test. The tracked `fw/hw301_v1176.tar` is the release
 build of the car-tested source (the 2026-10-28 car test ran build `v1176-20261028100645` of the
 same code, which was never committed).
 Images are ignored by `dongle/.gitignore` (`*.tar`); list a new one there (`!hw301/fw/...`)
@@ -98,9 +109,9 @@ or add it with `git add -f`.
 Do not unplug while the percent is moving.
 
 ```bash
-python3 work/tools/flash_local.py fw/hw301_v1178.tar --version 1178 --dry-run   # 127 chunks, sends nothing
-python3 work/tools/flash_local.py fw/hw301_v1178.tar --version 1178
-curl http://192.168.5.1/clbuild.txt                                             # v1178-20261124092549
+python3 work/tools/flash_local.py fw/hw301_v1180.tar --version 1180 --dry-run   # 127 chunks, sends nothing
+python3 work/tools/flash_local.py fw/hw301_v1180.tar --version 1180
+curl http://192.168.5.1/clbuild.txt                                             # v1180-20261129185611
 ```
 
 Back to the previous image: `fw/hw301_v1176.tar --version 1176` (marker

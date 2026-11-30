@@ -1871,11 +1871,25 @@ void AirPlayReceiverSessionTearDown(void *session, CFRef request, OSStatus reaso
  * The bridge copies the car's 0x1E component and the five message IDs into the
  * phone Identify, relays the car's start/stop to the phone and the phone's
  * updates to the car. It wraps libiAP2Link imports only; every message still
- * reaches the stock handler, which drops 0x52xx itself. */
+ * reaches the stock handler, which drops 0x52xx itself.
+ *
+ * The same bridge carries the iPhone's battery (iAP2 power 0xAE00-0xAE02),
+ * which the stock tables leave out as well: the phone Identify gets
+ * StartPowerUpdates/StopPowerUpdates and PowerUpdate. Once the car has asked
+ * for power updates, the phone gets a StartPowerUpdates of its own for
+ * BatteryChargingState (5) and BatteryChargeLevel (6) only, also replayed to a
+ * new phone link. The phone's PowerUpdate goes to the car with those two
+ * parameters only; current-draw values would describe the phone's USB power,
+ * which the car does not supply here. A phone that rejects the Identify loses
+ * the battery first, the route guidance only if it rejects again. */
 #ifndef CLUSTER_RGD
 #define CLUSTER_RGD 1
 #endif
 #define RGD_OFF_FILE "/mnt/UDISK/cluster_rgd.off"
+#ifndef CLUSTER_PWR
+#define CLUSTER_PWR 1
+#endif
+#define PWR_OFF_FILE "/mnt/UDISK/cluster_battery.off"
 
 #define IAP_ID_START 0x1d00
 #define IAP_ID_INFO 0x1d01
@@ -1885,14 +1899,21 @@ void AirPlayReceiverSessionTearDown(void *session, CFRef request, OSStatus reaso
 #define RGD_MANEUVER 0x5202
 #define RGD_STOP 0x5203
 #define RGD_LANE 0x5204
+#define PWR_START 0xae00         /* StartPowerUpdates */
+#define PWR_UPDATE 0xae01        /* PowerUpdate */
+#define PWR_STOP 0xae02          /* StopPowerUpdates */
+#define PWR_CHARGING_STATE 5     /* enum u8: 0 disabled, 1 charging, 2 charged */
+#define PWR_CHARGE_LEVEL 6       /* u16 percent */
 #define ID_SENT_BY_ACC 6         /* Identify list: messages the accessory sends */
 #define ID_RECV_BY_ACC 7         /* Identify list: messages the accessory receives */
 #define ID_RGD_COMPONENT 0x1e
 #define RGD_COMP_CAP 512
 #define RGD_START_CAP 256
 #define IAP_MSG_CAP 65535u
-#define ID_OUT_CAP (4096 + RGD_COMP_CAP + 16)   /* stock builds the Identify in 4 KiB */
+#define ID_ADDED_IDS 8           /* at most 2 + 2 sent and 3 + 1 received */
+#define ID_OUT_CAP (4096 + RGD_COMP_CAP + 2 * ID_ADDED_IDS)   /* stock builds the Identify in 4 KiB */
 #define RGD_LOG_EVERY 500
+#define PWR_MSG_CAP 64
 
 typedef int (*iap_ready_fn)(void *link, uint8_t *data, uint32_t len, uint8_t session);
 typedef int (*iap_send_fn)(void *link, const uint8_t *data, uint32_t len, uint8_t session,
@@ -1927,6 +1948,13 @@ static struct {
     uint32_t rx_have, rx_want;
     uint8_t rx_session;
 } g_rgd;
+static struct {
+    int off;                                     /* build flag, off file, missing symbol or a phone rejection */
+    int phone_ok;                                /* the current phone Identify carried the power messages */
+    int car_wants;                               /* the car sent StartPowerUpdates in its current session */
+    int level, state;                            /* last values relayed, -1 = none yet */
+    unsigned to_car, dropped;
+} g_pwr = { .level = -1, .state = -1 };
 
 static unsigned be16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; }
 static void put_be16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
@@ -1955,16 +1983,20 @@ static int list_has(const uint8_t *p, size_t pl, unsigned id) {
     return 0;
 }
 
-/* The phone Identify `m` plus the car's route guidance component and message
- * IDs, written to `out`. 0 sends the stock Identify unchanged. */
-static size_t rgd_patch_identify(const uint8_t *m, size_t n, const uint8_t *comp, size_t comp_len,
-                                 uint8_t *out, size_t cap) {
-    static const uint16_t sent[] = { RGD_START, RGD_STOP };
-    static const uint16_t recv[] = { RGD_UPDATE, RGD_MANEUVER, RGD_LANE };
-    size_t off = 6, o = 6, i;
-    int lists = 0;
-    if (iap_msg_id(m, (uint32_t)n) != IAP_ID_INFO || comp_len < 4) return 0;
-    if (n + comp_len + 2 * 5 > cap || n + comp_len + 2 * 5 > IAP_MSG_CAP) return 0;
+/* The phone Identify `m` plus, written to `out`: the car's route guidance
+ * component and message IDs when `comp_len` is set, the power message IDs when
+ * `power` is set. 0 sends the stock Identify unchanged. */
+static size_t bridge_patch_identify(const uint8_t *m, size_t n, const uint8_t *comp, size_t comp_len,
+                                    int power, uint8_t *out, size_t cap) {
+    uint16_t sent[4], recv[4];
+    size_t nsent = 0, nrecv = 0, off = 6, o = 6, i;
+    int lists = 0, rgd = comp_len >= 4;
+    if (iap_msg_id(m, (uint32_t)n) != IAP_ID_INFO || (!rgd && !power)) return 0;
+    if (!rgd) comp_len = 0;
+    if (rgd) { sent[nsent++] = RGD_START; sent[nsent++] = RGD_STOP;
+               recv[nrecv++] = RGD_UPDATE; recv[nrecv++] = RGD_MANEUVER; recv[nrecv++] = RGD_LANE; }
+    if (power) { sent[nsent++] = PWR_START; sent[nsent++] = PWR_STOP; recv[nrecv++] = PWR_UPDATE; }
+    if (n + comp_len + 2 * ID_ADDED_IDS > cap || n + comp_len + 2 * ID_ADDED_IDS > IAP_MSG_CAP) return 0;
     memcpy(out, m, 6);
     while (off < n) {
         const uint16_t *add = NULL;
@@ -1974,8 +2006,8 @@ static size_t rgd_patch_identify(const uint8_t *m, size_t n, const uint8_t *comp
         pl = be16(m + off);
         id = be16(m + off + 2);
         if (pl < 4 || off + pl > n || id == ID_RGD_COMPONENT) return 0;
-        if (id == ID_SENT_BY_ACC) { add = sent; nadd = 2; lists |= 1; }
-        if (id == ID_RECV_BY_ACC) { add = recv; nadd = 3; lists |= 2; }
+        if (id == ID_SENT_BY_ACC) { add = sent; nadd = nsent; lists |= 1; }
+        if (id == ID_RECV_BY_ACC) { add = recv; nadd = nrecv; lists |= 2; }
         memcpy(out + o, m + off, pl);
         for (grown = pl, i = 0; i < nadd; ++i)
             if (!list_has(m + off, pl, add[i])) { put_be16(out + o + grown, add[i]); grown += 2; }
@@ -2045,6 +2077,106 @@ static void rgd_to_car(const uint8_t *m, uint32_t n, unsigned id) {
     }
 }
 
+/* Our StartPowerUpdates (battery state and level only) or StopPowerUpdates. */
+static size_t pwr_request(int start, uint8_t *m) {
+    size_t n = 6;
+    m[0] = m[1] = 0x40;
+    put_be16(m + 4, start ? PWR_START : PWR_STOP);
+    if (start) {
+        put_be16(m + n, 4); put_be16(m + n + 2, PWR_CHARGING_STATE); n += 4;
+        put_be16(m + n, 4); put_be16(m + n + 2, PWR_CHARGE_LEVEL); n += 4;
+    }
+    put_be16(m + 2, (unsigned)n);
+    return n;
+}
+
+static int pwr_send_phone(int start) {
+    uint8_t m[PWR_MSG_CAP];
+    return rgd_send_phone(m, pwr_request(start, m));
+}
+
+/* A new car session has not asked for power updates yet. */
+static void pwr_car_identify(void) {
+    pthread_mutex_lock(&g_rgd_lock);
+    g_pwr.car_wants = 0;
+    pthread_mutex_unlock(&g_rgd_lock);
+}
+
+/* Car StartPowerUpdates/StopPowerUpdates: remembered for the next phone link,
+ * passed on as a battery-only request to a phone that accepted the messages. */
+static void pwr_car_power(unsigned id) {
+    int start = id == PWR_START, send;
+    pthread_mutex_lock(&g_rgd_lock);
+    g_pwr.car_wants = start;
+    send = g_pwr.phone_ok && !g_pwr.off;
+    pthread_mutex_unlock(&g_rgd_lock);
+    send = send && pwr_send_phone(start);
+    dlog("pwr car 0x%04x %s", id, send ? "to phone (battery only)" : "kept for the phone");
+}
+
+static void pwr_replay_start(void) {
+    int send;
+    pthread_mutex_lock(&g_rgd_lock);
+    send = g_pwr.car_wants && g_pwr.phone_ok && !g_pwr.off;
+    pthread_mutex_unlock(&g_rgd_lock);
+    if (send && pwr_send_phone(1)) dlog("pwr StartPowerUpdates (battery only) sent to the new phone link");
+}
+
+/* PowerUpdate `m` cut to BatteryChargingState and BatteryChargeLevel, written to
+ * `out`; 0 when it carries neither. */
+static size_t pwr_battery_only(const uint8_t *m, size_t n, uint8_t *out, size_t cap,
+                               int *state, int *level) {
+    size_t off = 6, o = 6;
+    *state = *level = -1;
+    if (iap_msg_id(m, (uint32_t)n) != PWR_UPDATE || cap < 6) return 0;
+    while (off + 4 <= n) {
+        size_t pl = be16(m + off);
+        unsigned id = be16(m + off + 2);
+        if (pl < 4 || off + pl > n) return 0;
+        if ((id == PWR_CHARGING_STATE && pl == 5) || (id == PWR_CHARGE_LEVEL && pl == 6)) {
+            if (o + pl > cap) return 0;
+            memcpy(out + o, m + off, pl);
+            o += pl;
+            if (id == PWR_CHARGING_STATE) *state = m[off + 4];
+            else *level = (int)be16(m + off + 4);
+        }
+        off += pl;
+    }
+    if (off != n || o == 6) return 0;
+    out[0] = out[1] = 0x40;
+    put_be16(out + 2, (unsigned)o);
+    put_be16(out + 4, PWR_UPDATE);
+    return o;
+}
+
+static void pwr_to_car(const uint8_t *m, uint32_t n) {
+    uint8_t out[PWR_MSG_CAP];
+    int state, level, want, changed;
+    size_t o;
+    pthread_mutex_lock(&g_rgd_lock);
+    want = g_pwr.car_wants && !g_pwr.off;
+    pthread_mutex_unlock(&g_rgd_lock);
+    o = want ? pwr_battery_only(m, n, out, sizeof out, &state, &level) : 0;
+    if (!o) {
+        if (g_pwr.dropped++ == 0) dlog("pwr phone PowerUpdate len=%u dropped (%s)", (unsigned)n,
+                                       want ? "no battery parameters" : "the car has not asked");
+        return;
+    }
+    r_to_car(out, (uint32_t)o, 0);
+    ++g_pwr.to_car;
+    changed = (state >= 0 && state != g_pwr.state) || (level >= 0 && level != g_pwr.level);
+    if (state >= 0) g_pwr.state = state;
+    if (level >= 0) g_pwr.level = level;
+    if (changed || g_pwr.to_car == 1)
+        dlog("pwr phone PowerUpdate level=%d state=%d len=%u -> %u to car (total %u)",
+             g_pwr.level, g_pwr.state, (unsigned)n, (unsigned)o, g_pwr.to_car);
+}
+
+static void bridge_to_car(const uint8_t *m, uint32_t n, unsigned id) {
+    if (id == PWR_UPDATE) pwr_to_car(m, n);
+    else rgd_to_car(m, n, id);
+}
+
 /* Phone updates, reassembled like the stock handler does: a packet that starts
  * with 0x4040 opens a message, the rest of it follows on the same session. */
 static void rgd_phone_update(const uint8_t *d, uint32_t n, uint8_t session) {
@@ -2052,8 +2184,8 @@ static void rgd_phone_update(const uint8_t *d, uint32_t n, uint8_t session) {
     if (n >= 6 && d[0] == 0x40 && d[1] == 0x40) {
         unsigned want = be16(d + 2), id = be16(d + 4);
         g_rgd.rx_want = 0;
-        if ((id != RGD_UPDATE && id != RGD_MANEUVER && id != RGD_LANE) || want < 6) return;
-        if (n >= want) { rgd_to_car(d, want, id); return; }
+        if ((id != RGD_UPDATE && id != RGD_MANEUVER && id != RGD_LANE && id != PWR_UPDATE) || want < 6) return;
+        if (n >= want) { bridge_to_car(d, want, id); return; }
         memcpy(g_rgd.rx, d, n);
         g_rgd.rx_have = n;
         g_rgd.rx_want = want;
@@ -2067,14 +2199,15 @@ static void rgd_phone_update(const uint8_t *d, uint32_t n, uint8_t session) {
     g_rgd.rx_have += take;
     if (g_rgd.rx_have == g_rgd.rx_want) {
         g_rgd.rx_want = 0;
-        rgd_to_car(g_rgd.rx, g_rgd.rx_have, be16(g_rgd.rx + 4));
+        bridge_to_car(g_rgd.rx, g_rgd.rx_have, be16(g_rgd.rx + 4));
     }
 }
 
 static int rgd_car_ready(void *link, uint8_t *data, uint32_t len, uint8_t session) {
     unsigned id = iap_msg_id(data, len);
-    if (id == IAP_ID_INFO) rgd_car_identify(data, len);
+    if (id == IAP_ID_INFO) { rgd_car_identify(data, len); pwr_car_identify(); }
     else if (id == RGD_START || id == RGD_STOP) rgd_car_route(id, data, len);
+    else if (id == PWR_START || id == PWR_STOP) pwr_car_power(id);
     return r_car_ready(link, data, len, session);
 }
 
@@ -2084,23 +2217,29 @@ static int rgd_phone_ready(void *link, uint8_t *data, uint32_t len, uint8_t sess
     int rc;
     if (id == IAP_ID_START) {
         pthread_mutex_lock(&g_rgd_lock);
-        g_rgd.phone_ok = 0;
+        g_rgd.phone_ok = g_pwr.phone_ok = 0;
         g_rgd.logged = 0;
+        g_pwr.to_car = g_pwr.dropped = 0;
+        g_pwr.level = g_pwr.state = -1;
         pthread_mutex_unlock(&g_rgd_lock);
     } else if (id == IAP_ID_REJECTED) {
-        int was;
+        /* The battery goes first: it is the newer and less proven addition. */
+        int pwr, rgd;
         pthread_mutex_lock(&g_rgd_lock);
-        was = g_rgd.phone_ok;
-        if (was) g_rgd.off = 1;
-        g_rgd.phone_ok = 0;
+        pwr = g_pwr.phone_ok;
+        rgd = g_rgd.phone_ok && !pwr;
+        if (pwr) g_pwr.off = 1;
+        if (rgd) g_rgd.off = 1;
+        g_rgd.phone_ok = g_pwr.phone_ok = 0;
         pthread_mutex_unlock(&g_rgd_lock);
-        dlog("rgd phone rejected the Identify%s", was ? "; bridge off until restart" : "");
+        dlog("rgd phone rejected the Identify%s", pwr ? "; battery off until restart" :
+             rgd ? "; route guidance off until restart" : "");
     }
     rgd_phone_update(data, len, session);
     t_rgd_phone = 1;
     rc = r_phone_ready(link, data, len, session);
     t_rgd_phone = 0;
-    if (!before && r_cp_link && *r_cp_link) rgd_replay_start();
+    if (!before && r_cp_link && *r_cp_link) { rgd_replay_start(); pwr_replay_start(); }
     return rc;
 }
 
@@ -2113,19 +2252,24 @@ static void rgd_bind(void) {
     *(void **)&r_to_car = dlsym_plain(RTLD_DEFAULT, "iap2_send_message_to_proxy_usb");
     r_cp_link = dlsym_plain(RTLD_DEFAULT, "gOverCarplayLink");
     r_cp_ctrl = dlsym_plain(RTLD_DEFAULT, "gOverCarPlayCtrlSession");
-    g_rgd.off = !CLUSTER_RGD || disabled() || flag(RGD_OFF_FILE) || !r_queue_send ||
-                !r_car_ready || !r_phone_ready || !r_to_car || !r_cp_link || !r_cp_ctrl;
-    dlog("rgd bridge %s create=%d send=%d car=%d phone=%d", g_rgd.off ? "off" : "on",
-         r_rl_create != 0, r_queue_send != 0, r_car_ready != 0, r_phone_ready != 0);
+    {
+        int missing = !r_queue_send || !r_car_ready || !r_phone_ready || !r_to_car || !r_cp_link || !r_cp_ctrl;
+        g_rgd.off = !CLUSTER_RGD || disabled() || flag(RGD_OFF_FILE) || missing;
+        g_pwr.off = !CLUSTER_PWR || disabled() || flag(PWR_OFF_FILE) || missing;
+    }
+    dlog("rgd bridge %s battery %s create=%d send=%d car=%d phone=%d", g_rgd.off ? "off" : "on",
+         g_pwr.off ? "off" : "on", r_rl_create != 0, r_queue_send != 0, r_car_ready != 0, r_phone_ready != 0);
 }
 
 void *iAP2LinkRunLoopCreate(int type, void *ctx, void *syn, void *send, void *send2,
                             iap_ready_fn ready, void *connected, void *detect,
                             int validate, int max_packets, void *buf) {
+    int on;
     pthread_once(&g_rgd_once, rgd_bind);
     if (!r_rl_create) return NULL;
-    if (!g_rgd.off && ready && ready == r_car_ready) ready = rgd_car_ready;
-    else if (!g_rgd.off && ready && ready == r_phone_ready) ready = rgd_phone_ready;
+    on = !g_rgd.off || !g_pwr.off;
+    if (on && ready && ready == r_car_ready) ready = rgd_car_ready;
+    else if (on && ready && ready == r_phone_ready) ready = rgd_phone_ready;
     return r_rl_create(type, ctx, syn, send, send2, ready, connected, detect, validate, max_packets, buf);
 }
 
@@ -2135,18 +2279,22 @@ int iAP2LinkQueueSendData(void *link, const uint8_t *data, uint32_t len, uint8_t
     pthread_once(&g_rgd_once, rgd_bind);
     if (!r_queue_send) return 0;
     if (t_rgd_phone && iap_msg_id(data, len) == IAP_ID_INFO) {
-        size_t n = 0, comp_len;
+        size_t n, comp_len;
+        int power;
         pthread_mutex_lock(&g_rgd_lock);
-        comp_len = g_rgd.comp_len;
-        if (!g_rgd.off) n = rgd_patch_identify(data, len, g_rgd.comp, comp_len, out, sizeof out);
-        g_rgd.phone_ok = n != 0;
+        comp_len = g_rgd.off ? 0 : g_rgd.comp_len;
+        power = !g_pwr.off;
+        n = bridge_patch_identify(data, len, g_rgd.comp, comp_len, power, out, sizeof out);
+        g_rgd.phone_ok = n != 0 && comp_len >= 4;
+        g_pwr.phone_ok = n != 0 && power;
         pthread_mutex_unlock(&g_rgd_lock);
         if (n) {
-            dlog("rgd phone Identify +route guidance %u -> %u bytes", (unsigned)len, (unsigned)n);
+            dlog("rgd phone Identify%s%s %u -> %u bytes", comp_len >= 4 ? " +route guidance" : "",
+                 power ? " +battery" : "", (unsigned)len, (unsigned)n);
             return r_queue_send(link, out, (uint32_t)n, session, ctx, done);
         }
-        dlog("rgd phone Identify unchanged (%s)", g_rgd.off ? "bridge off" :
-             comp_len ? "unexpected layout" : "no car component");
+        dlog("rgd phone Identify unchanged (%s)", g_rgd.off && g_pwr.off ? "bridge off" :
+             comp_len || power ? "unexpected layout" : "no car component");
     }
     return r_queue_send(link, data, len, session, ctx, done);
 }

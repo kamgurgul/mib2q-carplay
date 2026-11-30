@@ -72,8 +72,8 @@ tests but have not been driven yet.
   dongle already keeps for replay. An index outside the display keeps the car's own view, and
   an adjacency that is not a list of other views is dropped. Dongle log: `/info
   initialViewArea=N from the car's last updateViewArea`. This part is in the new dongle image
-  `dongle/hw301/fw/hw301_v1178.tar` (marker `v1178-20261124092549`), now the newest HW301
-  image; `dongle/hw301/fw/hw301_v1179.tar` (marker `v1179-20261124092559`) is the same version
+  `dongle/hw301/fw/hw301_v1178.tar` (marker `v1178-20261124092549`);
+  `dongle/hw301/fw/hw301_v1179.tar` (marker `v1179-20261124092559`) is the same version
   with logging. Otherwise identical to v1176, which stays available. Car-tested (reported
   2026-11-25). The archived v1167 image builds its own `/info` and is unchanged.
   The other half of #68, the roller not zooming Yandex, is the app: iOS accepts our `changeMapZoomLevel`
@@ -115,14 +115,40 @@ tests but have not been driven yet.
   (it would flip the toggle back), and verbose logging now shows that drop. System transition
   833 is not the TEL key, as the code comment said: TEL reaches the phone app through its slot
   and history.
-- **"!" stuck next to the phone signal bars on the cockpit** (CarPlay through the HW301 dongle,
-  2026-11-25). *Car test pending.* The cockpit's register state comes from the iPhone's
-  CommunicationsUpdate. `hook/telephony` clears its copy on every new Identify and disconnect,
-  and iOS re-sends only the params that change, so after a reconnect the RegistrationStatus can
-  stay unreported for the rest of the drive while the signal keeps updating. Java sent that
-  as 0 (not registered), which the cockpit shows as "!". An unreported status is now sent as
-  registered home. Every status the iPhone does report, and airplane mode, reaches the
-  cockpit as before.
+- **Green "!" on the cockpit's phone icon with CarPlay** (HW301 dongle, 2026-11-25).
+  *Car test pending.* Cause: while CarPlay owns the cluster phone tab, the cockpit is told an
+  HFP phone is on, but the lock state (BAP LockState) still came from stock. Stock
+  `BAPPropertyTelLockState` sends 8, "SIM not available (not plugged in)", whenever no
+  Bluetooth phone is attached to the car, which with CarPlay over a dongle is always; and the
+  lock state was not even marked supported. CarPlay now marks it supported, as stock does for
+  every phone, and sends 0 (NoLock); stock's value is held and replayed when CarPlay ends
+  (`VC lock state NoLock (stock N held)`, `stock lock state N` in `carplay_java.log`).
+  Found from a photo (the "!" sits on the phone icon, not on the signal bars) and SD logs 010/011
+  (2026-11-29), where signal, registration and battery all reached the cockpit correctly and
+  the "!" stayed. Two changes made on the way stay, because they also match stock:
+  - a RegistrationStatus not reported since the last reset (`hook/telephony` clears it on every
+    new Identify and disconnect, and iOS re-sends only the params that change) is sent as
+    registered home instead of 0 (not registered);
+  - the packet data type is 0xFF (unknown packet data network) instead of 0x00 "no data
+    service", which stock never sends.
+  `carplay_java.log` also logs what the iPhone reports
+  (`iPhone registration R [airplane] carrier C -> VC register state S`). Right after a connect
+  the iPhone may report 6 (emergency calls only) for a few seconds before 4 (home).
+- **HW301 dongle: no iPhone battery on the cockpit's phone tab** (SD logs 008/009,
+  2026-11-29). The car asks for the battery (StartPowerUpdates `0xAE00`)
+  at every connect, but the stock dongle never passes the iAP2 power messages on: they are
+  not in its Identify to the iPhone, and its relay drops them. The cockpit therefore got
+  "battery level not received" for the whole drive. The dongle's route guidance bridge now
+  carries them too: the iPhone's Identify gets StartPowerUpdates/StopPowerUpdates and
+  PowerUpdate, the iPhone is asked for battery level and charging state once the car asks (and
+  again when it reconnects), and its PowerUpdate goes to the car with those two values only.
+  If the iPhone rejects the Identify, the dongle drops the battery and keeps route guidance.
+  First car pass 2026-11-29 as v1181 (SD logs 010/011 and the dongle log): the iPhone accepted
+  the Identify and its battery reached the cockpit (`iPhone battery 59% -> VC level 59`). Nothing changes
+  on the head unit, which already reads PowerUpdate. New dongle image
+  `dongle/hw301/fw/hw301_v1180.tar` (marker `v1180-20261129185611`), now the newest HW301
+  image; `dongle/hw301/fw/hw301_v1181.tar` (marker `v1181-20261129185623`) is the same version
+  with logging. Otherwise identical to v1178, which stays available. Off switch: `/mnt/UDISK/cluster_battery.off` on the dongle.
 
 ## Improved
 
@@ -153,10 +179,21 @@ tests but have not been driven yet.
 
 ## Tests
 
+- `tests/hw301_dongle_test.c` (in `scripts/test_hw301.sh`): the phone Identify gets the power
+  messages with or without the route guidance component; the car's StartPowerUpdates waits for
+  the phone link and is sent as a battery-only request (params 5 and 6), straight through once
+  the link is up; the phone's PowerUpdate reaches the car with the current draw removed, also
+  when split over two link packets; one without battery values, a malformed one and any after
+  the car's stop stay on the dongle; a new car Identify forgets the request; a first rejection
+  drops the battery and keeps route guidance, a second drops route guidance.
 - `tests/GatedPhoneCommTest.java` (in `scripts/test_java_transports.sh`): EVT_TEL_COMM frames
   through the real `GatedPhoneService` with CarPlay holding the phone tab. Each iAP2
   RegistrationStatus reaches the cockpit as stock maps DSI, airplane mode is not registered, and
-  a status not reported (registration -1, with or without a signal) is registered home.
+  a status not reported (registration -1, with or without a signal) is registered home. The
+  network type is 0 (unknown) and the packet data type 0xFF (unknown), never 0 (no data service).
+  Stock's lock state reaches the cockpit until CarPlay takes the phone tab; then the lock
+  state is marked supported and NoLock, a later stock value is held, and it is replayed when
+  CarPlay ends.
 - `tests/CarPlayDisclaimerSkipTest.java` (in `scripts/test_java_transports.sh`): the real stock
   PhoneSMM tables under `CarPlayPhoneSMM`. The popup state is found by label (300553 on P5152)
   and keeps its enter action. Entering it from history presses *Switch to Apple CarPlay* once,

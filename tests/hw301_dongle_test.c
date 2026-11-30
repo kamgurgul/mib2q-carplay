@@ -430,18 +430,31 @@ static size_t phone_identify(uint8_t *m,int with_lists,int with_rgd){
 }
 static void test_rgd_identify(void){
     uint8_t m[512],out[1024],comp[64];size_t n,cn=car_comp(comp),o,pl;const uint8_t *p;
-    n=phone_identify(m,1,0);o=rgd_patch_identify(m,n,comp,cn,out,sizeof out);
+    n=phone_identify(m,1,0);o=bridge_patch_identify(m,n,comp,cn,0,out,sizeof out);
     assert(o==n+cn+2*4 && iap_msg_id(out,(uint32_t)o)==IAP_ID_INFO); /* 0x5203 was already listed */
     p=iap_param(out,o,ID_SENT_BY_ACC,&pl);assert(p && pl==4+2*3 && list_has(p,pl,RGD_START) && list_has(p,pl,RGD_STOP));
     p=iap_param(out,o,ID_RECV_BY_ACC,&pl);
     assert(p && pl==4+2*4 && list_has(p,pl,RGD_UPDATE) && list_has(p,pl,RGD_MANEUVER) && list_has(p,pl,RGD_LANE));
     p=iap_param(out,o,ID_RGD_COMPONENT,&pl);assert(p && pl==cn && !memcmp(p,comp,cn));
     p=iap_param(out,o,0x10,&pl);assert(p && pl==10);
-    assert(!rgd_patch_identify(m,n,comp,0,out,sizeof out));           /* no car component */
-    assert(!rgd_patch_identify(m,n,comp,cn,out,n+cn));                 /* no room */
-    n=phone_identify(m,0,0);assert(!rgd_patch_identify(m,n,comp,cn,out,sizeof out));
-    n=phone_identify(m,1,1);assert(!rgd_patch_identify(m,n,comp,cn,out,sizeof out));
-    n=phone_identify(m,1,0);put_be16(m+6,200);assert(!rgd_patch_identify(m,n,comp,cn,out,sizeof out));
+    assert(!bridge_patch_identify(m,n,comp,0,0,out,sizeof out));       /* no car component */
+    assert(!bridge_patch_identify(m,n,comp,cn,0,out,n+cn));             /* no room */
+    n=phone_identify(m,0,0);assert(!bridge_patch_identify(m,n,comp,cn,0,out,sizeof out));
+    n=phone_identify(m,1,1);assert(!bridge_patch_identify(m,n,comp,cn,0,out,sizeof out));
+    n=phone_identify(m,1,0);put_be16(m+6,200);assert(!bridge_patch_identify(m,n,comp,cn,0,out,sizeof out));
+    /* battery only: the power IDs, no route guidance component */
+    n=phone_identify(m,1,0);o=bridge_patch_identify(m,n,comp,0,1,out,sizeof out);
+    assert(o==n+2*3 && !iap_param(out,o,ID_RGD_COMPONENT,&pl));
+    p=iap_param(out,o,ID_SENT_BY_ACC,&pl);
+    assert(p && list_has(p,pl,PWR_START) && list_has(p,pl,PWR_STOP) && !list_has(p,pl,RGD_START));
+    p=iap_param(out,o,ID_RECV_BY_ACC,&pl);assert(p && list_has(p,pl,PWR_UPDATE) && !list_has(p,pl,RGD_UPDATE));
+    /* both: 0x5203 was already listed, everything else added once */
+    o=bridge_patch_identify(m,n,comp,cn,1,out,sizeof out);
+    assert(o==n+cn+2*7 && iap_param(out,o,ID_RGD_COMPONENT,&pl));
+    p=iap_param(out,o,ID_SENT_BY_ACC,&pl);assert(p && pl==4+2*5 && list_has(p,pl,PWR_START) && list_has(p,pl,RGD_START));
+    p=iap_param(out,o,ID_RECV_BY_ACC,&pl);assert(p && pl==4+2*5 && list_has(p,pl,PWR_UPDATE) && list_has(p,pl,RGD_LANE));
+    n=phone_identify(m,0,0);assert(!bridge_patch_identify(m,n,comp,0,1,out,sizeof out));   /* no lists */
+    n=phone_identify(m,1,1);assert(!bridge_patch_identify(m,n,comp,0,1,out,sizeof out));   /* has 0x1E */
 }
 static uint8_t sent_msg[2048];static size_t sent_len;static int sent_calls;static uint8_t sent_session;
 static void *phone_link_var;static uint8_t phone_ctrl_var=7;static int fake_link;
@@ -460,10 +473,10 @@ static int phone_ready_stock(void *l,uint8_t *d,uint32_t n,uint8_t s){
 }
 static void test_rgd_bridge(void){
     static const uint16_t start_body[]={6,0,0x0010};
-    uint8_t m[512],p[128],big[600];size_t n,cn;int first;
+    uint8_t m[512],p[128],big[600];size_t n,cn,pl;int first;const uint8_t *q;
     pthread_once(&g_rgd_once,no_bind);
     r_queue_send=queue_send;r_to_car=to_car;r_car_ready=car_ready_stock;r_phone_ready=phone_ready_stock;
-    r_cp_link=&phone_link_var;r_cp_ctrl=&phone_ctrl_var;g_rgd.off=0;
+    r_cp_link=&phone_link_var;r_cp_ctrl=&phone_ctrl_var;g_rgd.off=0;g_pwr.off=0;
     /* car Identify, then its start before any phone: kept */
     cn=car_comp(p);n=msg(m,IAP_ID_INFO,p,cn);rgd_car_ready(NULL,m,(uint32_t)n,1);
     assert(g_rgd.comp_len==cn && car_stock==1);
@@ -487,14 +500,78 @@ static void test_rgd_bridge(void){
     n=msg(m,0x5001,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==2); /* stock relays others */
     /* stop clears the replay cache */
     n=msg(m,RGD_STOP,NULL,0);rgd_car_ready(NULL,m,(uint32_t)n,1);assert(sent_calls==4 && !g_rgd.start_len);
-    /* a rejection turns the bridge off: the next Identify stays stock */
-    n=msg(m,IAP_ID_REJECTED,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(g_rgd.off && !g_rgd.phone_ok);
+    /* a rejection drops the battery first: the next Identify keeps route guidance */
+    assert(g_pwr.phone_ok);
+    n=msg(m,IAP_ID_REJECTED,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(g_pwr.off && !g_rgd.off && !g_rgd.phone_ok && !g_pwr.phone_ok);
     phone_link_var=NULL;n=msg(m,IAP_ID_START,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
-    assert(sent_calls==5 && !iap_param(sent_msg,sent_len,ID_RGD_COMPONENT,&cn));
-    n=msg(m,RGD_START,p,param(p,0,start_body,3));rgd_car_ready(NULL,m,(uint32_t)n,1);assert(sent_calls==5);
+    assert(sent_calls==5 && iap_param(sent_msg,sent_len,ID_RGD_COMPONENT,&cn) && g_rgd.phone_ok && !g_pwr.phone_ok);
+    q=iap_param(sent_msg,sent_len,ID_SENT_BY_ACC,&pl);assert(q && list_has(q,pl,RGD_START) && !list_has(q,pl,PWR_START));
+    /* a second rejection turns route guidance off: the next Identify stays stock */
+    n=msg(m,IAP_ID_REJECTED,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(g_rgd.off && !g_rgd.phone_ok);
+    n=msg(m,IAP_ID_START,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==6 && !iap_param(sent_msg,sent_len,ID_RGD_COMPONENT,&cn) && sent_len==phone_identify(big,1,0));
+    n=msg(m,RGD_START,p,param(p,0,start_body,3));rgd_car_ready(NULL,m,(uint32_t)n,1);assert(sent_calls==6);
     /* outside the phone callback nothing is rewritten */
-    n=phone_identify(m,1,0);g_rgd.off=0;iAP2LinkQueueSendData(NULL,m,(uint32_t)n,1,NULL,NULL);
-    assert(sent_calls==6 && sent_len==n);
+    n=phone_identify(m,1,0);g_rgd.off=0;g_pwr.off=0;iAP2LinkQueueSendData(NULL,m,(uint32_t)n,1,NULL,NULL);
+    assert(sent_calls==7 && sent_len==n);
+}
+/* ---- battery bridge (iAP2 power 0xAE00-0xAE02) ---- */
+static size_t power_update(uint8_t *m,int draw,int state,int level){
+    uint8_t p[64];size_t n=0;
+    if(draw>=0){put_be16(p+n,6);put_be16(p+n+2,0);put_be16(p+n+4,(unsigned)draw);n+=6;}
+    if(state>=0){put_be16(p+n,5);put_be16(p+n+2,PWR_CHARGING_STATE);p[n+4]=(uint8_t)state;n+=5;}
+    if(level>=0){put_be16(p+n,6);put_be16(p+n+2,PWR_CHARGE_LEVEL);put_be16(p+n+4,(unsigned)level);n+=6;}
+    return msg(m,PWR_UPDATE,p,n);
+}
+static void test_pwr_bridge(void){
+    uint8_t m[512],p[64];size_t n,pl;int s0,c0,k0;const uint8_t *q;
+    g_rgd.off=0;g_pwr.off=0;phone_link_var=NULL;
+    /* a car without the route guidance component, then its StartPowerUpdates (0,1,5,6): kept */
+    n=msg(m,IAP_ID_INFO,NULL,0);rgd_car_ready(NULL,m,(uint32_t)n,1);assert(!g_rgd.comp_len && !g_pwr.car_wants);
+    s0=sent_calls;k0=car_stock;
+    n=param(p,0,NULL,0);n+=param(p+n,1,NULL,0);n+=param(p+n,PWR_CHARGING_STATE,NULL,0);n+=param(p+n,PWR_CHARGE_LEVEL,NULL,0);
+    n=msg(m,PWR_START,p,n);rgd_car_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0 && g_pwr.car_wants && car_stock==k0+1);
+    /* the phone Identify carries the power messages only */
+    n=msg(m,IAP_ID_START,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0+1 && !iap_param(sent_msg,sent_len,ID_RGD_COMPONENT,&pl) && g_pwr.phone_ok && !g_rgd.phone_ok);
+    q=iap_param(sent_msg,sent_len,ID_SENT_BY_ACC,&pl);assert(q && list_has(q,pl,PWR_START) && list_has(q,pl,PWR_STOP));
+    q=iap_param(sent_msg,sent_len,ID_RECV_BY_ACC,&pl);assert(q && list_has(q,pl,PWR_UPDATE));
+    /* link attached: our own battery-only StartPowerUpdates on the control session */
+    n=msg(m,0x4e09,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0+2 && iap_msg_id(sent_msg,(uint32_t)sent_len)==PWR_START && sent_len==14 && sent_session==phone_ctrl_var);
+    assert(iap_param(sent_msg,sent_len,PWR_CHARGING_STATE,&pl) && pl==4 && iap_param(sent_msg,sent_len,PWR_CHARGE_LEVEL,&pl) && pl==4);
+    assert(!iap_param(sent_msg,sent_len,0,&pl) && !iap_param(sent_msg,sent_len,1,&pl));
+    /* phone PowerUpdate: current draw dropped, state and level to the car */
+    c0=car_calls;n=power_update(m,1500,1,87);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(car_calls==c0+1 && iap_msg_id(car_msg,(uint32_t)car_len)==PWR_UPDATE && car_len==6+5+6);
+    q=iap_param(car_msg,car_len,PWR_CHARGING_STATE,&pl);assert(q && pl==5 && q[4]==1);
+    q=iap_param(car_msg,car_len,PWR_CHARGE_LEVEL,&pl);assert(q && pl==6 && be16(q+4)==87);
+    assert(!iap_param(car_msg,car_len,0,&pl) && g_pwr.level==87 && g_pwr.state==1);
+    /* split over two link packets: whole; level only: passed; current draw only: nothing */
+    n=power_update(m,-1,2,100);rgd_phone_ready(NULL,m,8,1);assert(car_calls==c0+1);
+    rgd_phone_ready(NULL,m+8,(uint32_t)(n-8),1);assert(car_calls==c0+2 && car_len==n && g_pwr.level==100 && g_pwr.state==2);
+    n=power_update(m,-1,-1,99);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==c0+3 && car_len==12);
+    n=power_update(m,500,-1,-1);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==c0+3);
+    put_be16(m+6,40);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==c0+3);       /* malformed */
+    /* a later car start goes straight to the phone, battery only */
+    n=msg(m,PWR_START,p,param(p,0,NULL,0));rgd_car_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0+3 && iap_msg_id(sent_msg,(uint32_t)sent_len)==PWR_START && sent_len==14);
+    /* car stop: the phone gets StopPowerUpdates, later updates stay on the dongle */
+    n=msg(m,PWR_STOP,NULL,0);rgd_car_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0+4 && iap_msg_id(sent_msg,(uint32_t)sent_len)==PWR_STOP && sent_len==6 && !g_pwr.car_wants);
+    n=power_update(m,-1,1,50);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==c0+3);
+    /* a new car Identify forgets the request: a reconnecting phone gets no start */
+    n=msg(m,PWR_START,NULL,0);rgd_car_ready(NULL,m,(uint32_t)n,1);assert(sent_calls==s0+5 && g_pwr.car_wants);
+    n=msg(m,IAP_ID_INFO,NULL,0);rgd_car_ready(NULL,m,(uint32_t)n,1);assert(!g_pwr.car_wants);
+    phone_link_var=NULL;n=msg(m,IAP_ID_START,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    n=msg(m,0x4e09,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(sent_calls==s0+6);
+    n=power_update(m,-1,1,50);rgd_phone_ready(NULL,m,(uint32_t)n,1);assert(car_calls==c0+3);
+    /* battery switched off (build flag / off file) and no car component: the Identify stays stock */
+    g_pwr.off=1;phone_link_var=NULL;n=msg(m,IAP_ID_START,NULL,0);rgd_phone_ready(NULL,m,(uint32_t)n,1);
+    assert(sent_calls==s0+7 && sent_len==phone_identify(m,1,0) && !g_pwr.phone_ok);
+    g_pwr.off=0;
 }
 int main(void){
     bind_cf();r_client_invalidate=invalidate_client;r_plist_read=plist_read;r_plist_write=plist_write;r_derive=derive;
@@ -502,7 +579,7 @@ int main(void){
     r_setup=stock_setup;r_teardown=stock_teardown;r_pair_derive=pair_derive;
     r_cc_init=cc_init;r_cc_aad=cc_aad;r_cc_dec=cc_dec;r_cc_verify=cc_verify;r_send_cmd=send_command;
     test_profile();test_native_setup();test_car_setup_recovery();test_phone_lifecycle();test_phone_setup_failures();
-    test_controls();test_view_replay();test_crypto_failure();test_phone_crypto();test_rgd_identify();test_rgd_bridge();
+    test_controls();test_view_replay();test_crypto_failure();test_phone_crypto();test_rgd_identify();test_rgd_bridge();test_pwr_bridge();
     car_reset(1);t_release(k_type);t_release(k_conn);t_release(k_streams);t_release(k_displays);t_release(k_features);
-    puts("OK: native proxy isolation, car metadata/SETUP/keys, controls, reconnect, fail-closed crypto and route guidance bridge");return 0;
+    puts("OK: native proxy isolation, car metadata/SETUP/keys, controls, reconnect, fail-closed crypto, route guidance and battery bridge");return 0;
 }

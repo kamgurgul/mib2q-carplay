@@ -190,6 +190,42 @@ which the car stopped retrying. The cluster stream ran alongside (1,047 frames, 
 dropped=0 send_err=0`). Not yet covered: a long route, rerouting, phone Wi-Fi reconnect
 mid-route (replay path) and a head-unit log of the same session.
 
+### Battery bridge (v1180)
+
+The iPhone's battery never reached the car through the dongle. Head-unit logs 008/009
+(2026-11-29, v1178): the car sends StartPowerUpdates `0xAE00` with params 0, 1, 5 and 6
+right after its Identify (`stock StartPowerUpdates [00 04 00 00 00 04 00 01 00 04 00 05 00 04 00 06]`),
+and no PowerUpdate `0xAE01` ever comes back, so the cockpit's phone tab gets
+"battery level not received" (254) for the whole drive. Stock v129 has no power messages in its
+phone Identify: `CPSendIAP2MsgIds` (29 IDs) and `CPRecvIAP2MsgIds` (13 IDs) read from
+`CPAAProxyEx` contain no `0xAE0x`, and `0xAE00` is not in the car-to-phone switch either.
+
+v1180 carries the battery in the route guidance bridge, with the same hooks:
+
+- The phone Identify gets `0xAE00`/`0xAE02` in list 6 and `0xAE01` in list 7, with or without
+  the car's route guidance component.
+- The car's StartPowerUpdates / StopPowerUpdates are remembered per car session (a new car
+  Identify forgets them). When the phone accepted the power messages, it gets a request of the
+  dongle's own: StartPowerUpdates with BatteryChargingState (5) and BatteryChargeLevel (6)
+  only, also replayed when stock attaches a new phone link. The current-draw parameters (0, 1)
+  describe USB power the car does not supply to the phone here, so they are not asked for.
+- The phone's PowerUpdate goes to the car through `iap2_send_message_to_proxy_usb` with
+  parameters 5 and 6 only, while the car wants updates. An update with neither is dropped.
+- A phone rejection (`0x1d03`) of an Identify with the power messages turns the battery off
+  until restart and leaves route guidance on; a second rejection turns route guidance off.
+- Off: `-DCLUSTER_PWR=0`, `/mnt/UDISK/cluster_battery.off`, or the shim's global off switch.
+  Log lines start with `cluster_dual: pwr`; `rgd bridge on battery on` at startup,
+  `rgd phone Identify +route guidance +battery`, `pwr StartPowerUpdates (battery only) sent to
+  the new phone link` and `pwr phone PowerUpdate level=N state=S` show the path.
+
+First car pass 2026-11-29 as v1181 (dongle log `applogs-2026-11-29_20-13-40`, head-unit SD logs
+010/011): `rgd phone Identify +route guidance +battery 361 -> 463 bytes`, no rejection,
+`pwr StartPowerUpdates (battery only) sent to the new phone link` 0.8 s later, then
+`pwr phone PowerUpdate level=60 state=0`; iOS sends level and charging state in separate
+updates. On the head unit `iPhone battery 60% charging=0` and in Java
+`iPhone battery 59% -> VC level 59`. Not covered yet: a phone Wi-Fi reconnect (replay path) and
+a long drive.
+
 ### Main-screen SETUP window (stock, every image)
 
 Stock `CarPlayProxyApp::recvCarPlayVideoFrame` (v129 0x43970, `work/ghidra/relay_decomp.txt`):
@@ -490,11 +526,15 @@ of frames, `nal_ok=1 bad=0`):
 | 1173 | **same version as v1172**, also contains enabled logging (`build_dual.sh optA`, `v1173-20261027093537`). First car pass 2026-10-27 | `fw/hw301_v1173.tar` |
 | **1176** | v1172 + route guidance bridge (`build_dual.sh release`, `v1176-20261104084344`). First car pass 2026-10-28 with build `v1176-20261028100645` of the same source (not committed; release image rebuilt 2026-11-04) | `fw/hw301_v1176.tar` |
 | 1177 | **same version as v1176**, also contains enabled logging (`build_dual.sh optA`, `v1177-20261104084350`) | `fw/hw301_v1177.tar` |
-| **1178** | v1176 + the car's latest `updateViewArea` as `initialViewArea`/`adjacentViewAreas` in a reconnecting phone's `/info` (issue #68; source `9f9983d`, `build_dual.sh release`, `v1178-20261124092549`, SHA-256 `79e3c36d45a47cfbc105a3e52aaff260047e89e3aad89549846a8e7fc0c1b8f0`). `test_hw301.sh` passed; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. Car test passed (reported 2026-11-25, no logs saved) | **newest image**, `fw/hw301_v1178.tar` |
+| **1178** | v1176 + the car's latest `updateViewArea` as `initialViewArea`/`adjacentViewAreas` in a reconnecting phone's `/info` (issue #68; source `9f9983d`, `build_dual.sh release`, `v1178-20261124092549`, SHA-256 `79e3c36d45a47cfbc105a3e52aaff260047e89e3aad89549846a8e7fc0c1b8f0`). `test_hw301.sh` passed; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. Car test passed (reported 2026-11-25, no logs saved) | `fw/hw301_v1178.tar` |
 | 1179 | **same version as v1178**, also contains enabled logging (`build_dual.sh optA`, `v1179-20261124092559`, SHA-256 `28ee00a657172716526d7ac6cd102be0c44c54f2bdedda3f7555adc7aa752885`; 42 imports resolve) | `fw/hw301_v1179.tar` |
+| **1180** | v1178 + battery bridge (iAP2 power 0xAE00-0xAE02, battery level and charging state only; `build_dual.sh release`, `v1180-20261129185611`, SHA-256 `83879a7f572d67453b86d9766a23182b000cf0f82b1d6e09f9c816c46f13507c`). `test_hw301.sh` passed, also with ASan/UBSan; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. First car pass 2026-11-29 as v1181 | **newest image**, `fw/hw301_v1180.tar` |
+| 1181 | **same version as v1180**, also contains enabled logging (`build_dual.sh optA`, `v1181-20261129185623`, SHA-256 `6246497626456b7c3c2368ed1b9aa47b07f6073f6c096ef6f8943687a5980df7`; 42 imports resolve) | `fw/hw301_v1181.tar` |
 
 ## Open items
 
+- **Battery bridge (v1180/v1181), remaining part.** The first pass worked (2026-11-29). Still
+  open: a phone Wi-Fi reconnect (the replayed battery-only StartPowerUpdates) and a long drive.
 - **Route guidance bridge (v1176/v1177), remaining part.** The first pass worked. Still open:
   a long route with rerouting, phone Wi-Fi loss mid-route (the cached 0x5200 replay) and a
   head-unit log in the same session.

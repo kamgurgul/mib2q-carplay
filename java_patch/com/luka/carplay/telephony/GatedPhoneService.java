@@ -5,7 +5,7 @@
  * Gate = stock's own CarPlay verdict: FctID 14 arrives with mobileConnectionType 5
  * (BAPPropertyTelFSGSetup: TerminalModeDevice active && connection method 1).
  * While the gate is on, the VC sees an HFP phone instead (type 3, Tel_State 15 =
- * phone on without SIM), and the call functions 22/23/24 carry CarPlay's calls from
+ * MobileOn, as stock sends for a Bluetooth phone), and the call functions 22/23/24 carry CarPlay's calls from
  * DSICarplay.updateCallState.  Stock's values for the gated functions are cached and
  * replayed when the gate goes off.  Every other method passes straight through.
  *
@@ -47,7 +47,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private static final int MCT_HFP = 3, MCT_APPLE_LINK = 5, MCT_GOOGLE_LINK = 6;
     private static final String AA_PHONE_TAB_OFF = "/mnt/app/carplay_aa_phone_tab.off";
     private boolean aaAsHfp;
-    private static final int TEL_STATE_PHONE_ON_NO_SIM = 15;
+    private static final int TEL_STATE_MOBILE_ON = 15;   /* stock: activation on, TELMODE_HFP */
     private static final int SLOTS = 7;
     private static final int NO_DURATION = CALL_DURATION_NOT_AVAILABLE;
 
@@ -122,10 +122,18 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private boolean haveStockRegState, haveStockProvider, haveStockMissed;
     private int stockProvNameValid, stockProvIdValid, stockMissedCalls, stockMissedNumbers;
     private CombiBAPhoneMobileBatteryLevel stockBattery;
+    /* Stock LockState (BAP 0 NoLock, 8 SIMNotAvailable...), -1 = none yet. */
+    private int stockLock = -1, loggedStockLock = -2;
+    /* BAP LockState NoLock: the iPhone's SIM works whenever CarPlay has a call path.  Stock
+     * BAPPropertyTelLockState sends 8 (SIMNotAvailable) while no Bluetooth phone is attached,
+     * which with CarPlay over a dongle is always; the VC shows that as "!" on its phone icon. */
+    static final int BAP_LOCK_STATE_NO_LOCK = 0;
     private String stockProvName, stockProvId;
 
     /* CarPlay signal/carrier from the stock CommunicationsUpdate (hook EVT_TEL_COMM). */
-    private int signalPct, regState = bapRegisterState(-1, false);
+    private int signalPct, regState = bapRegisterState(-1, false), regRaw = -1;
+    private boolean airplane;
+    private String loggedReg;
     private String carrier = "";
     /* iPhone battery 0..100 from PowerUpdate, -1 = not reported. */
     private int batteryPct = -1, loggedBatteryPct = -2;
@@ -596,7 +604,9 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         /* iAP2 SignalStrength 0..5 -> BAP percent (stock DSI scale, 20 per bar). */
         signalRaw = sig;
         signalPct = sig < 0 ? 0 : Math.min(sig, 5) * 20;
-        regState = bapRegisterState(reg, d.bool("airplane", false));
+        regRaw = reg;
+        airplane = d.bool("airplane", false);
+        regState = bapRegisterState(reg, airplane);
         carrier = d.str("carrier", "");
         batteryPct = d.num("battery", -1);
         if (gated) publishComm();
@@ -617,15 +627,26 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             new CombiBAPhoneMobileBatteryLevel.ChargeLevel(level, pct >= 0 && pct < 20));
     }
 
+    /* BAP RegisterState NetworkType 0x00 = unknown; PacketDataNetworkType 0xFF = unknown packet
+     * data network.  iAP2 reports neither.  0x00 there is "no data service", which stock never
+     * sends (BAPPropertyRegisterStateUtil.getCombiDataNetworkType falls back to 0xFF). */
+    static final int BAP_NETWORK_TYPE_UNKNOWN = 0, BAP_PACKET_DATA_UNKNOWN = 0xFF;
+
     private void publishComm() {
         real.updateSignalQuality(signalPct);
-        real.updateRegisterState(regState, 0, 0);
+        real.updateRegisterState(regState, BAP_NETWORK_TYPE_UNKNOWN, BAP_PACKET_DATA_UNKNOWN);
         int valid = carrier.length() > 0 ? 1 : 0;
         real.updateNetworkProvider(valid, carrier, valid, carrier);
         real.updateMobileBatteryLevel(batteryLevel(batteryPct));
         if (signalRaw != loggedSignalRaw) {
             loggedSignalRaw = signalRaw;
             Log.i(TAG, "iPhone signal " + signalRaw + "/5 -> VC quality " + signalPct);
+        }
+        String reg = "iPhone registration " + regRaw + (airplane ? " airplane" : "")
+            + (carrier.length() > 0 ? " carrier " + carrier : " no carrier") + " -> VC register state " + regState;
+        if (!reg.equals(loggedReg)) {
+            loggedReg = reg;
+            Log.i(TAG, reg);
         }
         if (batteryPct != loggedBatteryPct) {
             loggedBatteryPct = batteryPct;
@@ -714,7 +735,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     private void publishCarPlay() {
         real.updateFsgSetup(asHfp(stockFsg));
-        real.updateFSGOperationState(TEL_STATE_PHONE_ON_NO_SIM, false, true);
+        real.updateFSGOperationState(TEL_STATE_MOBILE_ON, false, true);
         boolean[] support = new boolean[MOBILE_SERVICE_SUPPORT_MAX];
         support[MOBILE_SERVICE_SUPPORT_CALL_STATE] = true;
         support[MOBILE_SERVICE_SUPPORT_CALL_INFO] = true;
@@ -729,10 +750,13 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         support[MOBILE_SERVICE_SUPPORT_FAVORITE_LIST] = true;
         support[MOBILE_SERVICE_SUPPORT_MISSED_CALL_INDICATION] = true;
         support[MOBILE_SERVICE_SUPPORT_REGISTER_STATE] = true;
+        support[MOBILE_SERVICE_SUPPORT_LOCK_STATE] = true;     /* stock: always true */
         support[MOBILE_SERVICE_SUPPORT_NETWORK_PROVIDER] = true;
         support[MOBILE_SERVICE_SUPPORT_SIGNAL_QUALITY] = true;
         support[MOBILE_SERVICE_SUPPORT_MOBILE_BATTERY_LEVEL] = true;
         real.updateMobileServiceSupport(support);
+        real.updateLockState(BAP_LOCK_STATE_NO_LOCK);
+        Log.i(TAG, "VC lock state NoLock (stock " + stockLock + " held)");
         muted = false;
         real.updateMicMuteState(false);
         publishCalls();
@@ -744,6 +768,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         if (stockFsg != null) real.updateFsgSetup(forStockCluster(stockFsg));
         if (haveStockOp) real.updateFSGOperationState(stockTelState, stockPrivacy, stockEnhancedPrivacy);
         if (stockSupport != null) real.updateMobileServiceSupport(stockSupport);
+        if (stockLock >= 0) real.updateLockState(stockLock);
         real.updateCallStates(stockStates, stockEcallPending);  /* null = stock's EMPTY_CALL_STATES */
         real.updateCallInfo(stockInfos);
         real.updateCallDurations(stockDurations != null ? stockDurations : noDurations());
@@ -824,7 +849,15 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     /* ---------------- pass-through ---------------- */
 
-    public void updateLockState(int i) { real.updateLockState(i); }
+    /* With CarPlay the stock value describes the car's Bluetooth phone, not the iPhone: held. */
+    public synchronized void updateLockState(int i) {
+        stockLock = i;
+        if (i != loggedStockLock) {
+            loggedStockLock = i;
+            Log.i(TAG, "stock lock state " + i + (gated ? " (held, CarPlay owns the phone tab)" : " -> VC"));
+        }
+        if (!gated) real.updateLockState(i);
+    }
     /* With CarPlay calls the stock HFP disconnect reason belongs to no call shown on the VC. */
     public synchronized void updateDisconnectReason(int i) { if (!gated) real.updateDisconnectReason(i); }
     public void dialNumberResult(int i) { real.dialNumberResult(i); }
