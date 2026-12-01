@@ -19,6 +19,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 - [Requirements](#requirements)
 - [Build](#build)
 - [Install](#install)
+- [Recovery: head unit stuck on the boot logo](#recovery-head-unit-stuck-on-the-boot-logo)
 - [Logs and diagnostics](#logs-and-diagnostics)
 - [Tests](#tests)
 - [Repository layout](#repository-layout)
@@ -312,6 +313,7 @@ The manual SSH install, the exact config edits and the verification steps are in
 | `mods/logging_MoreIncredibleBash/` | save all logs to `<card>/carplay_logs/NNN/`, then turn on verbose logging |
 | `mods/extract_lsd_MoreIncredibleBash/` | copy `lsd.jxe` to the card (read-only on the unit) |
 | `mods/menu_install_MoreIncredibleBash/` | add the **CarPlay-RGI** page to the Green Engineering Menu ([see below](#carplay-rgi-menu-green-engineering-menu)) |
+| `mods/rescue_MoreIncredibleBash/` | not a menu script: a rescue card for a unit stuck on the boot logo ([see below](#recovery-head-unit-stuck-on-the-boot-logo)) |
 | `rgd_enable_…` / `rgd_disable_…` | turn route guidance on/off at runtime |
 | `aa_cluster_on_…` / `aa_cluster_off_…` | turn the Android Auto cluster map on/off (applies on the next phone connect) |
 | `touchpad_dpad_on_…` / `touchpad_dpad_off_…` | MMI touchpad as CarPlay D-pad on/off; off = stock touchpad input (next CarPlay connect) |
@@ -356,6 +358,47 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 
 After a new build, keep using **Install / update**; re-run menu_install only when the mod
 scripts themselves changed.
+
+## Recovery: head unit stuck on the boot logo
+
+If the HMI stops booting after an install, the splash screen keeps coming back and GEM and
+M.I.B. can't be opened. The rescue card in
+[`mods/rescue_MoreIncredibleBash/`](mods/rescue_MoreIncredibleBash/README.md) removes the
+CarPlay jar without opening the unit. It comes from
+[luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/rescue_MoreIncredibleBash)
+and was confirmed on a car there
+([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)).
+
+**Prepare the card:**
+
+1. Put **M.I.B. 3.7.1**
+   ([release](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/releases/tag/V3.7.1)) on a
+   FAT32 SD card, as usual.
+2. Copy the rescue folder's files over it, replacing the existing ones:
+   - `Swdlautorun.txt` (an empty file) into the card root. It turns on SWDL autorun. M.I.B.
+     ships it switched off as `_Swdlautorun.txt`.
+   - `Launcher/stuff.sh` into `Launcher/`. It is M.I.B.'s own script, plus two blocks at the
+     start: one deletes `carplay_hook.jar` from `/mnt/app/eso/hmi/lsd/jars`, the other puts
+     back a stock `usblauncher_otg.lua` if an older installer left a `.carplay-stock` backup.
+
+**Use it:**
+
+1. Battery off.
+2. Insert the SD card.
+3. Battery on.
+4. Ignition on, or start the engine.
+5. Wait. On the confirmed car the screen went splash → black → splash → black, and then a hard
+   reset with the button combination was needed.
+6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card.
+7. The HMI boots normally, without CarPlay.
+
+**Afterwards:**
+
+- The card removes only the jar. The hooks and the patched `smartphone_integrator.json` and
+  `dio_manager.json` are still on the unit. Run `mods/uninstall_MoreIncredibleBash/` to restore
+  the stock configs, or install a fixed release again.
+- Keep the rescue card separate from your normal M.I.B. card: every time it runs, it deletes
+  the CarPlay jar again.
 
 ## Logs and diagnostics
 
