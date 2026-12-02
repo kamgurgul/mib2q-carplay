@@ -128,7 +128,7 @@ status_page() {
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
     echo "cluster map choice (long roller press): $map"
-    for m in cluster_video.pause_hidden aa_cluster.keyframe_refocus aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
+    for m in cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
              aa_cluster.uiconfig_legacy aa_cluster.insets \
              mibr-carplay111-view.animation mibr-carplay111-viewareas.single; do
         [ -e "$RD/$m" ] && echo "set: $RD/$m"
@@ -304,13 +304,18 @@ case $ACT in
             "Cluster map keeps streaming while hidden (default)."
         ;;
     aa_refocus)
-        # Opt-in, Android Auto: when the cluster map renderer needs a key frame the tee no longer
-        # holds, bounce the cluster display's video focus (native, then projected after 200 ms)
-        # so the phone sends one, at most every 10 s. Without it the map waits for the phone's
-        # next periodic key frame (a minute or two). Read live.
-        marker_toggle /mnt/app/root/aa_cluster.keyframe_refocus \
-            "Android Auto cluster map asks the phone for a key frame when it needs one (opt-in, test)." \
-            "Android Auto cluster map waits for the phone's own key frames (default)."
+        # Android Auto, default ON from 1.6 (issue #79): when the cluster map renderer needs a key
+        # frame the tee no longer holds (every switch between Android Auto and the MMI), bounce
+        # the cluster display's video focus (native, then projected after 200 ms) so the phone
+        # sends one, at most every 10 s. OFF writes the opt-out file: the map then waits for the
+        # phone's next periodic key frame (a minute or two). Read live. The 1.5 opt-in file is
+        # no longer read; the button clears it (after marker_toggle has mounted /mnt/app rw).
+        marker_toggle /mnt/app/root/aa_cluster.keyframe_refocus_off \
+            "Android Auto cluster map waits for the phone's own key frames (OFF: up to a minute or two after switching between Android Auto and the MMI)." \
+            "Android Auto cluster map asks the phone for a key frame when it needs one (default)."
+        if [ -e /mnt/app/root/aa_cluster.keyframe_refocus ]; then
+            rm -f /mnt/app/root/aa_cluster.keyframe_refocus; sync
+        fi
         ;;
     noasm)
         # The software decoder (fallback when the hardware decoder is off) uses FFmpeg's

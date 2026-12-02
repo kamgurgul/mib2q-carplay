@@ -44,11 +44,13 @@ for sh in $shells; do
     printf 'state=decoding\nsource=carplay\ndecoder=hardware\nhw_off=none\nframes=42\n' > "$T/st/tmp/altscreen_render.status"
     : > "$T/st/root/cluster_video.pause_hidden"
     : > "$T/st/root/aa_cluster.turncard_off"
+    : > "$T/st/root/aa_cluster.keyframe_refocus_off"
     echo audi > "$T/st/root/cluster_map_source"
     CP_GEM_DIR=$G CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && grep -q '^decoder=hardware' "$T/out" && grep -q 'no CarPlay cluster session' "$T/out" \
         && grep -q 'set: .*cluster_video.pause_hidden' "$T/out" \
         && grep -q 'set: .*aa_cluster.turncard_off' "$T/out" \
+        && grep -q 'set: .*aa_cluster.keyframe_refocus_off' "$T/out" \
         && grep -q '^cluster map choice (long roller press): Audi$' "$T/out" || { cat "$T/out"; fail "$sh" "status page rc=$rc"; }
     # No saved choice: the phone map, as the Java default.
     rm -f "$T/st/root/cluster_map_source"

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build a complete, versioned release: release/mib2q-carplay-<version>/ and its .zip.
 #
-#   ./scripts/build_release.sh              # version 1.5, full build first
-#   VERSION=1.5 ./scripts/build_release.sh
+#   ./scripts/build_release.sh              # the newest docs/release/CHANGELOG-<version>.md, full build first
+#   VERSION=1.5 ./scripts/build_release.sh  # another version (its RELEASE_NOTES-<version>.md must exist)
 #   NO_BUILD=1 ./scripts/build_release.sh   # reuse the current staged build
 #
 # Layout:
@@ -17,7 +17,14 @@ set -euo pipefail
 [ "$#" -eq 0 ] || { echo "usage: [VERSION=x.y] [NO_BUILD=1] ./scripts/build_release.sh"; exit 2; }
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.5}"
+# Default: the version of the newest changelog, the release being worked on. A fixed default
+# went stale (1.5 while the tree was 1.6) and labelled new code with the old version.
+latest_changelog_version() {
+    ls "$PROJECT_DIR/docs/release" | sed -n 's/^CHANGELOG-\([0-9][0-9.]*\)\.md$/\1/p' \
+        | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+}
+VERSION="${VERSION:-$(latest_changelog_version)}"
+[ -n "$VERSION" ] || { echo "ERROR: no docs/release/CHANGELOG-<version>.md; set VERSION="; exit 1; }
 NAME="mib2q-carplay-$VERSION"
 OUT="$PROJECT_DIR/release/$NAME"
 MODS="$PROJECT_DIR/mods"
@@ -25,7 +32,7 @@ STAGED="$MODS/install_MoreIncredibleBash/mod/carplay"
 NOTES="$PROJECT_DIR/docs/release/RELEASE_NOTES-$VERSION.md"
 FFMPEG_LICENSE_URL="https://raw.githubusercontent.com/FFmpeg/FFmpeg/n6.1.5/COPYING.LGPLv2.1"
 
-[ -f "$NOTES" ] || { echo "ERROR: missing $NOTES"; exit 1; }
+[ -f "$NOTES" ] || { echo "ERROR: missing $NOTES (release notes for $VERSION; VERSION=x.y builds another release)"; exit 1; }
 
 if [ "${NO_BUILD:-0}" != 1 ]; then
     bash "$PROJECT_DIR/scripts/build_all.sh"

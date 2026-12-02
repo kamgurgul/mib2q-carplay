@@ -4,7 +4,9 @@
  * the cached keyframe, a newer client replaces the old one, reset closes the client, and an
  * overflowed cache makes a new client wait for the next keyframe. Issue #48: a SIGPIPE raised
  * at the writer thread (QNX io-pkt does that when the renderer closed its end) must not end
- * the process, and a client that resets mid-stream costs only that client.
+ * the process, and a client that resets mid-stream costs only that client. Each client's first
+ * key frame is logged with where it came from (issue #79: the freeze after a main-screen yield
+ * is the "waited for the phone's next one" case).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -28,6 +30,7 @@
 static pthread_mutex_t seen_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t writer_thread;
 static int writer_seen, clients_lost, clients_closed;
+static int kf_cached, kf_start, kf_phone, kf_gone, drop_logs;
 
 void aa_log(const char *fmt, ...)
 {
@@ -35,7 +38,31 @@ void aa_log(const char *fmt, ...)
     if (!strncmp(fmt, "tee.client connected", 20)) { writer_thread = pthread_self(); writer_seen = 1; }
     if (!strncmp(fmt, "tee.client lost", 15)) clients_lost++;
     if (!strncmp(fmt, "tee.client closed its end", 25)) clients_closed++;
+    if (!strncmp(fmt, "tee.client keyframe after", 25)) {
+        if (strstr(fmt, "(cached)")) kf_cached++;
+        else if (strstr(fmt, "(stream start)")) kf_start++;
+        else if (strstr(fmt, "phone's next one")) kf_phone++;
+    }
+    if (!strncmp(fmt, "tee.client gone after waiting", 29)) kf_gone++;
+    if (!strncmp(fmt, "tee.drop", 8)) drop_logs++;
     pthread_mutex_unlock(&seen_lock);
+}
+
+/* The key-frame log lines reach these counts within 1.5 s. The writer thread logs right after
+ * the send (or the close), so the client can see its data before the line is counted. */
+static int kf_counts(int cached, int start, int phone, int gone)
+{
+    int i, ok = 0;
+    for (i = 0; i < 75 && !ok; i++) {
+        pthread_mutex_lock(&seen_lock);
+        ok = kf_cached == cached && kf_start == start && kf_phone == phone && kf_gone == gone;
+        pthread_mutex_unlock(&seen_lock);
+        if (!ok) usleep(20000);
+    }
+    if (!ok)
+        printf("FAIL: key-frame log cached=%d start=%d phone=%d gone=%d, wanted %d %d %d %d\n",
+               kf_cached, kf_start, kf_phone, kf_gone, cached, start, phone, gone);
+    return ok;
 }
 int aa_marker(const char *path) { (void)path; return 0; }
 
@@ -122,7 +149,7 @@ static void expect(int fd, const unsigned char *a, size_t an, const unsigned cha
 
 int main(void)
 {
-    int a, b, c, d, e, i;
+    int a, b, c, d, e, f, i;
     pthread_t writer;
     struct linger rst = { 1, 0 };
     static unsigned char big[300 * 1024];
@@ -146,6 +173,7 @@ int main(void)
     expect(a, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "keyframe with SPS/PPS");
     aa_tee_frame(P1, sizeof(P1));
     expect(a, P1, sizeof(P1), NULL, 0, "live P frame");
+    assert(kf_counts(0, 1, 0, 0));      /* the stream's first key frame, after the client came */
 
     /* A newer client replaces the old one and starts on the cached keyframe. */
     b = client();
@@ -155,6 +183,7 @@ int main(void)
     expect(b, P1, sizeof(P1), NULL, 0, "join: cached P frame");
     aa_tee_frame(P2, sizeof(P2));
     expect(b, P2, sizeof(P2), NULL, 0, "join: then live");
+    assert(kf_counts(1, 1, 0, 0));      /* logged once per client, not per AU */
 
     /* Reset (new stream) closes the client; the renderer reconnects for a fresh decoder. */
     aa_tee_reset("test");
@@ -168,30 +197,54 @@ int main(void)
     memcpy(big, P1, sizeof(P1));
     for (i = 0; i < 40; i++) aa_tee_frame(big, sizeof(big));   /* 12 MB > budget */
     (void)aa_tee_keyframe_wanted();
-    c = client();
-    assert(nothing_for(c, 400));        /* the keyframe was dropped: wait for the next one */
+    f = client();
+    assert(nothing_for(f, 400));        /* the keyframe was dropped: wait for the next one */
+    c = client();                       /* a renderer that reconnects while it waits */
+    assert(closed_within(f, 1500));
+    close(f);
+    assert(kf_counts(1, 1, 0, 1));      /* the replaced client's wait is logged when it goes */
+    assert(nothing_for(c, 400));
     /* ... and the tee records that the client needs one (aa_focus.c may ask the phone). */
     assert(aa_tee_keyframe_wanted() == 1);
+    usleep(250000);
+    assert(aa_tee_keyframe_wanted() == 1);   /* stands while the client still waits */
     aa_tee_frame(IDR, sizeof(IDR));
     expect(c, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "after overflow: next keyframe");
+    assert(kf_counts(1, 1, 1, 1));      /* issue #79: the wait for the phone's next key frame */
     aa_tee_frame(P3, sizeof(P3));
     expect(c, P3, sizeof(P3), NULL, 0, "after overflow: live");
     (void)aa_tee_keyframe_wanted();
     usleep(250000);
     assert(aa_tee_keyframe_wanted() == 0);   /* a client that has a keyframe wants nothing */
 
-    /* Back-channel: one byte 'K' from the renderer (damaged picture) is recorded once. */
+    /* Back-channel: one byte 'K' from the renderer (damaged picture) raises the request. It
+     * stands until a key frame has reached the client, then clears, so aa_focus.c never serves
+     * an answered request again (issue #79, car log 001: a second bounce 10 s later). */
     {
         int kf = 0;
         assert(write(c, "K", 1) == 1);
         for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
         assert(kf);
-        assert(aa_tee_keyframe_wanted() == 0);
+        usleep(250000);
+        assert(aa_tee_keyframe_wanted() == 1);   /* reading it changes nothing */
+        aa_tee_frame(IDR, sizeof(IDR));
+        expect(c, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "back-channel: next keyframe");
+        for (i = 0; i < 50 && aa_tee_keyframe_wanted(); i++) usleep(20000);
+        assert(aa_tee_keyframe_wanted() == 0);   /* answered */
+        aa_tee_frame(P3, sizeof(P3));
+        expect(c, P3, sizeof(P3), NULL, 0, "back-channel: then live");
+        /* A request goes with the client that made it. */
+        assert(write(c, "K", 1) == 1);
+        kf = 0;
+        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        assert(kf);
     }
     /* A renderer that closes its end is dropped on the next read, not at the next send. */
     close(c);
     for (i = 0; i < 50 && !closed_end(); i++) usleep(20000);
     assert(closed_end() == 1);
+    for (i = 0; i < 50 && aa_tee_keyframe_wanted(); i++) usleep(20000);
+    assert(aa_tee_keyframe_wanted() == 0);
 
     /* Issue #48. QNX io-pkt generates SIGPIPE for the writer thread on its first send after
      * the renderer closed its end (the 120 s reconnect), and gal keeps the default action, so
@@ -228,12 +281,78 @@ int main(void)
     e = client();
     expect(e, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "after a reset client: cached keyframe");
     close(e);
+    assert(kf_counts(3, 1, 1, 1));      /* b, d and e joined on the cached one */
+
+    /* A picture the tee cannot keep (over its 2 MB AU limit) in a running group: every later
+     * AU is dropped until the phone's next key frame. Until 1.6 nothing asked for one (only an
+     * evicted key frame did), so the cockpit map stood still for a minute or two. */
+    {
+        static unsigned char huge[2u * 1024u * 1024u + 16u];
+        int g, h, kf = 0, drops_seen;
+        memcpy(huge, P1, sizeof(P1));
+        aa_tee_reset("drop test");
+        g = client();
+        aa_tee_codec(SPS_PPS, sizeof(SPS_PPS));
+        aa_tee_frame(IDR, sizeof(IDR));
+        expect(g, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "drop: stream start");
+        aa_tee_frame(P1, sizeof(P1));
+        expect(g, P1, sizeof(P1), NULL, 0, "drop: live");
+        assert(aa_tee_keyframe_wanted() == 0);
+        aa_tee_frame(huge, sizeof(huge));
+        aa_tee_frame(huge, sizeof(huge));        /* the second one is already in the wait */
+        aa_tee_frame(P2, sizeof(P2));            /* undecodable without the dropped picture */
+        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        assert(kf);                              /* the watching client needs a key frame */
+        assert(nothing_for(g, 300));
+        assert(aa_tee_keyframe_wanted() == 1);   /* stands until one comes */
+        aa_tee_frame(IDR, sizeof(IDR));
+        expect(g, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "drop: next keyframe");
+        for (i = 0; i < 50 && aa_tee_keyframe_wanted(); i++) usleep(20000);
+        assert(aa_tee_keyframe_wanted() == 0);   /* answered, and the stream is whole again */
+        aa_tee_frame(P3, sizeof(P3));
+        expect(g, P3, sizeof(P3), NULL, 0, "drop: then live");
+        usleep(250000);
+        assert(aa_tee_keyframe_wanted() == 0);
+        assert(kf_counts(3, 2, 2, 1));           /* g: stream start, then the phone's next one */
+
+        /* With no client nothing is asked; a client that joins gets the cached group, then
+         * asks once it has caught up to the lost picture. */
+        drops_seen = closed_end();
+        close(g);
+        for (i = 0; i < 50 && closed_end() == drops_seen; i++) usleep(20000);
+        assert(closed_end() == drops_seen + 1);
+        aa_tee_frame(huge, sizeof(huge));
+        usleep(300000);
+        assert(aa_tee_keyframe_wanted() == 0);
+        h = client();
+        expect(h, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "lost stream: cached keyframe");
+        expect(h, P3, sizeof(P3), NULL, 0, "lost stream: cached P frame");
+        kf = 0;
+        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        assert(kf);
+        aa_tee_frame(IDR, sizeof(IDR));
+        expect(h, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "lost stream: next keyframe");
+        for (i = 0; i < 50 && aa_tee_keyframe_wanted(); i++) usleep(20000);
+        assert(aa_tee_keyframe_wanted() == 0);
+        assert(kf_counts(4, 2, 3, 1));           /* h: cached, then the phone's next one */
+        close(h);
+
+        /* One log line per lost group, not per dropped AU; none for a drop at stream start. */
+        aa_tee_reset("drop test: start");
+        aa_tee_codec(SPS_PPS, sizeof(SPS_PPS));
+        aa_tee_frame(huge, sizeof(huge));
+        pthread_mutex_lock(&seen_lock);
+        drops_seen = drop_logs;
+        pthread_mutex_unlock(&seen_lock);
+        if (drops_seen != 2) { printf("FAIL: %d tee.drop lines, wanted 2\n", drops_seen); return 1; }
+    }
 
     /* NAL scan used by the producer. */
     assert(aa_nal_types(IDR, sizeof(IDR)) == (1u << 5));
     assert(aa_nal_types(SPS_PPS, sizeof(SPS_PPS)) == ((1u << 7) | (1u << 8)));
 
     printf("aa_tee_test: keyframe gating, SPS/PPS prefix, live, mid-stream join, client replace, "
-           "reset, overflow, key frame wanted, back-channel, SIGPIPE at the writer, client reset PASS\n");
+           "reset, overflow, key frame wanted until served, key-frame wait log, back-channel, "
+           "SIGPIPE at the writer, client reset, key frame wanted after a mid-stream drop PASS\n");
     return 0;
 }

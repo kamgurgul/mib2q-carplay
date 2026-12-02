@@ -163,29 +163,40 @@ M.I.B. prints "Nothing to do!". If the script is started on the RCC it hands its
 
 1. remounts `/mnt/app` and `/mnt/system` read-write;
 2. copies each flat release file to its fixed path and every file under `root/` to the same path
-   under `/`, each through `<file>.carplay-new.<pid>`
-   and an atomic `mv`, and sets its mode (755 for `.so`, `maneuver_render`, `*.sh`; 644 otherwise);
-3. deletes M.I.B.'s `NavActiveIgnore.jar` / `navignore_*.jar` if present (see [Traps](#-traps));
-4. replaces the `"carplay"` child of `smartphone_integrator.json` with `carplay_child.json`, keeping
-   the trailing comma, and refuses to write if the child count would change;
-5. registers every hook message ID in `dio_manager.json` (see
+   under `/` as `<file>.carplay-new.<pid>`, next to the file it replaces, and sets its mode (755
+   for `.so`, `maneuver_render`, `*.sh`; 644 otherwise). Nothing is live yet;
+3. writes the new `smartphone_integrator.json` to a temporary file: the `"carplay"` child replaced
+   with `carplay_child.json` (and `"gal"` with `aa_child.json` when the release has Android Auto),
+   keeping the trailing comma, refusing if the child count would change;
+4. writes the new `dio_manager.json` the same way, with every hook message ID registered (see
    [Route-guidance message IDs](#-route-guidance-message-ids));
-6. runs `sync` and prints `DONE (install). Reboot the HU to load.`
+5. only when steps 2 to 4 all worked: renames every file and both configs into place. If any of
+   them failed, it removes what it staged and stops with `FAILED (install): nothing was replaced
+   on the unit.`, so a failed update leaves the previous release running;
+6. deletes M.I.B.'s `NavActiveIgnore.jar` / `navignore_*.jar` if present (see [Traps](#-traps)) and
+   the 1.5 settings files 1.6 no longer reads (`aa_cluster.keyframe_refocus`, `aa_cluster.turncard`);
+7. runs `sync` and prints `DONE (install). Reboot the HU to load.`
 
-It stops no processes and does not reboot. Re-running it is safe: the stock backups are taken once
-and never overwritten by a patched file.
+It stops no processes and does not reboot. Re-running it is safe. Each config's stock backup
+(`.carplay-stock`) is never replaced by a patched file. It is taken again when the live config is
+stock: a firmware update or a manual restore put it back, so the older backup would be outdated.
 
-**3. Read the output.** Look for `SI json patched` and `dio_manager.json route-guidance IDs registered`
-(or `already registered`). A `WARN` line means that file had an unexpected layout and was left as-is:
+**3. Read the output.** Look for `SI json: carplay + gal child patched` (`carplay` alone without
+Android Auto) and `dio_manager.json: all hook message IDs registered` (or `already registered`),
+then `DONE (install)`. A `WARN` line before `FAILED (install)` names the file the installer could
+not patch; with `FAILED (install): nothing was replaced on the unit.` the unit is as it was:
 
 | Output | Meaning | What to do |
 |---|---|---|
 | `no payload in …/carplay (release files or root/ tree)` | neither release files nor `root/` found | stage the card again |
 | `FAILED release incomplete, missing in …: <names>` | only part of the release reached `mod/carplay/` | copy all release assets again |
 | `FAILED listing payload` | `find` over `root/` failed with an unexpected error | check the card, or use the flat release layout |
+| `FAILED copy …` / `FAILED mkdir …` | a file could not be read from the card or written to the unit | check the card and free space, re-run |
 | `WARN no carplay_child.json resource` | JSON patch skipped, the hook will never load | put `carplay_child.json` in `mod/carplay/` and re-run |
-| `WARN unsupported carplay layout` / `expected one carplay child` | SI json not in the stock shape | edit it by hand ([manual step 3](#3-edit-two-config-files)) |
-| `WARN dio_manager.json: …; left as-is` | the ID lists were not found exactly once | add the IDs by hand before rebooting |
+| `WARN unsupported carplay layout` / `expected one carplay child` | SI json not in the stock shape; install stopped | edit it by hand ([manual step 3](#3-edit-two-config-files)) |
+| `WARN dio_manager.json: …; left as-is` | the ID lists were not found exactly once; install stopped | add the IDs by hand, then re-run |
+| `WARN Android Auto: gal child left stock …` and `DONE (install), but no Android Auto cluster map` | the `"gal"` child is not in the stock shape; CarPlay is installed, Android Auto stays stock | edit the `"gal"` child by hand if you want the Android Auto cluster map |
+| `FAILED (install): partly installed …` | a rename failed after others had gone live (not seen so far) | re-run the install, or uninstall, before rebooting |
 
 **4. Flush and reboot** - see [Reboot and verify](#-reboot-and-verify).
 
@@ -355,9 +366,11 @@ wrong list is moved to the right one: `0x5203` among the received IDs kept CarPl
 
 It does this in plain ksh: it reads the file line by line, appends each
 missing ID before the list's closing `]`, leaves `##` lines alone, refuses to write unless it found
-exactly one of each list and all IDs are present afterwards, backs up the stock file once as
-`dio_manager.json.carplay-stock` and swaps the result in with an atomic rename. Re-running it is a
-no-op. `scripts/test_install_dio.sh` (part of `scripts/run_tests.sh`) checks all of that under ksh,
+exactly one of each list and all IDs are present afterwards, backs up the stock file as
+`dio_manager.json.carplay-stock` and swaps the result in with an atomic rename once the rest of the
+install is ready. A live file without `0x5200` is stock (no stock list has it, every release adds
+it), so its backup is taken again over an older one; a file an earlier release patched keeps the
+first backup. Re-running it is a no-op. `scripts/test_install_dio.sh` (part of `scripts/run_tests.sh`) checks all of that under ksh,
 dash and sh.
 
 <details>

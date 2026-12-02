@@ -170,7 +170,7 @@ clock conversion, repeated samples, expiry and cancellation/reconnect. It runs f
 ### Marker files
 
 They apply on the next phone connection, except the first row, which needs a reboot, and the
-two opt-in focus switches, which are read live. *Android Auto cluster map* and *day/night* are
+two focus switches (pause while hidden, key frame on demand), which are read live. *Android Auto cluster map* and *day/night* are
 also in the MMI (*Connection manager → Options → CarPlay settings*, from 1.5); both menus write
 the same files.
 
@@ -182,7 +182,7 @@ the same files.
 | `/mnt/app/root/aa_cluster.navxlate_off` / `.relayout_off` | leave new nav messages alone / no layout updates |
 | `/mnt/app/root/aa_cluster.daynight` | opt-in: cluster map Light by day, Dark by night from the MMI day/night design (GEM: *Android Auto cluster day/night*; picked at phone connect) |
 | `/mnt/app/root/aa_cluster.turncard_off` | no menu (1.6, issue #56): the navigation app keeps its own turn card on the cluster map during route guidance too, next to the car's arrow. Without it, while route guidance is on (no `carplay_rgd.disabled`), the UiConfig lists the turn card as drawn by the car (field 5 = `[5]`, `UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE`) and the app leaves its card out. Read at phone connect and kept for the session; `uiconfig.set ... turncard=car|phone` in `aa_cluster_hook.log`. The 1.5 opt-in marker `aa_cluster.turncard` is no longer read |
-| `/mnt/app/root/aa_cluster.keyframe_refocus` | opt-in, experimental (1.5): when the renderer needs a key frame the tee no longer holds, the cluster sink reports NATIVE and 200 ms later PROJECTED video focus, so the phone should restart the stream with a key frame; at most every 10 s (GEM *Android Auto cluster key frame on demand*) |
+| `/mnt/app/root/aa_cluster.keyframe_refocus_off` | key frame on demand OFF (GEM *Android Auto cluster key frame on demand*, default ON from 1.6, issue #79). By default, when the renderer needs a key frame the tee no longer holds (or one after a picture the tee had to drop), the cluster sink reports NATIVE and 200 ms later PROJECTED video focus, so the phone restarts the stream with a key frame; at most every 10 s, and again only while the renderer still has none. #79 log 001: map back ~4 s after a switch to the MMI instead of ~1 min, session kept. The 1.5 opt-in file `aa_cluster.keyframe_refocus` is no longer read; the 1.6 installer removes it |
 | `/mnt/app/root/cluster_video.pause_hidden` | opt-in, experimental (1.5), shared with CarPlay: NATIVE video focus while the cockpit shows no phone map (Java writes `/tmp/aa_cluster_hidden`), PROJECTED when it is back (GEM *Pause cluster map while hidden*, MMI *Pause Hidden Cluster Map*) |
 | `/mnt/app/root/aa_cluster.dpi` | density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
 | `/mnt/app/root/mibr-carplay111-fps` | `60` = the cluster display is registered at 60 fps, anything else or no file = 30 (1.5; the CarPlay hook's file, MMI *Cluster Map Frame Rate*). The cockpit captures 30 fps either way; 60 doubles the 1080p decoder's work and is untested on the car |
@@ -229,9 +229,22 @@ the same files.
 - A route started while parked shows Google's "depart" step at 0 m until the car moves; it
   is shown as soon as Android Auto reports navigation focus (car log 021).
 - Android Auto sends a key frame only every minute or two. The tee keeps the last one with
-  everything after it (8 MB), so a renderer that reconnects soon after it starts at once; later,
+  everything after it (8 MB / 512 AUs, about 17 s), so a renderer that reconnects soon after it starts at once; later,
   it waits for the phone's next one. The tee now records that case and a renderer's back-channel
-  request (`tee.client keyframe_request`); only with `aa_cluster.keyframe_refocus` is the phone
-  asked for one (`focus.refocus`), since focus changes on the cluster display are untested.
+  request (`tee.client keyframe_request`), and from 1.6 the phone is asked for one by default
+  (`focus.refocus`; 1.5 did that only with its opt-in file, off now with
+  `aa_cluster.keyframe_refocus_off`). From 1.6 a picture the tee cannot keep in a running
+  stream (over 2 MB, out of memory) raises the same request once the renderer has caught up to
+  it (`tee.drop ... mid-stream: waiting for the phone's next key frame`); until then everything
+  after such a picture was dropped silently and the map stood still until the phone's own key frame.
+  The common case is a **switch between Android Auto and the MMI's own screens** (issue
+  [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)): gal stops or starts its
+  main-screen decoder, the cluster decoder yields to it (issue #14), and after the 3 s hold the
+  cockpit map needs a new key frame: about a minute's wait in #79 without key frame on demand. From 1.6
+  `aa_cluster_hook.log` shows each wait: one `focus.keyframe_wanted` line when it starts (1.5
+  logged only the first 8 checks of the gal process), and `tee.client keyframe after N ms`
+  with `(cached)`, `(stream start)` or `(the tee had none: waited for the phone's next one)`
+  when it ends. With *key frame on demand* on, #79's car log 001 shows the phone restarting the
+  cluster stream with a key frame about 0.7 s after the bounce, ~4 s after the switch in all.
 - Not ported from upstream: touchpad input on the cluster display, the turn card and the 720p
   band mode. The cockpit options (cluster map, day/night) are in the MMI CarPlay settings.

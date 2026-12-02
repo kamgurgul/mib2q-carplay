@@ -2,9 +2,13 @@
 # The M.I.B. installer end to end in a sandbox: /mnt is redirected to a temp dir
 # and mount is a no-op. Checks the flat release layout (assets dropped straight into
 # mod/carplay/), the root/ tree layout, file modes, the SI child and dio_manager.json
-# edits with their .carplay-stock backups, and uninstall back to stock. The flat
+# edits with their .carplay-stock backups (a stale one from an earlier install is taken
+# again), the 1.5 settings files removed, and uninstall back to stock. The flat
 # release also carries the optional Android Auto files (gal child replaced); the
 # tree release does not (gal child untouched).
+# All or nothing: an SI json or dio_manager.json the installer cannot patch, or a file
+# it cannot copy, fails the install and leaves every installed file and config as it was;
+# a gal child it cannot patch only costs the Android Auto cluster map (warned).
 # Runs under every POSIX/ksh shell available here (QNX 6.5 /bin/sh is pdksh).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,13 +44,22 @@ stock_dio='        ## 0x5000
 
 ASSETS="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar"
 
-run() {   # $1 shell, $2 layout (flat|tree), $3 action
-    S=$T/$2; mkdir -p "$S/mod/carplay" "$S/mnt/system/etc/eso/production"
+gen() {   # $1 layout dir: the installer with /mnt redirected into it
+    S=$T/$1; mkdir -p "$S/mod/carplay" "$S/mnt/system/etc/eso/production"
     sed -e "s#/mnt/#$S/mnt/#g" -e "s#\"/\\\${f\#./}\"#\"$S/\\\${f\#./}\"#" \
         -e 's#^\( *\)mount -uw#\1: mount -uw#' \
         "$ROOT/mods/install_MoreIncredibleBash/mod/custom.sh" > "$S/mod/custom.sh"
+}
+run() {   # $1 shell, $2 layout (flat|tree), $3 action
+    gen "$2"
     "$1" "$S/mod/custom.sh" "$3" > "$S/out.log" 2>&1 || { cat "$S/out.log"; fail "$1 $2" "$3 returned non-zero"; }
 }
+run_fails() {   # $1 shell, $2 layout dir, $3 action: must return non-zero
+    gen "$2"
+    if "$1" "$S/mod/custom.sh" "$3" > "$S/out.log" 2>&1; then cat "$S/out.log"; fail "$1 $2" "$3 succeeded"; fi
+}
+# The stock SI json with one child's "{" on its own line: valid JSON the installer refuses.
+split_child() { printf '%s\n' "$stock_si" | awk -v c="\"$1\":" 'index($0, c) { sub(/ *\{$/, ""); print; print "        {"; next } { print }'; }
 
 for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
     [ -x "$sh" ] || continue
@@ -67,6 +80,13 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         done
         echo junk > "$S/mod/carplay/README.txt"   # unknown flat files are ignored
         J=$S/mnt/app/eso/hmi/lsd/jars; mkdir -p "$J"; echo nav > "$J/NavActiveIgnore.jar"   # M.I.B. conflict jar
+        P=$S/mnt/system/etc/eso/production
+        # Backups from an install before a firmware update put the stock configs back.
+        echo stale > "$P/smartphone_integrator.json.carplay-stock"
+        echo stale > "$P/dio_manager.json.carplay-stock"
+        mkdir -p "$S/mnt/app/root"   # 1.5 settings files 1.6 no longer reads
+        : > "$S/mnt/app/root/aa_cluster.keyframe_refocus"; : > "$S/mnt/app/root/aa_cluster.turncard"
+        : > "$S/mnt/app/root/aa_cluster.keyframe_refocus_off"
 
         run "$sh" "$layout" install
         H=$S/mnt/app/root/hooks
@@ -78,7 +98,12 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         [ "$(mode "$S/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar")" = 644 ] || fail "$sh $layout" "jar not installed/mode"
         [ ! -e "$H/README.txt" ] || fail "$sh $layout" "unknown flat file installed"
         [ ! -e "$J/NavActiveIgnore.jar" ] || fail "$sh $layout" "NavActiveIgnore.jar not removed"
-        P=$S/mnt/system/etc/eso/production
+        [ ! -e "$S/mnt/app/root/aa_cluster.keyframe_refocus" ] && [ ! -e "$S/mnt/app/root/aa_cluster.turncard" ] \
+            || fail "$sh $layout" "1.5 settings file not removed"
+        [ -e "$S/mnt/app/root/aa_cluster.keyframe_refocus_off" ] || fail "$sh $layout" "1.6 opt-out removed"
+        [ "$(cat "$P/smartphone_integrator.json.carplay-stock")" = "$stock_si" ] || fail "$sh $layout" "stale SI backup kept"
+        [ "$(cat "$P/dio_manager.json.carplay-stock")" = "$stock_dio" ] || fail "$sh $layout" "stale dio backup kept"
+        grep -q 'DONE (install)\. Reboot' "$S/out.log" || fail "$sh $layout" "no DONE line"
         grep -q carplay_startup.sh "$P/smartphone_integrator.json" || fail "$sh $layout" "SI child not replaced"
         grep -q '"exec": "o"' "$P/smartphone_integrator.json" || fail "$sh $layout" "other SI child lost"
         grep -q '"galUnsupportedProductIDs":\[\]' "$P/smartphone_integrator.json" || fail "$sh $layout" "gal USB list lost"
@@ -94,7 +119,7 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         [ "$(grep -o '"0x520[0-4]"' "$P/dio_manager.json" | wc -l | tr -d ' ')" = 5 ] || fail "$sh $layout" "dio IDs"
         [ -e "$P/smartphone_integrator.json.carplay-stock" ] && [ -e "$P/dio_manager.json.carplay-stock" ] \
             || fail "$sh $layout" "stock backups missing"
-        ls "$S/mnt/app/root/hooks" | grep -q carplay-new && fail "$sh $layout" "temporary file left"
+        find "$S/mnt" -name '*.carplay-new.*' -o -name '*.carplay-gal.*' | grep -q . && fail "$sh $layout" "temporary file left"
 
         run "$sh" "$layout" install   # re-run: backups must stay stock
         grep -q '"exec": "dio_manager"' "$P/smartphone_integrator.json.carplay-stock" || fail "$sh $layout" "backup overwritten"
@@ -106,6 +131,55 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         [ "$(cat "$P/smartphone_integrator.json")" = "$stock_si" ] || fail "$sh $layout" "SI json not restored"
         [ "$(cat "$P/dio_manager.json")" = "$stock_dio" ] || fail "$sh $layout" "dio_manager.json not restored"
     done
+
+    # An update over an installed release that cannot complete replaces nothing.
+    for bad in si dio copy gal; do
+        rm -rf "$T/bad"; S=$T/bad
+        P=$S/mnt/system/etc/eso/production; H=$S/mnt/app/root/hooks; J=$S/mnt/app/eso/hmi/lsd/jars
+        mkdir -p "$S/mod/carplay" "$P" "$H"
+        cp "$ROOT/deploy/smartphone_integrator/carplay_child.json" "$ROOT/deploy/smartphone_integrator/aa_child.json" "$S/mod/carplay/"
+        for a in $ASSETS aa_startup.sh libaa_cluster_hook.so; do echo "$a" > "$S/mod/carplay/$a"; done
+        for a in $ASSETS; do [ "$a" = carplay_hook.jar ] || echo old > "$H/$a"; done
+        si=$stock_si; dio=$stock_dio
+        case $bad in
+            si)   si=$(split_child carplay) ;;
+            gal)  si=$(split_child gal) ;;
+            dio)  dio=$(printf '%s\n%s' "$stock_dio" "$(printf '%s\n' "$stock_dio" | grep MessagesSentByAccessory)") ;;
+        esac
+        if [ "$bad" = copy ]; then   # the jar's folder is a file: its copy fails after the hooks'
+            mkdir -p "${J%/*}"; echo notadir > "$J"
+        else
+            mkdir -p "$J"; echo old > "$J/carplay_hook.jar"; echo nav > "$J/NavActiveIgnore.jar"
+        fi
+        printf '%s\n' "$si" > "$P/smartphone_integrator.json"; cp "$P/smartphone_integrator.json" "$T/si.before"
+        printf '%s\n' "$dio" > "$P/dio_manager.json"; cp "$P/dio_manager.json" "$T/dio.before"
+        mkdir -p "$S/mnt/app/root"; : > "$S/mnt/app/root/aa_cluster.keyframe_refocus"
+        find "$S/mnt" -type f | LC_ALL=C sort > "$T/files.before"
+
+        if [ "$bad" = gal ]; then
+            run "$sh" bad install
+            grep -q "WARN Android Auto" "$S/out.log" && grep -q 'DONE (install), but no Android Auto cluster map' "$S/out.log" \
+                || { cat "$S/out.log"; fail "$sh gal" "gal failure not reported"; }
+            grep -q carplay_startup.sh "$P/smartphone_integrator.json" || fail "$sh gal" "carplay child not patched"
+            grep -q aa_startup.sh "$P/smartphone_integrator.json" && fail "$sh gal" "gal child patched"
+            [ "$(cat "$H/libcarplay_hook.so")" = libcarplay_hook.so ] || fail "$sh gal" "CarPlay not installed"
+        else
+            run_fails "$sh" bad install
+            grep -q 'FAILED (install): nothing was replaced' "$S/out.log" || { cat "$S/out.log"; fail "$sh $bad" "no FAILED line"; }
+            grep -q 'DONE' "$S/out.log" && fail "$sh $bad" "DONE printed"
+            for a in $ASSETS; do
+                [ "$a" = carplay_hook.jar ] && [ "$bad" = copy ] && continue
+                case $a in carplay_hook.jar) f=$J/$a ;; *) f=$H/$a ;; esac
+                [ "$(cat "$f")" = old ] || fail "$sh $bad" "$a replaced"
+            done
+            cmp -s "$P/smartphone_integrator.json" "$T/si.before" || fail "$sh $bad" "SI json changed"
+            cmp -s "$P/dio_manager.json" "$T/dio.before" || fail "$sh $bad" "dio_manager.json changed"
+            # Every file as before, apart from a stock backup of the (stock) SI json.
+            find "$S/mnt" -type f | grep -v '\.carplay-stock$' | LC_ALL=C sort | cmp -s - "$T/files.before" \
+                || fail "$sh $bad" "files added or removed: $(find "$S/mnt" -type f | LC_ALL=C sort | diff "$T/files.before" - | head -4)"
+            [ ! -e "$P/dio_manager.json.carplay-stock" ] || fail "$sh $bad" "dio backup made"
+        fi
+    done
     shells="${shells:-} $sh"
 done
-echo "M.I.B. installer flat + tree install/uninstall, Android Auto gal child, NavActiveIgnore removal:$shells PASS"
+echo "M.I.B. installer flat + tree install/uninstall, Android Auto gal child, NavActiveIgnore and 1.5 settings removal, stale backups refreshed, failed update replaces nothing (SI json, dio_manager.json, copy; gal only warns):$shells PASS"

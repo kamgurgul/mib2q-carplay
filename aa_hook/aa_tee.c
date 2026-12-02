@@ -21,8 +21,21 @@
  * Back-channel: the renderer may send one byte 'K' when its decoder reports a damaged
  * picture. The tee cannot make a key frame itself; it records the request, as it does
  * when a client connects or falls behind after the cached key frame was dropped for the
- * byte budget, and aa_focus.c may ask the phone for one (opt-in). A client that closes
- * its end is noticed on the next read instead of the next failed send.
+ * byte budget, and aa_focus.c asks the phone for one (on by default from 1.6, off with
+ * aa_cluster.keyframe_refocus_off). The request stands until a key frame has gone out to
+ * the client, or the client is gone: a request raised while the phone was already restarting
+ * the stream must not cost a second focus bounce 10 s later (issue #79, car log 001). A
+ * client that closes its end is noticed on the next read instead of the next failed send.
+ *
+ * A picture the tee cannot keep mid-stream (over TEE_AU_MAX, out of memory) breaks the
+ * group: every later AU is dropped until the phone's next key frame. A client that has
+ * caught up to that point raises the same request, so the cockpit map does not stand still
+ * for the minute or two Android Auto takes to send one on its own.
+ *
+ * Each client's first key frame is logged with how long it took and where it came from
+ * (`tee.client keyframe after N ms (cached | stream start | ...the phone's next one)`). The
+ * last case is the cockpit freeze of issue #79: the renderer reconnected after a main-screen
+ * yield, the cached key frame was gone, and the map stood still until the phone sent one.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -68,7 +81,8 @@ static size_t codec_size;
 static unsigned codec_types;
 static unsigned long drops, sent_aus;
 static int started;
-static int keyframe_wanted;          /* a client needs a key frame the cache no longer has */
+static int keyframe_wanted;          /* the client needs a key frame; writer thread sets and clears */
+static int stream_lost;              /* an AU was dropped mid-stream: nothing more until a key frame */
 
 /* Timed waits on CLOCK_MONOTONIC where the condition variable takes it (QNX, Linux): a
  * wall-clock step back would otherwise stall the writer until the next AU. Stays on
@@ -76,14 +90,28 @@ static int keyframe_wanted;          /* a client needs a key frame the cache no 
  * clock on a condition variable of the other would all be in the past (a busy loop in gal). */
 static clockid_t tee_clock = CLOCK_REALTIME;
 
+static uint64_t tee_mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
+}
+
 int aa_tee_keyframe_wanted(void)
 {
     int w;
     pthread_mutex_lock(&lock);
     w = keyframe_wanted;
-    keyframe_wanted = 0;
     pthread_mutex_unlock(&lock);
     return w;
+}
+
+/* The client got a key frame, or is gone: nothing is wanted any more. */
+static void keyframe_done(void)
+{
+    pthread_mutex_lock(&lock);
+    keyframe_wanted = 0;
+    pthread_mutex_unlock(&lock);
 }
 
 unsigned aa_nal_types(const void *data, size_t size)
@@ -140,17 +168,18 @@ void aa_tee_frame(const void *data, size_t size)
     unsigned types;
     size_t extra;
     int key;
+    const char *lost = NULL;
     if (!started || !data || !size) return;
     types = aa_nal_types(data, size);
     key = (types & (1u << 5)) != 0;
     pthread_mutex_lock(&lock);
     if (!key && need_idr) goto out;
     /* A keyframe is only decodable with its SPS (7) and PPS (8). */
-    if (key && ((types | codec_types) & 0x180u) != 0x180u) { need_idr = 1; goto out; }
+    if (key && ((types | codec_types) & 0x180u) != 0x180u) { lost = "key frame without SPS/PPS"; goto drop; }
     extra = key && !(types & 0x180u) ? codec_size : 0;
-    if (size > TEE_AU_MAX - extra) { drops++; need_idr = 1; goto out; }
+    if (size > TEE_AU_MAX - extra) { drops++; lost = "picture over 2 MB"; goto drop; }
     a = malloc(sizeof(*a) + extra + size);
-    if (!a) { drops++; need_idr = 1; goto out; }
+    if (!a) { drops++; lost = "out of memory"; goto drop; }
     if (extra) memcpy(a->data, codec, extra);
     memcpy(a->data + extra, data, size);
     a->size = extra + size;
@@ -166,9 +195,20 @@ void aa_tee_frame(const void *data, size_t size)
     while (head != tail && (cache_bytes > TEE_CACHE_BYTES || cache_aus > TEE_CACHE_AUS))
         drop_oldest_locked();
     need_idr = 0;
+    if (key) stream_lost = 0;
+    pthread_cond_broadcast(&more);
+    goto out;
+drop:
+    /* Mid-stream (a group was running): every later AU is dropped until the phone's next
+     * key frame. The writer asks for one for a client that has caught up (writer()). At
+     * stream start nothing was shown yet, and the phone's first key frame is on its way. */
+    if (need_idr) lost = NULL;
+    else stream_lost = 1;
+    need_idr = 1;
     pthread_cond_broadcast(&more);
 out:
     pthread_mutex_unlock(&lock);
+    if (lost) aa_log("tee.drop %s mid-stream: waiting for the phone's next key frame", lost);
 }
 
 void aa_tee_reset(const char *reason)
@@ -178,6 +218,7 @@ void aa_tee_reset(const char *reason)
     codec_size = 0;
     codec_types = 0;
     need_idr = 1;
+    stream_lost = 0;                   /* the next stream starts on its own key frame */
     epoch++;
     pthread_cond_broadcast(&more);
     pthread_mutex_unlock(&lock);
@@ -199,15 +240,21 @@ static int send_all(int fd, const unsigned char *p, size_t n)
 }
 
 /* Next AU for a client whose last sent seq is *cursor (0 = new client). Copies it into
- * *buf. Returns its size, 0 when there is nothing yet. caller holds lock. */
-static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap)
+ * *buf. Returns its size, 0 when there is nothing yet; *keyless is set when the client
+ * needs a key frame and the list holds none, *key when the AU returned is one. caller
+ * holds lock. */
+static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap, int *keyless,
+                             int *key)
 {
     struct au *a = head;
     if (!a) return 0;
     if (*cursor == 0 || *cursor + 1 < a->seq) {
         /* New, or fell behind the retained list: resume on the first kept keyframe. */
         while (a && !a->key) a = a->next;
-        if (!a) keyframe_wanted = 1;  /* evicted for the byte budget: only a new one helps */
+        if (!a) {                     /* evicted for the byte budget: only a new one helps */
+            keyframe_wanted = 1;
+            *keyless = 1;
+        }
     } else {
         while (a && a->seq <= *cursor) a = a->next;
     }
@@ -220,6 +267,7 @@ static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap)
     }
     memcpy(*buf, a->data, a->size);
     *cursor = a->seq;
+    *key = a->key;
     return a->size;
 }
 
@@ -233,10 +281,46 @@ static int accept_client(int lfd)
     return fd;
 }
 
+/* How long the current client waits for its first key frame (issue #79). since = when it
+ * started to need one (0 = it has one), fresh_seq = the first AU it did not find cached,
+ * had_none = the tee had no key frame for it, so it waited for the phone's next one. */
+struct kf_wait {
+    uint64_t since, fresh_seq;
+    int had_none;
+};
+
+static void kf_wait_served(struct kf_wait *w, uint64_t seq)
+{
+    unsigned long long ms;
+    if (!w->since) return;
+    ms = (unsigned long long)(tee_mono_ms() - w->since);
+    if (w->had_none)
+        aa_log("tee.client keyframe after %llu ms (the tee had none: waited for the phone's next one)", ms);
+    else if (seq < w->fresh_seq)
+        aa_log("tee.client keyframe after %llu ms (cached)", ms);
+    else
+        aa_log("tee.client keyframe after %llu ms (stream start)", ms);
+    w->since = 0;
+    w->had_none = 0;
+}
+
+/* The client goes before its key frame came: say how long it had waited for the phone. Its
+ * request goes with it; the next client raises its own if it has to wait. */
+static void kf_wait_dropped(struct kf_wait *w)
+{
+    if (w->since && w->had_none)
+        aa_log("tee.client gone after waiting %llu ms for the phone's next key frame",
+               (unsigned long long)(tee_mono_ms() - w->since));
+    w->since = 0;
+    w->had_none = 0;
+    keyframe_done();
+}
+
 static void *writer(void *arg)
 {
     int lfd = (int)(intptr_t)arg, cfd = -1;
     uint64_t cursor = 0, client_epoch = 0;
+    struct kf_wait kw = { 0, 0, 0 };
     unsigned char *buf = NULL;
     size_t cap = 0;
     sigset_t pipe_sig;
@@ -255,6 +339,7 @@ static void *writer(void *arg)
         fd_set rd;
         struct timeval tv;
         size_t n = 0;
+        int keyless, key;
         struct timespec until;
 
         /* A newer client (renderer restart) replaces the current one. */
@@ -265,12 +350,15 @@ static void *writer(void *arg)
         if (select(lfd + 1, &rd, NULL, NULL, &tv) > 0 && FD_ISSET(lfd, &rd)) {
             int nfd = accept_client(lfd);
             if (nfd >= 0) {
-                if (cfd >= 0) close(cfd);
+                if (cfd >= 0) { close(cfd); kf_wait_dropped(&kw); }
                 cfd = nfd;
                 cursor = 0;
                 pthread_mutex_lock(&lock);
                 client_epoch = epoch;
+                kw.fresh_seq = next_seq;
                 pthread_mutex_unlock(&lock);
+                kw.since = tee_mono_ms();
+                kw.had_none = 0;
                 aa_log("tee.client connected");
             }
         }
@@ -292,6 +380,7 @@ static void *writer(void *arg)
                 close(cfd);
                 cfd = -1;
                 aa_log("tee.client closed its end sent=%lu drops=%lu", sent_aus, drops);
+                kf_wait_dropped(&kw);
                 continue;
             }
             if (r > 0 && memchr(in, 'K', (size_t)r)) {
@@ -308,9 +397,22 @@ static void *writer(void *arg)
             close(cfd);
             cfd = -1;
             aa_log("tee.client closed (new stream)");
+            kf_wait_dropped(&kw);
             continue;
         }
-        n = next_au_locked(&cursor, &buf, &cap);
+        keyless = key = 0;
+        n = next_au_locked(&cursor, &buf, &cap, &keyless, &key);
+        if (!n && stream_lost) {
+            /* The client has everything the tee kept, and the stream lost a picture after
+             * that: only the phone's next key frame moves the map again. A client that joins
+             * gets the cached group first and asks once it has caught up. */
+            keyframe_wanted = 1;
+            keyless = 1;
+        }
+        if (keyless) {
+            kw.had_none = 1;
+            if (!kw.since) kw.since = tee_mono_ms();   /* fell behind past the kept key frame */
+        }
         if (!n) {
             clock_gettime(tee_clock, &until);
             until.tv_nsec += 100000000L;
@@ -324,9 +426,12 @@ static void *writer(void *arg)
             close(cfd);
             cfd = -1;
             aa_log("tee.client lost errno=%d sent=%lu drops=%lu", errno, sent_aus, drops);
+            kf_wait_dropped(&kw);
             continue;
         }
         sent_aus++;
+        kf_wait_served(&kw, cursor);
+        if (key) keyframe_done();
     }
     return NULL;
 }

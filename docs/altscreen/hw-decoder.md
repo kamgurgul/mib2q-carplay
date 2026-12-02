@@ -162,11 +162,20 @@ Hung video hardware (issue #14):
   this collision: with a route running, the cluster stream starts with the session, so the
   cluster decoder opened together with gal's main-screen decoder. Now the first cluster picture
   of a session meets the yield and the cluster decoder opens 3 s after gal's last main-sink
-  change. Nothing is announced on video focus changes: gal's decoder runs for the whole session
-  (slog `VideoRenderer stopped (elapsedTime=…)`), and a mid-session reconnect would wait for
-  Android Auto's next key frame, which can be a minute or two away. `aa_cluster_hook.log`:
-  `hw.yield why=setup renderer=no_hw_decoder`, `hw.yield why=session-teardown renderer released
-  the decoder in N ms`.
+  change. The hook hooks no video focus message itself. Even so, `playbackStop` / `playbackStart`
+  are not limited to the start and end of a session. Every switch of the main screen between
+  Android Auto and the MMI's own screens stops or starts gal's decoder (issue #79, P5092/MU1329,
+  Yandex: `hw.yield why=stop` and slog `VideoRenderer stopped (elapsedTime=00:03:22…)` at the
+  same second, 40 minutes into one session, with the cluster stream running throughout). Each
+  switch therefore suspends the cluster decoder. After the 3 s hold the renderer reconnects the
+  tee and needs a key frame. The tee keeps the last one for only ~17 s (512 AUs / 8 MB), while
+  Android Auto sends one every minute or two. Without *Android Auto cluster key frame on demand*
+  the cockpit map stands still until the phone's next one, about a minute in #79. The switch asks
+  the phone for one (on by default from 1.6, off with `aa_cluster.keyframe_refocus_off`): in #79's
+  second log (001) the map moved again ~4 s after the switch.
+  `aa_cluster_hook.log`: `hw.yield why=setup renderer=no_hw_decoder`, `hw.yield
+  why=session-teardown renderer released the decoder in N ms`, and from 1.6 the wait itself,
+  `tee.client keyframe after N ms (the tee had none: waited for the phone's next one)`.
 - **Bounded starts (cooldown).** The checks above only catch failures the renderer lives to see.
   A renderer that crashes inside the decoder start, or before the first picture, would be
   restarted by `carplay_monitor.sh` and try hardware again, and each failed `OMX_GetHandle` can

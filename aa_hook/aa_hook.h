@@ -16,8 +16,10 @@
 #define AA_MARKER_ABI_TRIAL    AA_MARKER_DIR "aa_cluster.abi_trial"     /* unknown receiver: try anyway */
 #define AA_MARKER_NAVXLATE_OFF AA_MARKER_DIR "aa_cluster.navxlate_off"  /* leave 0x8006/0x8007 alone */
 #define AA_MARKER_RELAYOUT_OFF AA_MARKER_DIR "aa_cluster.relayout_off"  /* no per-view 0x8009 */
-#ifndef AA_MARKER_REFOCUS
-#define AA_MARKER_REFOCUS      AA_MARKER_DIR "aa_cluster.keyframe_refocus" /* opt-in: focus bounce for a key frame */
+/* Key-frame refocus is on by default from 1.6 (issue #79); this file turns it off. The 1.5
+ * opt-in file aa_cluster.keyframe_refocus is no longer read. */
+#ifndef AA_MARKER_REFOCUS_OFF
+#define AA_MARKER_REFOCUS_OFF  AA_MARKER_DIR "aa_cluster.keyframe_refocus_off" /* no focus bounce for a key frame */
 #endif
 #ifndef AA_MARKER_PAUSE_HIDDEN
 #define AA_MARKER_PAUSE_HIDDEN AA_MARKER_DIR "cluster_video.pause_hidden" /* opt-in, shared with CarPlay */
@@ -101,13 +103,15 @@ void aa_tee_codec(const void *data, size_t size);
 void aa_tee_frame(const void *data, size_t size);
 void aa_tee_reset(const char *reason);
 unsigned aa_nal_types(const void *data, size_t size);
-/* 1 once (then cleared) when a renderer asked for a key frame (back-channel 'K') or needs
- * one the cache no longer holds. */
+/* 1 while the renderer still needs a key frame: it asked for one (back-channel 'K'), needs
+ * one the cache no longer holds, or has caught up to a picture the tee dropped mid-stream.
+ * Cleared when a key frame has reached it or it went away, so a request the phone already
+ * answered is never served again (issue #79). Reading it changes nothing. */
 int aa_tee_keyframe_wanted(void);
 
 /* aa_focus.c: the cluster sink's video focus, receiver thread only. Opt-in pause while the
  * cockpit hides the phone map (/mnt/app/root/cluster_video.pause_hidden + Java's
- * /tmp/aa_cluster_hidden) and opt-in key-frame refocus (aa_cluster.keyframe_refocus). */
+ * /tmp/aa_cluster_hidden) and key-frame refocus, on unless aa_cluster.keyframe_refocus_off. */
 typedef void (*aa_set_focus_fn)(void *sink, int mode, int unsolicited);
 void aa_focus_tick(void *sink, aa_set_focus_fn set_focus);
 /* The cluster sink finished its setup (PROJECTED focus sent): the tick may act on it now. */

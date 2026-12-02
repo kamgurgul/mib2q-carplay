@@ -5,6 +5,27 @@ tests but have not been driven yet.
 
 ## Changed
 
+- **Android Auto cluster key frame on demand is on by default** (issue
+  [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). Every switch between Android Auto
+  and the MMI's own screens restarts gal's main-screen decoder, so the cockpit map's decoder steps
+  aside and then needs a key frame. Android Auto sends one only every minute or two, so without
+  this switch the cockpit map stood still for about a minute after each switch. With it, the
+  cluster display's video focus is bounced (NATIVE, PROJECTED 200 ms later, at most every 10 s),
+  and the phone restarts the cluster stream with a key frame. In #79's car log 001 (A4 B9,
+  P5092/MU1329, through a wireless Android Auto adapter) the map moved again about 4 s after
+  the switch, and the session stayed up. In 1.5 this was the opt-in GEM switch, with the marker
+  `/mnt/app/root/aa_cluster.keyframe_refocus`. That file is no longer read, and the installer
+  removes a leftover one. The way back is `/mnt/app/root/aa_cluster.keyframe_refocus_off`. The GEM button
+  *Android Auto cluster key frame on demand ON / OFF* (now *default ON*) creates and removes it,
+  deletes the 1.5 file, and is read live. The GEM status page lists the opt-out file.
+  `aa_cluster_hook.log`: `focus.refocus native for 200 ms (renderer needs a key frame)`, then
+  `cluster.stop` / `cluster.start` and `tee.client keyframe after N ms (stream start)`; with the
+  opt-out, `focus.keyframe_wanted (refocus off: ... present ...)`. Only one car so far. The
+  reporter also once saw the plugin not start after turning the 1.5 switch on. That is not in a
+  log yet, and save 001 shows nothing linking it to the switch: Android Auto had not started
+  when it happened, and the switch only acts inside an Android Auto session. If Android Auto
+  drops right after switching between it and the MMI, turn the switch OFF and send logs.
+
 - **Android Auto: only the car's turn card during route guidance, always** (issue
   [#56](https://github.com/kamgurgul/mib2q-carplay/issues/56)). In 1.5 this was the opt-in
   switch *Android Auto hide phone turn card ON / OFF* (GEM) / *Hide Android Auto Turn Card*
@@ -19,7 +40,7 @@ tests but have not been driven yet.
   cockpit hiding the arrow tile during a route, and an app that sends no turn events then shows
   no turn card. The way back is a file with no menu entry,
   `/mnt/app/root/aa_cluster.turncard_off` (listed on the GEM status page); the 1.5 marker
-  `aa_cluster.turncard` is no longer read, and a leftover file is harmless. Reinstalling the
+  `aa_cluster.turncard` is no longer read, and the installer removes a leftover one. Reinstalling the
   GEM menu removes the old button. `aa_cluster_hook.log`: `uiconfig.set ... turncard=car|phone`.
   The flag itself is in `libaa_cluster_hook.so`; the jar only loses the MMI switch. *Car test
   pending* for the always-on default.
@@ -150,6 +171,56 @@ tests but have not been driven yet.
   image; `dongle/hw301/fw/hw301_v1181.tar` (marker `v1181-20261129185623`) is the same version
   with logging. Otherwise identical to v1178, which stays available. Off switch: `/mnt/UDISK/cluster_battery.off` on the dongle.
 
+- **Android Auto cluster key frame on demand: no second stream restart 10 s after the first**
+  (issue [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79), car log 001). This is the
+  switch's first car test (A4 B9, P5092/MU1329, through a wireless Android Auto adapter). After a
+  switch from Android Auto to the radio (`hw.yield why=stop` at 400.8 s), the renderer came back
+  at 403.8 s and the hook bounced the cluster focus at 404.2 s. The phone restarted the cluster
+  stream with a key frame at 404.9 s, so the cockpit map moved again about 4 s after the switch
+  instead of about a minute later, and the session stayed up. But a second bounce followed at
+  414.2 s for nothing. The renderer had kept asking during the ~0.3 s the phone took to react,
+  and that request was kept until the 10 s gap was over, although the key frame had come
+  meanwhile. That second restart met a renderer that was decoding, which took it for the end of
+  the session (`session over; last picture kept 1500 ms`) and dropped `.live` until the new
+  stream came. The tee's request now stands while the renderer still needs a key frame and
+  clears once one has reached it, or when the renderer goes away. A request answered inside the
+  gap is not served again, one still standing after the gap is (as before), and a resume from
+  *Pause Hidden Cluster Map* counts as a bounce. On by default from 1.6 (see *Changed*).
+- **Android Auto cockpit map stood still after a picture the tee could not keep.** *Car test
+  pending* (not seen in a log yet). A picture over the tee's 2 MB limit, or one it had no memory
+  for, broke the running group: the tee then dropped everything until the phone's next key
+  frame, but asked for none, so the cockpit map stood still for the minute or two Android Auto
+  takes to send one. The key-frame request (and so *key frame on demand*) only covered a key
+  frame dropped for the 8 MB cache budget. Now a renderer that has caught up to such a picture
+  raises the same request, and so does one that connects meanwhile, once it has the cached
+  pictures. The request clears when the phone's key frame has reached it, as before. Log:
+  `tee.drop picture over 2 MB mid-stream: waiting for the phone's next key frame`, once per
+  broken group, then `tee.client keyframe after N ms (the tee had none: ...)`.
+
+- **The installer said DONE when it had not patched the configs, and a failed update left half
+  a release.** *Car test pending* (host tests under ksh, dash and sh). An SI json or
+  `dio_manager.json` the installer could not patch only printed a `WARN`, then `DONE (install)`,
+  and the run counted as a success, so the one-run setup also reported the release installed.
+  The CarPlay hook then never loaded, or route guidance never arrived. And files went live one
+  by one: a copy that failed halfway (card read error, full flash) left a new
+  `carplay_startup.sh` next to an old monitor. Now every file is copied next to its destination
+  first, and both configs are edited into temporary files. Only when all of that worked does
+  anything go live, by renames. Otherwise the staged files are removed and the run ends with
+  `FAILED (install): nothing was replaced on the unit.` and a non-zero exit, and the release that
+  was installed keeps running. The Android Auto `"gal"` child is optional: if it is not in the
+  stock shape, CarPlay is installed, Android Auto stays stock, and the run ends with
+  `DONE (install), but no Android Auto cluster map (WARN above)`.
+- **Uninstall could bring back an outdated config.** The stock backups
+  (`smartphone_integrator.json.carplay-stock`, `dio_manager.json.carplay-stock`) were taken only
+  once. After a firmware update or a manual restore put the stock configs back, a new install
+  kept the old backups, and a later uninstall restored them over the newer stock files. A backup
+  is now taken again whenever the live config is stock: an SI json that runs none of our
+  launchers, a `dio_manager.json` without route guidance (`0x5200`; no stock list has it, every
+  release adds it). A config an earlier release patched still keeps the first backup.
+- `scripts/build_release.sh` defaulted to version 1.5, so a 1.6 build without `VERSION=` was
+  labelled 1.5. The default is now the newest `docs/release/CHANGELOG-<version>.md`, and the
+  script stops until that version's `RELEASE_NOTES-<version>.md` exists.
+
 ## Improved
 
 - **Route-start diagnostics without verbose logging.** `carplay_hook.log` (WARN level) now records
@@ -177,7 +248,47 @@ tests but have not been driven yet.
   that `gal` as "nothing to port". `aa_cluster_hook.log`: `init enabled profile=MU1017
   gal=pinned`. Validated on the car by the reporter (Audi S4 B9).
 
+- **Android Auto: the cockpit map's key-frame waits are logged** (issue
+  [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79), A4 B9, P5092/MU1329, Samsung S25,
+  Yandex). On #79's unit, each switch between Android Auto and the MMI menus froze the cockpit
+  map for about a minute. Cause, from the log: gal stops or starts its main-screen decoder on
+  every such switch (slog `VideoRenderer stopped` at the second of `hw.yield why=stop`, 40
+  minutes into one session). The cluster decoder yields (issue #14) and resumes 3 s later. It
+  then needs a key frame, which the tee keeps for only ~17 s, and Android Auto sends one every
+  minute or two. Nothing asked the phone for one unless *Android Auto cluster key frame on
+  demand* was on (opt-in in 1.5; #79 had it off, and from 1.6 it is on by default). The docs said gal's
+  decoder runs for the whole session, which this log disproves (`docs/altscreen/hw-decoder.md`,
+  `docs/android-auto/overview.md`). 1.5 could not show how long these waits were:
+  `focus.keyframe_wanted` was logged for only the first 8 checks of the gal process. Now
+  `aa_cluster_hook.log` has one `focus.keyframe_wanted` line per wait, and the tee logs its end:
+  `tee.client keyframe after N ms`, with `(cached)`, `(stream start)` or `(the tee had none:
+  waited for the phone's next one)`, or `tee.client gone after waiting N ms ...` for a client
+  that left first.
+
 ## Tests
+
+- `tests/aa_tee_test.c` (in `run_tests.sh`): each client's first key frame is logged once, as
+  stream start, cached (three joins) or the phone's next one after an overflow; a client
+  replaced while it waits logs how long it waited.
+- `tests/aa_focus_test.c` (in `run_tests.sh`): with the opt-out file nothing is sent, and a wait
+  logs one line however long it lasts, a request after a quiet spell starts a new one, and the
+  ninth wait still logs. With no marker at all (the 1.6 default), #79's sequence (still asking while the phone restarts the stream, key frame
+  inside the gap) bounces once, a request still standing after the gap bounces again, and a
+  resume from pause does not bounce on top of itself.
+- `tests/aa_tee_test.c`: the key-frame request stands while the client waits (reading it changes
+  nothing), clears when a key frame reaches the client, and goes with a client that closes.
+- `scripts/test_gem_menu.sh`: the status page lists `aa_cluster.keyframe_refocus_off`.
+- `tests/aa_tee_test.c`: a picture over 2 MB in a running stream makes the watching client ask
+  for a key frame until the phone's next one reaches it; with no client nothing is asked; a
+  client that joins after the drop gets the cached pictures, then asks; one `tee.drop` line per
+  broken group, none for a drop before the stream started.
+- `scripts/test_install_payload.sh`: an update over an installed release with an SI json or
+  `dio_manager.json` the installer cannot patch, or a copy that fails after the hook files were
+  staged, exits non-zero with `FAILED (install)`, and every file and config on the unit is as it
+  was; a `"gal"` child it cannot patch installs CarPlay and warns. Stale backups are taken again
+  over a stock config, and the 1.5 settings files are removed (the 1.6 opt-out is kept).
+- `scripts/test_install_dio.sh`: a stale backup is replaced when the live file is stock; an
+  upgrade (an earlier release's file) adds the newer IDs and keeps the stock backup.
 
 - `tests/hw301_dongle_test.c` (in `scripts/test_hw301.sh`): the phone Identify gets the power
   messages with or without the route guidance component; the car's StartPowerUpdates waits for

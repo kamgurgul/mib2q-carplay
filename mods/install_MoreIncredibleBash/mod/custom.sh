@@ -13,8 +13,12 @@
 #       * smartphone_integrator.json  - replace the "carplay" child by path, and the
 #                                       "gal" (Android Auto) child when the release has it
 #       * dio_manager.json            - register every iAP2 message ID the hook relies on
-# No CRC gymnastics, no lock dir. Atomic renames. Upgrade-safe: a stock backup of
-# each edited config is kept once so uninstall restores the original.
+# No CRC gymnastics, no lock dir. All or nothing: every file is copied next to its
+# destination and both configs are edited into temporary files first; only when all of
+# that worked does anything go live, by renames. A failure before that replaces nothing.
+# Upgrade-safe: each edited config keeps a stock backup so uninstall restores the
+# original; it is taken again whenever the live config is stock (a firmware update or a
+# manual restore put it back), never from a config an earlier install patched.
 # Copyright (c) 2026 LuKa (@LuKa_dev)
 set -u
 PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/usr/bin
@@ -73,6 +77,11 @@ mode_for() {
 count_char() { n=0; rest=$1; while :; do case $rest in *"$2"*) rest=${rest#*"$2"}; n=$((n+1)) ;; *) break ;; esac; done; echo "$n"; }
 
 backup_once() { [ -e "$2" ] || cp -p "$1" "$2" || { echo "FAILED backup $2"; return 1; }; }
+# backup_fresh <file> <backup>: replace an older backup (temporary file + rename).
+backup_fresh() {
+    cp -p "$1" "$2.carplay-new.$$" && mv -f "$2.carplay-new.$$" "$2" \
+        || { rm -f "$2.carplay-new.$$"; echo "FAILED backup $2"; return 1; }
+}
 
 # The release assets, dropped flat into carplay/.  All or nothing: a partly copied
 # release would pair a new carplay_startup.sh with an old monitor, so it stops here.
@@ -116,14 +125,14 @@ list_payload() {
 }
 
 # ---- smartphone_integrator.json: replace a child by path ----------------------
-# patch_child <child> <fragment> <launcher>: replace children.<child> with the
-# fragment. <launcher> names our wrapper, so a config that already runs it is not
-# taken as the stock backup.
+# Edits are written to temporary files; commit_configs renames them over the live ones.
+SI_NEW=; SI_DONE=; SI_BACKED=; DIO_NEW=; AA_WARN=
+# patch_child <child> <fragment> <launcher> <in> <out>: write <in> to <out> with
+# children.<child> replaced by the fragment (no <out> when there is no fragment).
+# <launcher> names our wrapper: a live config that already runs it needs no backup.
 patch_child() {
-    CHILD=$1; FRAG=$2; LAUNCHER=$3
-    [ -f "$CFG" ]  || { echo "  WARN no SI config at $CFG - skipping json"; return 0; }
+    CHILD=$1; FRAG=$2; LAUNCHER=$3; IN=$4; tmp=$5
     [ -f "$FRAG" ] || { echo "  WARN no ${FRAG##*/} resource - skipping json"; return 0; }
-    tmp=$CFG.carplay-new.$$
     : > "$tmp" || { echo "FAILED create $tmp"; return 1; }
     state=copy; hits=0; depth=0
     while IFS= read -r line || [ -n "$line" ]; do
@@ -146,24 +155,41 @@ patch_child() {
             [ -z "$rest" ] || printf '%s\n' "$rest" >> "$tmp"  # nothing else: no blank line
             state=copy
         fi
-    done < "$CFG"
+    done < "$IN"
     [ "$hits" = 1 ] && [ "$state" = copy ] || { echo "  WARN expected one $CHILD child (hits=$hits)"; rm -f "$tmp"; return 1; }
-    o=$(grep -c '"exec"' "$CFG"); n=$(grep -c '"exec"' "$tmp")
+    o=$(grep -c '"exec"' "$IN"); n=$(grep -c '"exec"' "$tmp")
     [ "$o" = "$n" ] || { echo "  WARN SI child count changed ($o->$n)"; rm -f "$tmp"; return 1; }
-    if ! grep -q 'carplay_startup.sh' "$CFG" && ! grep -q 'aa_startup.sh' "$CFG"; then
-        backup_once "$CFG" "$CFG.carplay-stock" || { rm -f "$tmp"; return 1; }
+    # The live config runs none of our launchers: it is stock (first install, or put back by
+    # a firmware update or by hand). Back it up again; a backup left from an earlier install
+    # would bring back an outdated config at uninstall.
+    if [ -z "$SI_BACKED" ] && ! grep -q 'carplay_startup.sh' "$CFG" && ! grep -q 'aa_startup.sh' "$CFG"; then
+        backup_fresh "$CFG" "$CFG.carplay-stock" || { rm -f "$tmp"; return 1; }
+        SI_BACKED=1
     fi
     grep -q "$LAUNCHER" "$CFG" || [ -e "$CFG.carplay-stock" ] || {
         echo "  WARN $CHILD child left as is: no $CFG.carplay-stock to restore it from"; rm -f "$tmp"; return 1; }
-    chmod 644 "$tmp"; mv -f "$tmp" "$CFG" && echo "  SI json: $CHILD child patched"
+    chmod 644 "$tmp"
 }
 
+# Prepares SI_NEW. 1 = the CarPlay child cannot be patched: the install stops. The Android
+# Auto child is optional: if it cannot be patched, gal stays stock and the install goes on.
 patch_json() {
-    patch_child carplay "$RES/carplay_child.json" carplay_startup.sh || return 1
+    [ -f "$CFG" ] || { echo "  WARN no SI config at $CFG - skipping json"; return 0; }
+    patch_child carplay "$RES/carplay_child.json" carplay_startup.sh "$CFG" "$CFG.carplay-new.$$" || return 1
+    [ -f "$CFG.carplay-new.$$" ] && { SI_NEW=$CFG.carplay-new.$$; SI_DONE=carplay; }
     # Android Auto: only when the release carries the gal launcher and its fragment.
     if [ -f "$RES/aa_startup.sh" ] && [ -f "$RES/aa_child.json" ]; then
-        patch_child gal "$RES/aa_child.json" aa_startup.sh
+        if patch_child gal "$RES/aa_child.json" aa_startup.sh "${SI_NEW:-$CFG}" "$CFG.carplay-gal.$$"; then
+            if [ -f "$CFG.carplay-gal.$$" ]; then
+                mv -f "$CFG.carplay-gal.$$" "$CFG.carplay-new.$$" || { rm -f "$CFG.carplay-gal.$$"; return 1; }
+                SI_NEW=$CFG.carplay-new.$$; SI_DONE="$SI_DONE${SI_DONE:+ + }gal"
+            fi
+        else
+            AA_WARN=1
+            echo "  WARN Android Auto: gal child left stock, so no cluster map with Android Auto; CarPlay goes on"
+        fi
     fi
+    return 0
 }
 
 # ---- dio_manager.json: register every iAP2 message ID the hook relies on ------
@@ -239,8 +265,25 @@ patch_dio() {
     for id in $DIO_SENT_IDS $DIO_RECV_IDS; do want=$((want+1)); grep -q "\"$id\"" "$tmp" && n=$((n+1)); done
     [ "$n" = "$want" ] || { echo "  WARN dio_manager.json: only $n/$want IDs after edit; left as-is"; rm -f "$tmp"; return 1; }
     if [ "$changed" = 0 ]; then echo "  dio_manager.json IDs already registered"; rm -f "$tmp"; return 0; fi
-    backup_once "$DIO" "$DIO.carplay-stock" || { rm -f "$tmp"; return 1; }
-    chmod 644 "$tmp"; mv -f "$tmp" "$DIO" && echo "  dio_manager.json: all hook message IDs registered (nmea +PASCD)"
+    # Stock lists have no route guidance and every release adds 0x5200, so a live file without
+    # it is stock (first install, firmware update, manual restore): back it up again. With it,
+    # an earlier install patched the file (an upgrade adds newer IDs): keep the first backup.
+    if grep -q '"0x5200"' "$DIO"; then backup_once "$DIO" "$DIO.carplay-stock" || { rm -f "$tmp"; return 1; }
+    else backup_fresh "$DIO" "$DIO.carplay-stock" || { rm -f "$tmp"; return 1; }
+    fi
+    chmod 644 "$tmp"; DIO_NEW=$tmp
+}
+
+# Renames the prepared configs over the live ones.
+commit_configs() {
+    if [ -n "$SI_NEW" ]; then
+        mv -f "$SI_NEW" "$CFG" || { echo "FAILED activate $CFG"; return 1; }
+        echo "  SI json: $SI_DONE child patched"
+    fi
+    if [ -n "$DIO_NEW" ]; then
+        mv -f "$DIO_NEW" "$DIO" || { echo "FAILED activate $DIO"; return 1; }
+        echo "  dio_manager.json: all hook message IDs registered (nmea +PASCD)"
+    fi
 }
 
 echo "custom.sh: CarPlay $ACTION"
@@ -250,20 +293,53 @@ mount -uw /mnt/system 2>/dev/null || true
 
 # Payload as "source|destination" lines (/tmp is /dev/shmem: no directories there).
 LIST=/tmp/carplay_files.$$
+# Staged files as "temporary|destination" lines.
+STAGE=/tmp/carplay_staged.$$
 list_payload "$LIST" || exit 1
+
+# Before anything went live: remove what was staged and prepared. The unit is as it was.
+abort_install() {
+    if [ -f "$STAGE" ]; then
+        while IFS='|' read -r tmp dest; do rm -f "$tmp"; done < "$STAGE"
+    fi
+    rm -f "$STAGE" "$LIST" "$CFG.carplay-new.$$" "$CFG.carplay-gal.$$" "$DIO.carplay-new.$$"
+    echo "FAILED (install): nothing was replaced on the unit."
+    exit 1
+}
+# A rename failed after others had gone live (on one file system it should not happen).
+partial_install() {
+    if [ -f "$STAGE" ]; then
+        while IFS='|' read -r tmp dest; do rm -f "$tmp"; done < "$STAGE"
+    fi
+    rm -f "$STAGE" "$CFG.carplay-new.$$" "$DIO.carplay-new.$$"
+    sync
+    echo "FAILED (install): partly installed. Run the install again, or uninstall, before rebooting."
+    exit 1
+}
 
 case $ACTION in
 install)
+    # 1. Copy every file next to its destination. Nothing is live yet.
+    : > "$STAGE" || { echo "FAILED create $STAGE"; rm -f "$LIST"; exit 1; }
     while IFS='|' read -r f dest; do
         dir=${dest%/*}
-        mkdir -p "$dir" || { echo "FAILED mkdir $dir"; rm -f "$LIST"; exit 1; }
+        mkdir -p "$dir" || { echo "FAILED mkdir $dir"; abort_install; }
         tmp=$dest.carplay-new.$$
-        cp -p "$f" "$tmp" || { echo "FAILED copy $tmp"; rm -f "$tmp" "$LIST"; exit 1; }
-        chmod $(mode_for "$dest") "$tmp" || { echo "FAILED chmod $tmp"; rm -f "$tmp" "$LIST"; exit 1; }
-        mv -f "$tmp" "$dest" || { echo "FAILED activate $dest"; rm -f "$tmp" "$LIST"; exit 1; }
-        echo "  $dest"
+        printf '%s|%s\n' "$tmp" "$dest" >> "$STAGE"   # listed first, so an abort removes a partial copy
+        cp -p "$f" "$tmp" || { echo "FAILED copy $f"; abort_install; }
+        chmod $(mode_for "$dest") "$tmp" || { echo "FAILED chmod $tmp"; abort_install; }
     done < "$LIST"
     rm -f "$LIST"
+    # 2. Both config edits, into temporary files next to the live ones.
+    patch_json || abort_install
+    patch_dio || abort_install
+    # 3. Go live: renames only.
+    while IFS='|' read -r tmp dest; do
+        mv -f "$tmp" "$dest" || { echo "FAILED activate $dest"; partial_install; }
+        echo "  $dest"
+    done < "$STAGE"
+    rm -f "$STAGE"
+    commit_configs || partial_install
     # M.I.B.'s "NavActiveIgnore" (navignore_audi/_vw.jar, installed as NavActiveIgnore.jar)
     # replaces org.dsi.ifc.carplay.AppState so getAppStateID()/getOwner() always return 0:
     # the HMI no longer sees which resources CarPlay owns, which our lifecycle relies on.
@@ -274,10 +350,18 @@ install)
         if rm -f "$j"; then echo "  removed $j (M.I.B. NavActiveIgnore conflicts with CarPlay app state)"
         else echo "  WARN could not remove $j"; fi
     done
-    patch_json
-    patch_dio
+    # 1.5 opt-in files that 1.6 no longer reads (key frame on demand and the Android Auto turn
+    # card are on by default now, each with an *_off file).
+    for m in aa_cluster.keyframe_refocus aa_cluster.turncard; do
+        m=/mnt/app/root/$m
+        [ -e "$m" ] && rm -f "$m" && echo "  removed $m (1.5 setting, no longer read)"
+    done
     sync
-    echo "DONE (install). Reboot the HU to load."
+    if [ -n "$AA_WARN" ]; then
+        echo "DONE (install), but no Android Auto cluster map (WARN above). Reboot the HU to load."
+    else
+        echo "DONE (install). Reboot the HU to load."
+    fi
     ;;
 uninstall)
     while IFS='|' read -r f dest; do
