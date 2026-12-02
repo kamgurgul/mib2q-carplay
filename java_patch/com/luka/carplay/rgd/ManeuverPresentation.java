@@ -31,6 +31,32 @@ final class ManeuverPresentation {
 
     boolean hasManeuver() { return slot >= 0; }
 
+    /* VC route-text marker before the next road. The VC font table has the plain
+     * arrows U+2190..U+2199 but no hooked or U-turn ones. */
+    static final char NO_ARROW = '\u25CF'; // filled circle
+
+    /** Arrow for an ordinary turn, lane change or U-turn; the circle for anything
+     * whose side is not a reliable instruction (roundabouts, arrival, follow road). */
+    char textMarker() {
+        if (!hasManeuver()) return NO_ARROW;
+        if (main == ManeuverMapper.UTURN) return '\u2193';
+        if (main != ManeuverMapper.TURN && main != ManeuverMapper.CHANGE_LANE) return NO_ARROW;
+        // Entering a roundabout maps to TURN by driving side alone.
+        if (semantics.mappingType() == ManeuverMapper.MT_ENTER_ROUNDABOUT) return NO_ARROW;
+        boolean lane = main == ManeuverMapper.CHANGE_LANE;
+        switch (direction) {
+            case ManeuverMapper.DIR_STRAIGHT:     return '\u2191';
+            case ManeuverMapper.DIR_SLIGHT_LEFT:  return '\u2196';
+            case ManeuverMapper.DIR_LEFT:         return lane ? '\u2196' : '\u2190';
+            case ManeuverMapper.DIR_SHARP_LEFT:   return '\u2199';
+            case ManeuverMapper.DIR_UTURN:        return '\u2193';
+            case ManeuverMapper.DIR_SHARP_RIGHT:  return '\u2198';
+            case ManeuverMapper.DIR_RIGHT:        return lane ? '\u2197' : '\u2192';
+            case ManeuverMapper.DIR_SLIGHT_RIGHT: return '\u2197';
+            default:                              return NO_ARROW;
+        }
+    }
+
     static int currentSlot(RouteGuidance.State s) {
         if (s.maneuverOrder == null || s.maneuverOrder.length == 0) return -1;
         int slot = s.maneuverOrder[0];
