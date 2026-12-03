@@ -28,6 +28,7 @@
 #ifdef PLATFORM_QNX
 
 #include "cluster_surface.h"
+#include "omx_core.h"
 #include "omx_il.h"
 
 #include <dlfcn.h>
@@ -56,8 +57,6 @@ struct altr_hwdec {
     screen_buffer_t sbuf[HW_MAX_OUT];
     uint8_t *sptr[HW_MAX_OUT];
 
-    void *core;
-    omx_fn_init omx_deinit;
     omx_fn_free_handle omx_free_handle;
     OMX_HANDLETYPE h;
     OMX_COMPONENTTYPE *c;
@@ -290,21 +289,6 @@ static int wait_state(altr_hwdec_t *d, OMX_U32 want, int ms, int abort_on_failur
     return ok ? 0 : -1;
 }
 
-static void *load_core(void)
-{
-    static const char *const libs[] = {
-        "/mnt/app/armle/lib/libomxctx.so.1", "/mnt/app/armle/lib/libOmxBase.so",
-        "/mnt/app/armle/lib/libOmxCore.so", NULL
-    };
-    void *h = NULL;
-    int i;
-    for (i = 0; libs[i]; ++i) {
-        h = dlopen(libs[i], RTLD_NOW | RTLD_GLOBAL);
-        if (!h) { fprintf(stderr, "hw_decode: dlopen %s: %s\n", libs[i], dlerror()); return NULL; }
-    }
-    return h;   /* libOmxCore.so */
-}
-
 /* Stock enableDecoderOrderMode(true): 20-byte struct, enable=1, count=1. */
 static void enable_decode_order(altr_hwdec_t *d)
 {
@@ -479,7 +463,7 @@ static int hw_session_close(altr_hwdec_t *d)
         d->h = NULL;
         d->c = NULL;
     }
-    if (d->omx_deinit) { d->omx_deinit(); d->omx_deinit = NULL; }
+    /* Never call OMX_Deinit() between sessions: see omx_core.h (waitfor_diag leak). */
     if (d->parser) { av_parser_close(d->parser); d->parser = NULL; }
     if (d->pctx) avcodec_free_context(&d->pctx);
     if (d->dwin) { screen_destroy_window(d->dwin); d->dwin = NULL; }   /* after the decoder released its buffers */
@@ -492,23 +476,14 @@ static int hw_session_close(altr_hwdec_t *d)
 static int hw_session_open(altr_hwdec_t *d, int *stuck)
 {
     OMX_CALLBACKTYPE cbs = { on_event, on_empty_done, on_fill_done };
-    omx_fn_init omx_init;
-    omx_fn_get_handle omx_get_handle;
+    const altr_omx_core_t *omx;
     int i, width = d->width, height = d->height;
 
     hw_session_reset(d);
-    d->core = load_core();
-    if (!d->core) goto fail;
-    omx_init = (omx_fn_init)dlsym(d->core, "OMX_Init");
-    d->omx_deinit = (omx_fn_init)dlsym(d->core, "OMX_Deinit");
-    omx_get_handle = (omx_fn_get_handle)dlsym(d->core, "OMX_GetHandle");
-    d->omx_free_handle = (omx_fn_free_handle)dlsym(d->core, "OMX_FreeHandle");
-    if (!omx_init || !d->omx_deinit || !omx_get_handle || !d->omx_free_handle) {
-        d->omx_deinit = NULL;
-        goto fail;
-    }
-    if (omx_init() != 0) { d->omx_deinit = NULL; goto fail; }
-    if (omx_get_handle(&d->h, "OMX.qcom.video.decoder.avc", d, &cbs) != 0 || !d->h) {
+    omx = altr_omx_core_acquire();
+    if (!omx) goto fail;
+    d->omx_free_handle = omx->free_handle;
+    if (omx->get_handle(&d->h, "OMX.qcom.video.decoder.avc", d, &cbs) != 0 || !d->h) {
         fprintf(stderr, "hw_decode: OMX_GetHandle failed\n");
         d->h = NULL;
         goto fail;

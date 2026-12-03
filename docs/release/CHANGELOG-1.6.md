@@ -65,6 +65,23 @@ tests but have not been driven yet.
 
 ## Fixed
 
+- **TV (DTV) dropped frames after one phone session until the next reboot** (issue
+  [#75](https://github.com/kamgurgul/mib2q-carplay/issues/75), S4 B9, `MHI2Q_JP_AUG22_P1017` /
+  MU1017, Android Auto). *Car test pending.* The first phone session after boot set the cockpit's
+  video stream to stock context 74 at 30 fps, with the Android Auto cluster map off as well, and
+  nothing ever set it back. That stream is encoded to H.264 by `videoencoderservice` on the
+  video core that the main screen's decoders share, and stock never asks for more than 10 fps
+  there. The TV picture became a flip-book from the moment the phone connected, also after the
+  phone was gone, until the next MMI restart. Now the cockpit stream stays stock's until a session
+  needs one of the patch's own contexts: ctx 80 for the maneuver arrow over the Audi map during
+  route guidance, 81/82 for the phone map. Those contexts still run at 30 fps. When none of them is
+  needed any more (route over, long press to the Audi map, disconnect), the stream goes back to
+  the context and rate stock last asked for. While a phone session owns the stream, stock's requests are
+  recorded instead of applied (until 1.5 they were dropped for the whole session). On the A4/A5-class
+  cockpit stock never sets a rate, so the hand-back uses stock's own full rate, 10 fps. A session
+  without route guidance or phone map leaves the cockpit stream alone. `carplay_java.log`:
+  `cluster handed back to stock: ctx N ... at N fps`.
+
 - **Cluster map off-centre at connect until VIEW was pressed twice** (issue
   [#68](https://github.com/kamgurgul/mib2q-carplay/issues/68), Yandex Maps, wired CarPlay, Q7
   2017). *Car test pending.* After a connect the puck sat low and left, under the scale bar;
@@ -267,6 +284,12 @@ tests but have not been driven yet.
 
 ## Tests
 
+- `tests/ScreenClusterHandbackTest.java` (in `scripts/test_java_transports.sh`, issue #75): the real
+  switch worker against a display manager that records every write. A session with no route and no
+  phone map writes nothing to the cockpit stream, at connect or at disconnect (1.5 wrote
+  `fps 0, ctx 74, fps 30` at connect). A route takes it over (72, 80, 30 fps) from the moment ctx 80
+  is wanted. Stock's context and rate are recorded meanwhile, but not a re-sent ctx 80. The route's
+  end restores stock's last context and rate, and with no stock request this boot it restores ctx 74 at 10 fps.
 - `tests/aa_tee_test.c` (in `run_tests.sh`): each client's first key frame is logged once, as
   stream start, cached (three joins) or the phone's next one after an overflow; a client
   replaced while it waits logs how long it waited.

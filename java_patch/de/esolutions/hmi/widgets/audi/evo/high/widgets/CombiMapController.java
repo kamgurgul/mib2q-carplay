@@ -342,18 +342,12 @@ public class CombiMapController extends DisplayControllerEvo implements NaviMoKo
     }
 
     public void switchToTargetContext() {
-        /* CarPlay cluster pin: while CarPlay owns the cluster (ScreenModule.isConnected()), do NOT
-         * switch terminal 1 to the stock kombi map.  On FPK the View button drives a model update ->
-         * this controller -> switchContext(<stock map>), which is what pulled the cluster off ctx 80
-         * ("View -> stock map").  Pin on isConnected() (true for the whole session from start()), NOT
-         * clusterActive (set only after the first switch settles) — else a View press during the first
-         * ~180ms switch slips the pin and strands the cluster on the stock map.  isConnected() clears
-         * on disconnect, so the stock map returns then. */
-        if (this.kombiTerminal == CLUSTER_TERMINAL && com.luka.carplay.core.ScreenModule.isConnected()) {
-            logDisplay.log(10000000, "CombiMapController#switchToTargetContext SKIPPED — CarPlay owns cluster (ctx 80)");
-            return;
-        }
-
+        /* CarPlay cluster pin: on FPK the View button drives a model update -> this controller ->
+         * switchContext(<stock map>), which is what pulled the cluster off ctx 80 ("View -> stock
+         * map").  The pin is DisplayManagerMIB2High.switchContext: while a phone session owns
+         * terminal 1 (ScreenModule.ownsClusterTerminal(), from the moment ctx 80/81/82 is wanted, so
+         * a View press during the first ~180ms switch cannot slip through) it records this target
+         * and drops the write; the hand-back to stock applies the last target (issue #75). */
         int target = this.getTargetContextID();
         if (this.kombiTerminal != 0 && !this.isMapContext(target)) {
             logDisplay.log(10000,

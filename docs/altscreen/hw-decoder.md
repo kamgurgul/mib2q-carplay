@@ -176,6 +176,13 @@ Hung video hardware (issue #14):
   `aa_cluster_hook.log`: `hw.yield why=setup renderer=no_hw_decoder`, `hw.yield
   why=session-teardown renderer released the decoder in N ms`, and from 1.6 the wait itself,
   `tee.client keyframe after N ms (the tee had none: waited for the phone's next one)`.
+- **Process-wide OMX core init (`altscreen_render/omx_core.c`).** Qualcomm's `OMX_Init()` spawns a
+  `libdiag` `waitfor_diag` thread and QNX channel polling for `/dev/diag` (absent on MHI2Q), and
+  `OMX_Deinit()` never tears them down. Cycling `OMX_Init()` / `OMX_Deinit()` on every suspend/resume
+  leaked a `waitfor_diag` thread each time (12 threads / 468 s CPU in systracker `log.268`).
+  `altr_omx_core_acquire()` now loads `libOmxCore.so` and calls `OMX_Init()` once per process;
+  suspend/resume and reconnect cycle only `OMX_GetHandle()` / `OMX_FreeHandle()`, releasing the
+  Venus decoder slot without leaking threads or channels.
 - **Bounded starts (cooldown).** The checks above only catch failures the renderer lives to see.
   A renderer that crashes inside the decoder start, or before the first picture, would be
   restarted by `carplay_monitor.sh` and try hardware again, and each failed `OMX_GetHandle` can

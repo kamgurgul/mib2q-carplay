@@ -13,6 +13,16 @@
  * presentation through BAP (setNavActive(true)), and drop back to 74 once VC withdraws KDK visibility (Fct44)
  * after guidance ends, and on disconnect.
  *
+ * Terminal 1 belongs to stock until a session needs one of OUR contexts (80/81/82), and is
+ * handed back as soon as it does not (issue #75).  A session that never leaves stock
+ * writes nothing to terminal 1.  While we own it, stock's context and update-rate
+ * requests are recorded (DisplayManagerMIB2High) but not applied; the hand-back applies
+ * the last ones.  The cluster encoder (videoencoderservice, QC OMX H.264 on the video core
+ * that the main screen's decoders share) runs at 30 fps only on our contexts.  Until 1.6 the
+ * first session start forced ctx 74 + 30 fps and never handed back, so the encoder ran at 30 fps
+ * until the next reboot, also with the Android Auto cluster map off: Japanese DTV dropped frames
+ * after one Android Auto session.  Stock never asks for more than 10 fps on terminal 1.
+ *
  * The context tables (dc[80]) are declared to the native compositor at init in
  * DisplayManagerMIB2High; getMappedInternalContext is identity on MIB2High, so
  * switchContext(80) lands on exactly that declared context.
@@ -44,7 +54,11 @@ public final class ScreenModule implements Module {
     private static final int CTX_BOUNCE       = 72;   /* kombi map — never ours; forces a real ctx change */
     private static final int BOUNCE_SLEEP_MS  = 180;  /* preContextSwitchHook settle (proven driver) */
     private static final long CONTEXT_RECONCILE_MS = 250L;
-    private static final int CLUSTER_FPS      = 30;   /* cluster encoder rate; MOST/encoder may cap below this */
+    private static final int CLUSTER_FPS      = 30;   /* cluster encoder rate on OUR contexts; MOST/encoder may cap below this */
+    /* Hand-back rate when stock never set one this boot.  Stock CombiMapController's FPS_FULL, the
+     * highest rate stock ever asks for on terminal 1 (10/1/0).  On the A4/A5-class cluster
+     * (KDK via displayables) stock sets none at all, so the native default is unknown. */
+    private static final int STOCK_CLUSTER_FPS = 10;
     private static final int KOMBI_TYPE_G24   = 4;
 
     private static final Object LOCK = new Object();
@@ -71,6 +85,29 @@ public final class ScreenModule implements Module {
         return Thread.currentThread() == contextWriterThread;
     }
 
+    /**
+     * True while terminal 1 is ours: from the moment one of our contexts is desired (before the
+     * first switch, so a View press during the ~180 ms bounce cannot take terminal 1 back) until
+     * the worker has handed it back to stock.  A connected session that stays on stock does not
+     * own it, so stock drives the cluster exactly as without the patch.
+     */
+    public static boolean ownsClusterTerminal() { return platformSupported && ownsTerminal; }
+
+    /** DisplayManagerMIB2High: a stock controller asks for a terminal-1 context.  Recorded for
+     *  the hand-back (stock contexts only: setKDKVisible re-sends the CURRENT context, which may
+     *  be ours).  True = apply it now; false = we own terminal 1, keep it until the hand-back. */
+    public static boolean admitStockContext(int ctx) {
+        if (ctx >= 0 && ctx < CTX_CLUSTER) stockCtxRequest = ctx;
+        return !ownsClusterTerminal();
+    }
+
+    /** DisplayManagerMIB2High: a stock controller sets the terminal-1 update rate.  Recorded for
+     *  the hand-back; true = apply it now; false = we own terminal 1 (our contexts run at 30). */
+    public static boolean admitStockRate(int fps) {
+        if (fps >= 0) stockRateRequest = fps;
+        return !ownsClusterTerminal();
+    }
+
     static boolean isPlatformSupported(FrameworkRef fw) {
         try { return fw != null && fw.framework() != null
             && fw.framework().getKombiType() != KOMBI_TYPE_G24; }
@@ -84,7 +121,14 @@ public final class ScreenModule implements Module {
      *   connected, no nav  -> 74 (stock native map, no maneuver overlay)
      *   connected, nav     -> 80 (stock native map + backing + maneuver) */
     private static int desiredCtx = CTX_STOCK_CLUSTER;
-    private static int currentCtx = -1;
+    /* CTX_STOCK_CLUSTER = terminal 1 is stock's (boot, and after every hand-back); -1 = unknown
+     * after a failed or abandoned write of ours, so the worker hands back to stock again. */
+    private static int currentCtx = CTX_STOCK_CLUSTER;
+    /* See ownsClusterTerminal(). Set with an OUR desiredCtx (LOCK), cleared by the hand-back. */
+    private static volatile boolean ownsTerminal = false;
+    /* Last terminal-1 context / update rate a stock controller asked for, -1 = none this boot. */
+    private static volatile int stockCtxRequest = -1;
+    private static volatile int stockRateRequest = -1;
     private static volatile boolean connected = false;
     private static volatile boolean navActive = false;
     /* A phone route owns BAP route guidance (published together with navActive). */
@@ -117,6 +161,7 @@ public final class ScreenModule implements Module {
             } else {
                 desiredCtx = CTX_STOCK_CLUSTER;
             }
+            if (isOurCarPlayContext(desiredCtx)) ownsTerminal = true;   /* the hand-back clears it */
             sendRgiStateLocked();
             publishHiddenLocked();
             LOCK.notifyAll();
@@ -357,11 +402,12 @@ public final class ScreenModule implements Module {
                 (IDisplayManagerKombiControl)d, TERMINAL_CLUSTER);
         }
 
-        /* Publish the new session target before a new worker can observe currentCtx=-1. */
+        /* Publish the new session target before a new worker can observe currentCtx. */
         synchronized (LOCK) {
-            /* A replaced DisplayManager invalidates the cached currentCtx — reset so the worker
-             * re-applies the desired ctx to the new one.  (In practice the same object each session.) */
-            if (dm != d) { dm = d; currentCtx = -1; }
+            /* A new DisplayManager (the first session, in practice the same object afterwards) is
+             * stock's: the session starts on stock and the worker writes nothing until one of our
+             * contexts is wanted (issue #75: no ctx 74 + 30 fps at connect). */
+            if (dm != d) { dm = d; currentCtx = CTX_STOCK_CLUSTER; ownsTerminal = false; }
             connected = true;
             navActive = false;
             routeGuidanceActive = false;
@@ -384,7 +430,7 @@ public final class ScreenModule implements Module {
             }
             LOCK.notifyAll();
         }
-        Log.i(TAG, "ready (DisplayManager acquired, session reset -> ctx 74, saved map: "
+        Log.i(TAG, "ready (DisplayManager acquired, cluster stays stock's until needed, saved map: "
             + (mapPreference.isStockMap() ? "Audi" : "phone") + ")");
         return true;
     }
@@ -457,6 +503,31 @@ public final class ScreenModule implements Module {
         }
     }
 
+    /* What the last hand-back wrote (worker thread only). */
+    private int handedCtx = -1;
+    private int handedFps = -1;
+
+    private static int stockContext() { int c = stockCtxRequest; return c >= 0 ? c : CTX_STOCK_CLUSTER; }
+
+    private static int stockRate() { int r = stockRateRequest; return r >= 0 ? r : STOCK_CLUSTER_FPS; }
+
+    /** Terminal 1 back to stock's last request: encoder stopped, stock's context, stock's rate. */
+    private void handBack(IDisplayManager d) {
+        int ctx = stockContext();
+        int fps = stockRate();
+        d.setUpdateRate(TERMINAL_CLUSTER, 0);
+        try {
+            d.switchContext(ctx, TERMINAL_CLUSTER, null);
+        } finally {
+            d.setUpdateRate(TERMINAL_CLUSTER, fps);
+        }
+        handedCtx = ctx;
+        handedFps = fps;
+        Log.i(TAG, "cluster handed back to stock: ctx " + ctx
+            + (stockCtxRequest >= 0 ? " (stock's last request)" : " (no stock request yet)")
+            + " at " + fps + " fps" + (stockRateRequest >= 0 ? " (stock's)" : " (stock full rate)"));
+    }
+
     /** Perform ONE context switch (bounce + settle + select).  Only this thread ever writes the DM,
      *  so there is no cross-worker race; the loop re-runs if desiredCtx changed during the settle.
      *  Note: a stop()/start() landing in the tiny window between the post-sleep recheck and the
@@ -468,7 +539,7 @@ public final class ScreenModule implements Module {
             if (ctx != CTX_STOCK_CLUSTER) {
                 int from;
                 synchronized (LOCK) { from = currentCtx; }
-                /* Bounce only when the MOST encoder was off (stock 74, or never applied).
+                /* Bounce only when terminal 1 was stock's (or unknown after a failed write).
                  * 80/81/82 already have it running; a ctx 72 detour flashes the stock map
                  * and disowns planes 98 and 99. */
                 if (from == CTX_STOCK_CLUSTER || from < 0) {
@@ -490,19 +561,18 @@ public final class ScreenModule implements Module {
                 d.setUpdateRate(TERMINAL_CLUSTER, CLUSTER_FPS);   /* (idempotent when already running) */
                 clusterActive = true;
             } else {
-                /* Preserve the stop-before-switch ordering, but never leave terminal 1
-                 * parked at 0 FPS. On this A5/MHI2Q the stock
-                 * KOMBI_KDK_VIA_DISPLAYABLES branch bypasses CombiMapController's
-                 * optional 10/1/0 updateFrameRate() path, so 10 is not an authoritative
-                 * restore value here. Return the terminal to the same full 30 Hz rate
-                 * used by the live cluster encoder; stock may change it later if it has
-                 * an applicable producer. */
-                d.setUpdateRate(TERMINAL_CLUSTER, 0);
-                try {
-                    d.switchContext(CTX_STOCK_CLUSTER, TERMINAL_CLUSTER, null);
-                } finally {
-                    d.setUpdateRate(TERMINAL_CLUSTER, CLUSTER_FPS);
+                /* Hand terminal 1 back to stock (issue #75): the context and rate stock last
+                 * asked for, not ctx 74 at our 30 fps, which kept the cluster encoder at 30 fps
+                 * on the shared video core until the next reboot. Stop before the switch as
+                 * before, and never leave terminal 1 parked at 0 fps (a frozen cockpit map). */
+                handBack(d);
+                boolean changed;
+                synchronized (LOCK) {
+                    if (!isOurCarPlayContext(desiredCtx)) ownsTerminal = false;
+                    changed = !ownsTerminal && (handedCtx != stockContext() || handedFps != stockRate());
                 }
+                /* Asked for while we were writing (blocked, recorded): apply it now. */
+                if (changed) handBack(d);
                 clusterActive = false;
             }
             synchronized (LOCK) { if (dm == d) currentCtx = ctx; }

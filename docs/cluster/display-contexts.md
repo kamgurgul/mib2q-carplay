@@ -69,17 +69,27 @@ so two switches can never race:
 ```mermaid
 stateDiagram-v2
     accTitle: Context switch worker states
-    accDescr: Entering ctx 80 bounces through context 72 with a settle delay and rate changes, and leaving ctx 80 drops the update rate, switches to 74 and restores the rate.
+    accDescr: Entering ctx 80 from stock bounces through context 72 with a settle delay and sets 30 fps; leaving ctx 80 stops the encoder, switches to the context stock last asked for and sets stock's last rate, or 10 fps.
 
     direction LR
-    [*] --> Stock74
-    Stock74 --> Bounce72: enter ctx 80 (encoder was off)
+    [*] --> Stock
+    Stock --> Bounce72: enter ctx 80 (terminal 1 was stock's)
     Bounce72 --> Ctx80: settle 180ms, switchContext(80), setUpdateRate(30)
-    Ctx80 --> Stock74: setUpdateRate(0) -> switchContext(74) -> setUpdateRate(30)
+    Ctx80 --> Stock: setUpdateRate(0) -> switchContext(stock's last) -> setUpdateRate(stock's last, else 10)
 ```
 
 - `desiredCtx = (connected && navActive) ? 80 : 74` - pure function, worker converges to it
-  (reconciled every 250 ms).
+  (reconciled every 250 ms). "74" means "terminal 1 is stock's": a session that never wants
+  80/81/82 writes nothing to terminal 1 (issue #75). Until 1.6 the first session start wrote
+  74 + 30 fps and nothing handed it back, so the cluster encoder (QC OMX H.264 on the video core
+  the main screen's decoders share) ran at 30 fps until the next reboot.
+- **Ownership** (`ScreenModule.ownsClusterTerminal()`) starts when one of our contexts is
+  desired, before the first switch, and ends with the hand-back. Only then does
+  `DisplayManagerMIB2High` hold back stock's `switchContext` / `setUpdateRate` on terminal 1. It
+  records them (stock contexts < 80 only, because `setKDKVisible` re-sends the current context),
+  and the hand-back applies the last ones. Stock asks for 10 / 1 / 0 fps
+  (`CombiMapController`); the A4/A5-class cockpit (KDK via displayables) asks for none, so the
+  hand-back falls back to 10.
 - `navActive` is set by `RouteGuidance` on a successful BAP start ([rgd-activation](../rgd/rgd-activation.md)). On route end
   `setNavActive(false)` keeps it true (`navHidePending`) while `ClusterLayerController.isKdkVisible()`,
   i.e. while the VC is still fading its KDK out; `onVcKdkVisibility(false)` (FctID 44) then releases it.
@@ -90,6 +100,6 @@ stateDiagram-v2
 - `isClusterContextWriterThread()` lets `DisplayManagerMIB2High` distinguish our serialized writes
   from stock screen-controller requests while CarPlay owns terminal 1.
 
-On disconnect the worker restores stock 74 (and clears any pending hide); it is never killed, so no
-stale per-session worker can outlive its session. Layer opacity inside ctx 80 is
+On disconnect the worker hands terminal 1 back to stock if it owned it (and clears any pending
+hide); it is never killed, so no stale per-session worker can outlive its session. Layer opacity inside ctx 80 is
 `ClusterLayerController`'s job - see [kdk-geometry](kdk-geometry.md).

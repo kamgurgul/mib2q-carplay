@@ -21,9 +21,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "omx_probe.h"
+#include "omx_core.h"
 #include "omx_il.h"
 
-#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,21 +50,8 @@ static void log_port(const char *tag, const OMX_PARAM_PORTDEFINITIONTYPE *d)
             omx_screen_format_for(d->format.video.eColorFormat));
 }
 
-static void *open_lib(const char *const *paths)
-{
-    void *h = NULL;
-    for (; *paths && !h; ++paths) {
-        h = dlopen(*paths, RTLD_NOW | RTLD_GLOBAL);
-        if (h) fprintf(stderr, "omx_probe: loaded %s\n", *paths);
-    }
-    return h;
-}
-
 int altr_omx_probe(int width, int height)
 {
-    static const char *const deps_ctx[] = { "/mnt/app/armle/lib/libomxctx.so.1", "libomxctx.so.1", NULL };
-    static const char *const deps_base[] = { "/mnt/app/armle/lib/libOmxBase.so", "libOmxBase.so", NULL };
-    static const char *const core_paths[] = { "/mnt/app/armle/lib/libOmxCore.so", "libOmxCore.so", NULL };
     static const char *const ext[] = {
         "OMX.QCOM.index.param.video.SyntaxHdr",
         "OMX.QCOM.index.config.video.DisplayPictureBuffer",
@@ -74,40 +61,22 @@ int altr_omx_probe(int width, int height)
     OMX_PARAM_PORTDEFINITIONTYPE in, out;
     OMX_HANDLETYPE handle = NULL;
     OMX_COMPONENTTYPE *c;
-    omx_fn_init omx_init, omx_deinit;
-    omx_fn_get_handle omx_get_handle;
-    omx_fn_free_handle omx_free_handle;
-    omx_fn_name_enum omx_name_enum;
+    const altr_omx_core_t *omx;
     OMX_ERRORTYPE e;
     OMX_U32 i, state = 0;
-    void *core;
     char name[128];
 
     fprintf(stderr, "omx_probe: begin (canvas %dx%d)\n", width, height);
-    (void)open_lib(deps_ctx);
-    (void)open_lib(deps_base);
-    core = open_lib(core_paths);
-    if (!core) { fprintf(stderr, "omx_probe: libOmxCore.so not loadable: %s\n", dlerror()); return -1; }
+    omx = altr_omx_core_acquire();
+    if (!omx) return -1;
 
-    omx_init = (omx_fn_init)dlsym(core, "OMX_Init");
-    omx_deinit = (omx_fn_init)dlsym(core, "OMX_Deinit");
-    omx_get_handle = (omx_fn_get_handle)dlsym(core, "OMX_GetHandle");
-    omx_free_handle = (omx_fn_free_handle)dlsym(core, "OMX_FreeHandle");
-    omx_name_enum = (omx_fn_name_enum)dlsym(core, "OMX_ComponentNameEnum");
-    if (!omx_init || !omx_deinit || !omx_get_handle || !omx_free_handle) {
-        fprintf(stderr, "omx_probe: core lacks OMX_Init/Deinit/GetHandle/FreeHandle\n");
-        return -1;
-    }
-    if ((e = omx_init()) != 0) { fprintf(stderr, "omx_probe: OMX_Init=0x%x\n", e); return -1; }
-
-    if (omx_name_enum)
-        for (i = 0; i < 64 && omx_name_enum(name, sizeof(name), i) == 0; ++i)
+    if (omx->name_enum)
+        for (i = 0; i < 64 && omx->name_enum(name, sizeof(name), i) == 0; ++i)
             fprintf(stderr, "omx_probe: component[%u] %s\n", i, name);
 
-    e = omx_get_handle(&handle, "OMX.qcom.video.decoder.avc", NULL, &cbs);
+    e = omx->get_handle(&handle, "OMX.qcom.video.decoder.avc", NULL, &cbs);
     if (e != 0 || !handle) {
         fprintf(stderr, "omx_probe: OMX_GetHandle(OMX.qcom.video.decoder.avc)=0x%x\n", e);
-        omx_deinit();
         return -1;
     }
     c = (OMX_COMPONENTTYPE *)handle;
@@ -155,9 +124,9 @@ int altr_omx_probe(int width, int height)
                 i, f.eColorFormat, f.eCompressionFormat, omx_screen_format_for(f.eColorFormat));
     }
 
-    e = omx_free_handle(handle);
+    e = omx->free_handle(handle);
     fprintf(stderr, "omx_probe: OMX_FreeHandle=0x%x\n", e);
-    omx_deinit();
+    /* Core stays initialized process-wide: see omx_core.h. */
     fprintf(stderr, "omx_probe: done\n");
     return 0;
 }

@@ -47,6 +47,7 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
     private static final int DC_SIZE_G24 = 158;   // stock + the +79 KDK-hoisted variants
     private static final int G24_KDK_CTX_OFFSET = 79;
     private int lastBlockedCarPlayContext = -1;
+    private int lastBlockedCarPlayRate = -1;
 
     public DisplayManagerMIB2High(IFrameworkAccess iframeworkaccess) {
         super(iframeworkaccess);
@@ -319,12 +320,14 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
     public synchronized void switchContext(int ctx, int terminal, IDisplayListener listener) {
         this.log.log(1000000, "DisplayManager#switchContext visibleKDK %1 terminal %2 ", this.visibleKDKs[terminal], terminal);
         /* Every stock VC screen controller eventually funnels through this method, not only
-         * CombiMapController.  While CarPlay owns terminal 1, accept physical context writes only
-         * from ScreenModule's one serialized worker.  The logical FwHMI main-context still
-         * changes normally and RouteGuidance uses it to enter ctx80 while CarPlay owns the cluster. */
+         * CombiMapController.  While a phone session owns terminal 1 (one of our contexts is
+         * wanted or shown), accept physical context writes only from ScreenModule's one
+         * serialized worker; stock's request is recorded and applied when terminal 1 is handed
+         * back (issue #75).  A session that stays on stock does not block anything.  The logical
+         * FwHMI main-context still changes normally and RouteGuidance uses it to enter ctx80. */
         if (terminal == CLUSTER_TERMINAL
-                && com.luka.carplay.core.ScreenModule.isConnected()
-                && !com.luka.carplay.core.ScreenModule.isClusterContextWriterThread()) {
+                && !com.luka.carplay.core.ScreenModule.isClusterContextWriterThread()
+                && !com.luka.carplay.core.ScreenModule.admitStockContext(ctx)) {
             if (lastBlockedCarPlayContext != ctx) {
                 lastBlockedCarPlayContext = ctx;
                 this.log.log(1000000,
@@ -348,6 +351,25 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
             this.postStatisticInfoContextGeneral(ctx, terminal);
             this.postStatisticInfoContextOpacity(ctx, terminal);
         }
+    }
+
+    /** The cluster encoder's rate (terminal 1) follows the same ownership as its context: stock's
+     *  value is recorded, and held back only while a phone session owns terminal 1, where our
+     *  contexts run at 30 fps (issue #75). */
+    public void setUpdateRate(int terminal, int rate) {
+        if (terminal == CLUSTER_TERMINAL
+                && !com.luka.carplay.core.ScreenModule.isClusterContextWriterThread()
+                && !com.luka.carplay.core.ScreenModule.admitStockRate(rate)) {
+            if (lastBlockedCarPlayRate != rate) {
+                lastBlockedCarPlayRate = rate;
+                this.log.log(1000000,
+                    "DisplayManager#setUpdateRate kept stock rate %1 until CarPlay hands back terminal %2 ",
+                    rate, terminal);
+            }
+            return;
+        }
+        lastBlockedCarPlayRate = -1;
+        super.setUpdateRate(terminal, rate);
     }
 
     private void postStatisticInfoContextGeneral(int ctx, int terminal) {

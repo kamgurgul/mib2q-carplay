@@ -88,6 +88,13 @@ mkdir -p "$TEST_DIR/live"
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
     com.luka.carplay.core.ScreenLongPressTest "$TEST_DIR/map-screen"
 
+# Issue #75: the cluster encoder stays stock's unless a session needs ctx 80/81/82, and is handed
+# back with stock's context and rate (not ctx 74 at 30 fps until the next reboot).
+"$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/ScreenClusterHandbackTest.java"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    com.luka.carplay.core.ScreenClusterHandbackTest "$TEST_DIR/handback"
+
 # Issue #68: the cockpit layout reaches a new session's hook at bus HELLO, before /info.
 "$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
     -d "$TEST_DIR" "$PROJECT_DIR/tests/AltZoneHelloTest.java"

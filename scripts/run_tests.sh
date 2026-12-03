@@ -143,6 +143,40 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -pedantic -Ialtscreen_render \
     tests/altscreen_policy_test.c altscreen_render/policy.c -o "$OUT/altscreen_policy"
 "$OUT/altscreen_policy" "$OUT/altscreen_policy.d"
 
+printf '%-32s ' altscreen_omx_core_test
+# Process-wide OMX_Init (avoids Qualcomm libdiag waitfor_diag thread/channel leak on suspend/resume).
+cat > "$OUT/fake_omx_core.c" <<'EOF'
+#include "omx_il.h"
+#include <string.h>
+struct {
+    int init_calls, deinit_calls, get_handle_calls, free_handle_calls;
+    OMX_ERRORTYPE next_init_rc;
+} g_fake_omx_state;
+static int dummy_comp;
+OMX_ERRORTYPE OMX_Init(void) { g_fake_omx_state.init_calls++; return g_fake_omx_state.next_init_rc; }
+OMX_ERRORTYPE OMX_Deinit(void) { g_fake_omx_state.deinit_calls++; return 0; }
+OMX_ERRORTYPE OMX_GetHandle(OMX_HANDLETYPE *h, const char *n, void *a, OMX_CALLBACKTYPE *c) {
+    (void)n; (void)a; (void)c; g_fake_omx_state.get_handle_calls++; *h = &dummy_comp; return 0;
+}
+OMX_ERRORTYPE OMX_FreeHandle(OMX_HANDLETYPE h) {
+    (void)h; g_fake_omx_state.free_handle_calls++; return 0;
+}
+OMX_ERRORTYPE OMX_ComponentNameEnum(char *out, OMX_U32 sz, OMX_U32 idx) {
+    if (idx != 0) return OMX_ErrorNoMore;
+    strncpy(out, "OMX.qcom.video.decoder.avc", sz - 1); out[sz - 1] = '\0'; return 0;
+}
+EOF
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -shared -fPIC -Ialtscreen_render \
+    "$OUT/fake_omx_core.c" -o "$OUT/libfake_omx_core.so"
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -DALTR_OMX_CORE_TESTING -Ialtscreen_render \
+    tests/altscreen_omx_core_test.c altscreen_render/omx_core.c -lpthread -ldl \
+    -o "$OUT/altscreen_omx_core"
+"$OUT/altscreen_omx_core" "$OUT/libfake_omx_core.so"
+if grep -nE 'OMX_Deinit|omx_deinit' altscreen_render/hw_decode.c altscreen_render/omx_probe.c | grep -vE ':[0-9]+:[[:space:]]*/\*|:[0-9]+:[[:space:]]*\*'; then
+    echo "FAIL: hw_decode.c / omx_probe.c must not call OMX_Deinit between sessions"
+    exit 1
+fi
+
 printf '%-32s ' alt111_video_test
 # CarPlay stream-111 core: a slow renderer skips to the next IDR instead of a reconnect.
 cc -std=gnu99 -O1 -Wall -Wextra -Werror -pedantic -Ialtscreen_hook/include \
