@@ -21,31 +21,44 @@ public final class NavReadyMarker {
     private static final String TAG = "NavReady";
     public static final String MARKER = "/tmp/carplay_nav_ready";
     private static final long POLL_MS = 1000L;
-    private static final int MAX_POLLS = 600;           /* 10 min: the monitor has long given up */
+    private static final int MAX_POLLS = 600; /* 10 min: the monitor has long given up */
     private static boolean started;
 
-    private NavReadyMarker() { }
+    private NavReadyMarker() {}
 
     /** Starts the watcher once per process (HMI = per boot); later calls do nothing. */
     public static synchronized void watch() {
         if (started) return;
         started = true;
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                for (int i = 0; i < MAX_POLLS; i++) {
-                    if (navigationUp()) { publish(i); return; }
-                    try { Thread.sleep(POLL_MS); } catch (InterruptedException e) { return; }
-                }
-                Log.w(TAG, "native navigation not up after " + MAX_POLLS + " s; marker not written");
-            }
-        }, "carplay-nav-ready");
+        Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                for (int i = 0; i < MAX_POLLS; i++) {
+                                    if (navigationUp()) {
+                                        publish(i);
+                                        return;
+                                    }
+                                    try {
+                                        Thread.sleep(POLL_MS);
+                                    } catch (InterruptedException e) {
+                                        return;
+                                    }
+                                }
+                                Log.w(TAG, "native navigation not up after " + MAX_POLLS + " s; marker not written");
+                            }
+                        },
+                        "carplay-nav-ready");
         t.setDaemon(true);
         t.start();
     }
 
     private static boolean navigationUp() {
-        try { return de.audi.tghu.navi.app.Navigation.getInstance() != null; }
-        catch (Throwable t) { return false; }
+        try {
+            return de.audi.tghu.navi.app.Navigation.getInstance() != null;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static void publish(int polls) {

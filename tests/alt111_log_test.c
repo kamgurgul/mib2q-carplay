@@ -13,25 +13,28 @@ static int test_rename(const char *from, const char *to);
 #include <assert.h>
 #include <sys/time.h>
 
-static int test_rename(const char *from, const char *to)
-{
-    if (g_refuse_rename) { errno = ENOSYS; return -1; }
+static int test_rename(const char *from, const char *to) {
+    if (g_refuse_rename) {
+        errno = ENOSYS;
+        return -1;
+    }
     return rename(from, to);
 }
 
-static size_t slurp(const char *path, char *out, size_t cap)
-{
+static size_t slurp(const char *path, char *out, size_t cap) {
     FILE *f = fopen(path, "r");
     size_t n;
-    if (!f) { out[0] = 0; return 0; }
+    if (!f) {
+        out[0] = 0;
+        return 0;
+    }
     n = fread(out, 1, cap - 1, f);
     fclose(f);
     out[n] = 0;
     return n;
 }
 
-static uint64_t now_test_ms(void)
-{
+static uint64_t now_test_ms(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return (uint64_t)tv.tv_sec * 1000u + (uint64_t)tv.tv_usec / 1000u;
@@ -39,8 +42,7 @@ static uint64_t now_test_ms(void)
 
 static char big[2 * 1024 * 1024];
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     char logp[512], oldp[512], fifo[512];
     int i, fd;
     uint64_t t0;
@@ -50,7 +52,9 @@ int main(int argc, char **argv)
     snprintf(logp, sizeof(logp), "%s/altscreen111.log", argv[1]);
     snprintf(oldp, sizeof(oldp), "%s/altscreen111.log.1", argv[1]);
     snprintf(fifo, sizeof(fifo), "%s/fifo.log", argv[1]);
-    unlink(logp); unlink(oldp); unlink(fifo);
+    unlink(logp);
+    unlink(oldp);
+    unlink(fifo);
     g_log_path = logp;
 
     /* Before the writer exists (ELF constructor time) a line is written in place. */
@@ -90,7 +94,11 @@ int main(int argc, char **argv)
     big[0] = 0;
     while (now_test_ms() - t0 < 5000 && !strstr(big, "queued line 299\n")) {
         ssize_t r = read(fd, big + got, sizeof(big) - 1 - got);
-        if (r > 0) { got += (size_t)r; big[got] = 0; continue; }
+        if (r > 0) {
+            got += (size_t)r;
+            big[got] = 0;
+            continue;
+        }
         usleep(2000);   /* EOF between batches (the writer closes after each) or EAGAIN */
     }
     close(fd);
@@ -107,7 +115,9 @@ int main(int argc, char **argv)
         }
         assert(last == 299);
     }
-    unlink(fifo); unlink(logp); unlink(oldp);
+    unlink(fifo);
+    unlink(logp);
+    unlink(oldp);
     alarm(0);
     puts("altscreen111.log: in place before the writer, rotation without rename, no caller I/O after PASS");
     return 0;

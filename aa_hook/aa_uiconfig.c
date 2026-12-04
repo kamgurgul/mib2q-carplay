@@ -75,24 +75,25 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VIEW_FULL    0
-#define VIEW_CLASSIC 1
-#define VIEW_SPORT   2
-#define UI_THEME_LIGHT 1u
-#define UI_THEME_DARK 2u
+#define VIEW_FULL            0
+#define VIEW_CLASSIC         1
+#define VIEW_SPORT           2
+#define UI_THEME_LIGHT       1u
+#define UI_THEME_DARK        2u
 #define UI_ELEMENT_TURN_CARD 5u   /* UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE */
-#define VP_OX ((uint32_t)AA_MARGIN_W / 2u)
-#define VP_OY ((uint32_t)AA_MARGIN_H / 2u)
+#define VP_OX                ((uint32_t)AA_MARGIN_W / 2u)
+#define VP_OY                ((uint32_t)AA_MARGIN_H / 2u)
 
 /* The layout the presets were measured on (LayoutMIB2HighB9 / B9Sport). */
 #define REF_MAP_Y    26
 #define REF_STAGE_DX (-476)
 
-#define PRESET_DEFAULT {                                                              \
-    { 97, 176, 350, 370 },   /* full: card just left of the Audi arrow tile frame */ \
-    { 97, 176, 510, 510 },   /* classic: between the dials */                       \
-    { 78, 176, 484, 394 },   /* sport: the B9Sport small-stage window */            \
-}
+#define PRESET_DEFAULT                                                                 \
+    {                                                                                  \
+        {97, 176, 350, 370},   /* full: card just left of the Audi arrow tile frame */ \
+        {97, 176, 510, 510},   /* classic: between the dials */                        \
+        {78, 176, 484, 394},   /* sport: the B9Sport small-stage window */             \
+    }
 static const uint32_t preset_default[3][4] = PRESET_DEFAULT;
 static uint32_t preset[3][4] = PRESET_DEFAULT;   /* aa_cluster.insets replaces it at connect */
 static int preset_file;      /* preset[] is the insets file: sent as written */
@@ -102,19 +103,26 @@ static unsigned conn_theme = UI_THEME_DARK;   /* theme sent at connect */
 static int conn_legacy;      /* 1.4 encoding for this session (aa_cluster.uiconfig_legacy) */
 static int conn_turncard;    /* this session tells the phone the car draws the turn card */
 
-static uint32_t rd(const void *p, unsigned off) { uint32_t v; memcpy(&v, (const char *)p + off, 4); return v; }
-static void wr(void *p, unsigned off, uint32_t v) { memcpy((char *)p + off, &v, 4); }
+static uint32_t rd(const void *p, unsigned off) {
+    uint32_t v;
+    memcpy(&v, (const char *)p + off, 4);
+    return v;
+}
+static void wr(void *p, unsigned off, uint32_t v) {
+    memcpy((char *)p + off, &v, 4);
+}
 
-static unsigned varint(unsigned char *b, uint32_t v)
-{
+static unsigned varint(unsigned char *b, uint32_t v) {
     unsigned n = 0;
-    while (v >= 0x80u) { b[n++] = (unsigned char)(v | 0x80u); v >>= 7; }
+    while (v >= 0x80u) {
+        b[n++] = (unsigned char)(v | 0x80u);
+        v >>= 7;
+    }
     b[n++] = (unsigned char)v;
     return n;
 }
 
-static void load_insets(void)
-{
+static void load_insets(void) {
     unsigned v[12];
     int i, j;
     FILE *f;
@@ -122,16 +130,21 @@ static void load_insets(void)
     preset_file = 0;
     f = fopen(AA_FILE_INSETS, "r");
     if (!f) return;
-    for (i = 0; i < 12; i++) if (fscanf(f, "%u", &v[i]) != 1) break;
+    for (i = 0; i < 12; i++)
+        if (fscanf(f, "%u", &v[i]) != 1) break;
     fclose(f);
-    if (i != 12) { aa_log("uiconfig.insets file ignored (need 12 numbers)"); return; }
+    if (i != 12) {
+        aa_log("uiconfig.insets file ignored (need 12 numbers)");
+        return;
+    }
     for (i = 0; i < 3; i++) {
         if (v[i * 4] + v[i * 4 + 1] >= AA_VIEW_H || v[i * 4 + 2] + v[i * 4 + 3] >= AA_VIEW_W) {
             aa_log("uiconfig.insets file ignored (view %d leaves no area)", i);
             return;
         }
     }
-    for (i = 0; i < 3; i++) for (j = 0; j < 4; j++) preset[i][j] = v[i * 4 + j];
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 4; j++) preset[i][j] = v[i * 4 + j];
     preset_file = 1;
     aa_log("uiconfig.insets from file");
 }
@@ -141,8 +154,7 @@ static void load_insets(void)
  * shift and its map origin row, a fixed 22 bytes ending in a newline. dx / y get those two;
  * they are the B9 values for the 8-byte record of a jar before 1.5 and for numbers no layout
  * has. */
-static int view_read(int *dx, int *y)
-{
+static int view_read(int *dx, int *y) {
     char v[32] = {0};
     int view, a, b;
     size_t n;
@@ -152,19 +164,25 @@ static int view_read(int *dx, int *y)
     if (!f) return -1;
     if (!fgets(v, sizeof(v), f)) v[0] = 0;
     fclose(f);
-    if (!strncmp(v, "full", 4)) view = VIEW_FULL;
-    else if (!strncmp(v, "classic", 7)) view = VIEW_CLASSIC;
-    else if (!strncmp(v, "sport", 5)) view = VIEW_SPORT;
-    else return -1;
+    if (!strncmp(v, "full", 4))
+        view = VIEW_FULL;
+    else if (!strncmp(v, "classic", 7))
+        view = VIEW_CLASSIC;
+    else if (!strncmp(v, "sport", 5))
+        view = VIEW_SPORT;
+    else
+        return -1;
     n = strlen(v);
     if (n <= 8) return view;                            /* name only */
     if (v[n - 1] != '\n' || sscanf(v + 8, "%d %d", &a, &b) != 2) return -1;   /* mid-write */
-    if (a >= -AA_VIEW_W && a <= AA_VIEW_W && b >= 0 && b < AA_VIEW_H) { *dx = a; *y = b; }
+    if (a >= -AA_VIEW_W && a <= AA_VIEW_W && b >= 0 && b < AA_VIEW_H) {
+        *dx = a;
+        *y = b;
+    }
     return view;
 }
 
-int aa_view_state(void)
-{
+int aa_view_state(void) {
     int dx, y;
     return view_read(&dx, &y);
 }
@@ -173,23 +191,30 @@ int aa_view_state(void)
  * measured on the B9: the same window sits (26 - map origin) rows lower in the viewport, and
  * in Sport (small-stage shift + 476) px further left. Each axis moves only if it stays on the
  * viewport, so the area can never invert. */
-static void view_insets(int view, int dx, int y, uint32_t in[4])
-{
+static void view_insets(int view, int dx, int y, uint32_t in[4]) {
     int t = (int)preset[view][0], b = (int)preset[view][1];
     int l = (int)preset[view][2], r = (int)preset[view][3];
     if (!preset_file) {
         int down = REF_MAP_Y - y;
         int left = view == VIEW_SPORT ? dx - REF_STAGE_DX : 0;
-        if (t + down >= 0 && b - down >= 0) { t += down; b -= down; }
-        if (l - left >= 0 && r + left >= 0) { l -= left; r += left; }
+        if (t + down >= 0 && b - down >= 0) {
+            t += down;
+            b -= down;
+        }
+        if (l - left >= 0 && r + left >= 0) {
+            l -= left;
+            r += left;
+        }
     }
-    in[0] = (uint32_t)t; in[1] = (uint32_t)b; in[2] = (uint32_t)l; in[3] = (uint32_t)r;
+    in[0] = (uint32_t)t;
+    in[1] = (uint32_t)b;
+    in[2] = (uint32_t)l;
+    in[3] = (uint32_t)r;
 }
 
 /* Cluster theme: UI_THEME_DARK unless aa_cluster.daynight is set and Java's record says day.
  * The record is one fixed 6-byte line, "day  \n" or "night\n". */
-unsigned aa_theme_state(void)
-{
+unsigned aa_theme_state(void) {
     char v[7] = {0};
     FILE *f;
     if (!aa_marker(AA_MARKER_DAYNIGHT)) return UI_THEME_DARK;
@@ -200,28 +225,31 @@ unsigned aa_theme_state(void)
     return strncmp(v, "day", 3) ? UI_THEME_DARK : UI_THEME_LIGHT;
 }
 
-static const char *theme_name(unsigned theme) { return theme == UI_THEME_LIGHT ? "light" : "dark"; }
+static const char *theme_name(unsigned theme) {
+    return theme == UI_THEME_LIGHT ? "light" : "dark";
+}
 
 /* 1 = tell the phone the car draws the turn card: route guidance not switched off (either of
  * the two files RgdModule reads) and no opt-out marker. */
-int aa_turncard_state(void)
-{
-    return !aa_marker(AA_MARKER_TURNCARD_OFF)
-        && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
+int aa_turncard_state(void) {
+    return !aa_marker(AA_MARKER_TURNCARD_OFF) && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
 }
 
 /* One Insets field: tag, len, {0x08 top, 0x10 bottom, 0x18 left, 0x20 right}. Values stay
  * below 16384 (2-byte varints), so a field is at most 14 bytes. */
-static unsigned insets_field(unsigned char *out, unsigned char tag,
-                             uint32_t t, uint32_t b, uint32_t l, uint32_t r)
-{
+static unsigned insets_field(unsigned char *out, unsigned char tag, uint32_t t, uint32_t b, uint32_t l, uint32_t r) {
     unsigned char in[20];
     unsigned ni = 0, n = 0;
-    in[ni++] = 0x08; ni += varint(in + ni, t);
-    in[ni++] = 0x10; ni += varint(in + ni, b);
-    in[ni++] = 0x18; ni += varint(in + ni, l);
-    in[ni++] = 0x20; ni += varint(in + ni, r);
-    out[n++] = tag; n += varint(out + n, ni);
+    in[ni++] = 0x08;
+    ni += varint(in + ni, t);
+    in[ni++] = 0x10;
+    ni += varint(in + ni, b);
+    in[ni++] = 0x18;
+    ni += varint(in + ni, l);
+    in[ni++] = 0x20;
+    ni += varint(in + ni, r);
+    out[n++] = tag;
+    n += varint(out + n, ni);
     memcpy(out + n, in, ni);
     return n + ni;
 }
@@ -231,8 +259,7 @@ static unsigned insets_field(unsigned char *out, unsigned char tag,
 /* UiConfig body: 0x0a margins, 0x12 content insets, 0x1a stable insets (viewport-relative),
  * then 0x20 theme. Legacy (1.4): only 0x12, in frame coordinates, and the theme. Either way
  * 0x28 5 follows when the session hides the phone's turn card (field 5, one list element). */
-static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigned theme)
-{
+static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigned theme) {
     unsigned nu = 0;
     uint32_t vi[4];
     if (max < UICONFIG_MAX) return 0;
@@ -244,13 +271,16 @@ static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigne
         nu += insets_field(ui + nu, 0x12, vi[0], vi[1], vi[2], vi[3]);
         nu += insets_field(ui + nu, 0x1a, vi[0], vi[1], vi[2], vi[3]);
     }
-    ui[nu++] = 0x20; ui[nu++] = (unsigned char)theme;
-    if (conn_turncard) { ui[nu++] = 0x28; ui[nu++] = UI_ELEMENT_TURN_CARD; }
+    ui[nu++] = 0x20;
+    ui[nu++] = (unsigned char)theme;
+    if (conn_turncard) {
+        ui[nu++] = 0x28;
+        ui[nu++] = UI_ELEMENT_TURN_CARD;
+    }
     return nu;
 }
 
-int aa_dpi(void)
-{
+int aa_dpi(void) {
     int v, d = AA_DPI_DEFAULT;
     FILE *f = fopen(AA_FILE_DPI, "r");
     if (f) {
@@ -263,8 +293,7 @@ int aa_dpi(void)
 
 /* 30 unless the shared frame-rate file says 60 (read at phone connect). The cockpit captures
  * the map at 30 fps either way; 60 doubles the decoder's work. */
-int aa_fps(void)
-{
+int aa_fps(void) {
     int v = 0, f = 30;
     FILE *file = fopen(AA_FILE_FPS, "r");
     if (file) {
@@ -280,32 +309,36 @@ int aa_fps(void)
  * mode when reserve >= 16, freed by the receiver with operator delete) - confirmed on the car
  * by the fork. */
 typedef void *(*opnew_fn)(unsigned);
-static char *heap_copy(const unsigned char *p, unsigned n)
-{
+static char *heap_copy(const unsigned char *p, unsigned n) {
     static opnew_fn opnew;
     char *b;
     if (!opnew) opnew = (opnew_fn)dlsym(RTLD_DEFAULT, "_Znwj");
     if (!opnew) return NULL;
     b = (char *)opnew(n + 1u);
-    if (b) { memcpy(b, p, n); b[n] = 0; }
+    if (b) {
+        memcpy(b, p, n);
+        b[n] = 0;
+    }
     return b;
 }
 
-static void apply(void *vconf, const char *where)
-{
+static void apply(void *vconf, const char *where) {
     unsigned char ui[UICONFIG_MAX], p[UICONFIG_MAX + 8];
     unsigned nu, n = 0;
     uint32_t vi[4];
     char *heap;
     int view;
-    if (!vconf) { aa_log("uiconfig.skipped where=%s reason=no_vconf", where); return; }
+    if (!vconf) {
+        aa_log("uiconfig.skipped where=%s reason=no_vconf", where);
+        return;
+    }
     if (rd(vconf, 0x28) != AA_CODEC_RES_1080P) {
         aa_log("uiconfig.skipped where=%s reason=resolution res=%u", where, rd(vconf, 0x28));
         return;
     }
     if (rd(vconf, 0x1c) > 15u || rd(vconf, 0x18) != 0u) {
-        aa_log("uiconfig.skipped where=%s reason=unknown_fields_in_use len=%u cap=%u",
-               where, rd(vconf, 0x18), rd(vconf, 0x1c));
+        aa_log("uiconfig.skipped where=%s reason=unknown_fields_in_use len=%u cap=%u", where, rd(vconf, 0x18),
+               rd(vconf, 0x1c));
         return;
     }
     load_insets();
@@ -322,40 +355,42 @@ static void apply(void *vconf, const char *where)
     memcpy(p + n, ui, nu);
     n += nu;
     heap = heap_copy(p, n);
-    if (!heap) { aa_log("uiconfig.skipped where=%s reason=no_operator_new", where); return; }
+    if (!heap) {
+        aa_log("uiconfig.skipped where=%s reason=no_operator_new", where);
+        return;
+    }
     wr(vconf, 0x08, (uint32_t)(uintptr_t)heap);
     wr(vconf, 0x18, n);
     wr(vconf, 0x1c, n);
     view_insets(view, geo_dx, geo_y, vi);
     aa_log("uiconfig.set where=%s view=%d top=%u bottom=%u left=%u right=%u %s stage_dx=%d map_y=%d"
-           " theme=%s encoding=%s turncard=%s bytes=%u", where, view, vi[0], vi[1], vi[2], vi[3],
-           preset_file ? "file" : "preset", geo_dx, geo_y, theme_name(conn_theme),
-           conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
+           " theme=%s encoding=%s turncard=%s bytes=%u",
+           where, view, vi[0], vi[1], vi[2], vi[3], preset_file ? "file" : "preset", geo_dx, geo_y,
+           theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
 }
 
-void aa_uiconfig_sink(void *sink)
-{
+void aa_uiconfig_sink(void *sink) {
     uint32_t vec = sink ? rd(sink, 0x40) : 0;
     apply(vec ? (void *)(uintptr_t)rd((void *)(uintptr_t)vec, 4) : NULL, "sink");
 }
 
-void aa_uiconfig_media(void *media)
-{
+void aa_uiconfig_media(void *media) {
     void **arr = media ? (void **)(uintptr_t)rd(media, 0x40) : NULL;
     apply(media && rd(media, 0x44) > 0u && arr ? arr[0] : NULL, "discovery");
 }
 
 /* 0x8009 UpdateUiConfigRequest (HU -> phone, video channel): 2-byte big-endian type, then
  * field 1 = the same UiConfig as VideoConfiguration field 11. */
-unsigned aa_relayout_message(unsigned char *out, unsigned max, int view, unsigned theme)
-{
+unsigned aa_relayout_message(unsigned char *out, unsigned max, int view, unsigned theme) {
     unsigned char ui[UICONFIG_MAX];
     unsigned nu, n = 0;
     if (view < 0 || view > 2) return 0;
     nu = uiconfig_body(ui, sizeof(ui), view, theme);
     if (!nu || max < nu + 5u) return 0;
-    out[n++] = 0x80; out[n++] = 0x09;
-    out[n++] = 0x0a; n += varint(out + n, nu);
+    out[n++] = 0x80;
+    out[n++] = 0x09;
+    out[n++] = 0x0a;
+    n += varint(out + n, nu);
     memcpy(out + n, ui, nu);
     return n + nu;
 }
@@ -365,8 +400,7 @@ typedef void (*queue_fn)(void *, unsigned char, void *, unsigned);
 /* The 2016 receiver has no sender for 0x8009, so it is queued like the receiver's own
  * VideoFocusNotification: MessageRouter::queueOutgoing(router, channel, data, len) copies it;
  * the sink (ProtocolEndpointBase) holds open flag +4, channel +5, router +8. */
-static int relayout_send(void *sink, int view, unsigned theme)
-{
+static int relayout_send(void *sink, int view, unsigned theme) {
     static queue_fn queue;
     unsigned char msg[UICONFIG_MAX + 8];
     unsigned n;
@@ -378,14 +412,13 @@ static int relayout_send(void *sink, int view, unsigned theme)
         uint32_t vi[4];
         view_insets(view, geo_dx, geo_y, vi);
         aa_log("relayout.sent view=%d top=%u bottom=%u left=%u right=%u stage_dx=%d map_y=%d"
-               " theme=%s channel=%u bytes=%u", view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y,
-               theme_name(theme), ((const unsigned char *)sink)[5], n);
+               " theme=%s channel=%u bytes=%u",
+               view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme), ((const unsigned char *)sink)[5], n);
     }
     return 1;
 }
 
-static uint64_t mono_ms(void)
-{
+static uint64_t mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
@@ -398,8 +431,7 @@ static uint64_t mono_ms(void)
  * insets: the stock layout arriving after a connect that still had the fallback one. The theme
  * never changes mid-session (issue #19): every 0x8009 carries conn_theme, and a new day/night
  * state is only logged, once. The same goes for the turn-card flag. */
-void aa_relayout_tick(void *sink)
-{
+void aa_relayout_tick(void *sink) {
     static void *cur_sink;
     static uint64_t next_check;
     static int sent_view, pending_view = -1, pending_dx, pending_y, off;
@@ -438,7 +470,11 @@ void aa_relayout_tick(void *sink)
     if (now < next_check) return;
     next_check = now + 300u;
     view = view_read(&dx, &y);
-    if (view < 0) { view = sent_view; dx = geo_dx; y = geo_y; }   /* mid-write / no record: keep */
+    if (view < 0) {
+        view = sent_view;
+        dx = geo_dx;
+        y = geo_y;
+    }   /* mid-write / no record: keep */
     view_insets(view, dx, y, in);
     if (view != sent_view || memcmp(in, sent_in, sizeof(in))) {
         pending_view = view;
@@ -448,8 +484,8 @@ void aa_relayout_tick(void *sink)
     theme = aa_theme_state();
     if (theme != deferred_theme) {
         deferred_theme = theme;
-        aa_log("theme.deferred theme=%s session=%s (applies at the next phone connect)",
-               theme_name(theme), theme_name(conn_theme));
+        aa_log("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
+               theme_name(conn_theme));
     }
     turncard = aa_turncard_state();
     if (turncard != deferred_turncard) {

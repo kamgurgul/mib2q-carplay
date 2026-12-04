@@ -12,8 +12,8 @@
 
 #include <stdint.h>
 
-#define CR_TCP_PORT         19800
-#define CR_PKT_SIZE         48
+#define CR_TCP_PORT 19800
+#define CR_PKT_SIZE 48
 
 /* Command IDs (Java -> renderer, except where noted) */
 #define CMD_MANEUVER     0x01    /* New maneuver -- engine transitions automatically */
@@ -28,9 +28,9 @@
 #define CMD_VISIBLE_AREA 0x08   /* payload: x,y,w,h as four BE u16; source pixels, top-left origin */
 
 /* Renderer -> Java events (high bit set to distinguish from commands) */
-#define EVT_HEARTBEAT    0x80    /* Renderer alive, sent every 1 s; empty payload */
-#define EVT_READY        0x81    /* EGL/render initialized; safe to send first command */
-#define EVT_FRAME_READY  0x82    /* At least one maneuver frame has been swapped */
+#define EVT_HEARTBEAT     0x80    /* Renderer alive, sent every 1 s; empty payload */
+#define EVT_READY         0x81    /* EGL/render initialized; safe to send first command */
+#define EVT_FRAME_READY   0x82    /* At least one maneuver frame has been swapped */
 #define EVT_FRAME_CLEARED 0x83   /* CMD_CLEAR processed; later FRAME_READY belongs to new content */
 
 /* Independent lane guidance; 0x09..0x0b are retired scene-road commands.
@@ -47,9 +47,9 @@
 
 /* 48-byte command packet */
 typedef struct {
-    uint8_t  cmd;               /* CMD_* */
-    uint8_t  flags;             /* CMD_MANEUVER: bit flags (MAN_FLAG_*) */
-    uint8_t  payload[46];       /* command-specific data */
+    uint8_t cmd;               /* CMD_* */
+    uint8_t flags;             /* CMD_MANEUVER: bit flags (MAN_FLAG_*) */
+    uint8_t payload[46];       /* command-specific data */
 } cr_cmd_t;
 
 /*
@@ -86,7 +86,7 @@ typedef struct {
 #define CR_MAN_EXIT_ANGLE(p)    ((int16_t)(((p)[2] << 8) | (p)[3]))
 #define CR_MAN_DRIVING_SIDE(p)  ((p)[4])
 #define CR_MAN_JUNC_COUNT(p)    ((p)[5])
-#define CR_MAN_JUNC_ANGLE(p,i)  ((int16_t)(((p)[6 + (i)*2] << 8) | (p)[7 + (i)*2]))
+#define CR_MAN_JUNC_ANGLE(p, i) ((int16_t)(((p)[6 + (i) * 2] << 8) | (p)[7 + (i) * 2]))
 
 /* Display configuration.
  *
@@ -106,18 +106,18 @@ typedef struct {
  *
  * On shutdown screen_destroy_window vacates m_surfaceSources[98]; Java switches
  * the cluster back to the stock context (dc[74]). */
-#define CR_DISPLAYABLE_ID   98  /* our own cluster displayable (managed window, ID_STRING="98") */
-#define CR_CONTEXT_ID       80  /* Java-declared cluster context {98,102,101} (informational) */
-#define CR_DISPLAY_ID       1   /* 0=main (LVDS1), 1=cluster (LVDS2) */
-#define CR_DEFAULT_WIDTH    328
-#define CR_DEFAULT_HEIGHT   181 /* 180px content + 1px ECC annotation row */
-#define CR_TARGET_FPS       30
+#define CR_DISPLAYABLE_ID 98  /* our own cluster displayable (managed window, ID_STRING="98") */
+#define CR_CONTEXT_ID     80  /* Java-declared cluster context {98,102,101} (informational) */
+#define CR_DISPLAY_ID     1   /* 0=main (LVDS1), 1=cluster (LVDS2) */
+#define CR_DEFAULT_WIDTH  328
+#define CR_DEFAULT_HEIGHT 181 /* 180px content + 1px ECC annotation row */
+#define CR_TARGET_FPS     30
 
 /* Big-screen popup crop within the 328x180 content area (excludes ECC row).
  * Also the safe default until Java sends the active stage's visible area. */
-#define CR_POPUP_X      59
-#define CR_POPUP_Y      27
-#define CR_POPUP_W      210
-#define CR_POPUP_H      153
+#define CR_POPUP_X 59
+#define CR_POPUP_Y 27
+#define CR_POPUP_W 210
+#define CR_POPUP_H 153
 
 #endif /* CR_PROTOCOL_H */

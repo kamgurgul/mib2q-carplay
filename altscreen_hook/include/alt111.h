@@ -7,28 +7,36 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ALT111_MAX_VIEWS 3
-#define ALT111_CODEC_CAP 4096
+#define ALT111_MAX_VIEWS          3
+#define ALT111_CODEC_CAP          4096
 /* About 1 s at 30 fps. A consumer that falls further behind is skipped to the next IDR
  * on the same connection (ALT111_RESYNC), not reset (1.4: 16 AUs, then a reconnect). */
-#define ALT111_QUEUE_CAP 32
-#define ALT111_AU_LIMIT (2u * 1024u * 1024u)
-#define ALT111_QUEUE_BYTES (4u * 1024u * 1024u)
+#define ALT111_QUEUE_CAP          32
+#define ALT111_AU_LIMIT           (2u * 1024u * 1024u)
+#define ALT111_QUEUE_BYTES        (4u * 1024u * 1024u)
 #define ALT111_COMMAND_TIMEOUT_MS 1500u
-#define ALT111_RETRY_MS 1000u
-#define ALT111_ATTEMPTS 3u
+#define ALT111_RETRY_MS           1000u
+#define ALT111_ATTEMPTS           3u
 
 enum alt111_result {
-    ALT111_OK = 0, ALT111_WAIT = 1, ALT111_RESTART_CONSUMER = 2,
+    ALT111_OK = 0,
+    ALT111_WAIT = 1,
+    ALT111_RESTART_CONSUMER = 2,
     /* Queue overflow on a primed consumer: the unsent backlog was dropped and pictures are
      * skipped until the next IDR; the adapter asks the phone for one (forceKeyFrame). */
     ALT111_RESYNC = 3,
-    ALT111_INVALID = -1, ALT111_STALE = -2, ALT111_BUSY = -3,
+    ALT111_INVALID = -1,
+    ALT111_STALE = -2,
+    ALT111_BUSY = -3,
     ALT111_NOMEM = -4
 };
 
-struct alt111_rect { uint32_t x, y, width, height; };
-struct alt111_view { struct alt111_rect area, safe; };
+struct alt111_rect {
+    uint32_t x, y, width, height;
+};
+struct alt111_view {
+    struct alt111_rect area, safe;
+};
 struct alt111_profile {
     char uuid[37];
     uint32_t type, width, height, width_mm, height_mm, max_fps;
@@ -46,10 +54,7 @@ const char *alt111_initial_url(void);
  * holds that URL, 0 (out untouched) when url has no such item or out is short. */
 int alt111_url_eta_off(const char *url, char *out, size_t cap);
 
-enum alt111_command_type {
-    ALT111_CMD_NONE, ALT111_CMD_SHOW, ALT111_CMD_STOP,
-    ALT111_CMD_VIEW, ALT111_CMD_KEYFRAME
-};
+enum alt111_command_type { ALT111_CMD_NONE, ALT111_CMD_SHOW, ALT111_CMD_STOP, ALT111_CMD_VIEW, ALT111_CMD_KEYFRAME };
 struct alt111_command {
     uint64_t session, request, keyframe_demand;
     enum alt111_command_type type;
@@ -79,18 +84,13 @@ int alt111_control_reacquire(struct alt111_control *c, uint64_t session);
  * flip (even with a SHOW due) first sends one SHOW with cmd.flip set, then the
  * SHOW with the real URL. */
 int alt111_control_reshow(struct alt111_control *c, uint64_t session, unsigned flip);
-int alt111_control_next(struct alt111_control *c, uint64_t now_ms,
-                       struct alt111_command *out);
-int alt111_control_complete(struct alt111_control *c, uint64_t session,
-                           uint64_t request, int success, uint64_t now_ms);
+int alt111_control_next(struct alt111_control *c, uint64_t now_ms, struct alt111_command *out);
+int alt111_control_complete(struct alt111_control *c, uint64_t session, uint64_t request, int success, uint64_t now_ms);
 
 #define ALT111_RESYNC_RETRY_MIN_MS 1000u
 #define ALT111_RESYNC_RETRY_MAX_MS 4000u
 
-enum alt111_resync_state {
-    ALT111_RESYNC_SYNCED = 0,
-    ALT111_RESYNC_NEED_IDR = 1
-};
+enum alt111_resync_state { ALT111_RESYNC_SYNCED = 0, ALT111_RESYNC_NEED_IDR = 1 };
 
 enum alt111_resync_action {
     ALT111_RESYNC_NONE = 0,
@@ -132,12 +132,10 @@ struct alt111_resync {
 
 void alt111_resync_init(struct alt111_resync *r);
 void alt111_resync_set_enabled(struct alt111_resync *r, unsigned enabled);
-int alt111_resync_arm(struct alt111_resync *r, uint64_t now_ms,
-                      unsigned reason,
+int alt111_resync_arm(struct alt111_resync *r, uint64_t now_ms, unsigned reason,
                       const struct alt111_resync_snapshot *s);
-enum alt111_resync_action
-alt111_resync_tick(struct alt111_resync *r, uint64_t now_ms,
-                   const struct alt111_resync_snapshot *s);
+enum alt111_resync_action alt111_resync_tick(struct alt111_resync *r, uint64_t now_ms,
+                                             const struct alt111_resync_snapshot *s);
 void alt111_resync_cancel(struct alt111_resync *r, unsigned reason);
 
 struct alt111_output_ticket {
@@ -172,21 +170,19 @@ void alt111_video_init(struct alt111_video *v);
 void alt111_video_destroy(struct alt111_video *v);
 uint64_t alt111_video_begin(struct alt111_video *v, uint64_t session);
 int alt111_video_end(struct alt111_video *v, uint64_t stream);
-int alt111_video_config(struct alt111_video *v, uint64_t stream,
-                       const uint8_t *avcc, size_t size);
+int alt111_video_config(struct alt111_video *v, uint64_t stream, const uint8_t *avcc, size_t size);
 int alt111_video_attach(struct alt111_video *v);
 void alt111_video_detach(struct alt111_video *v);
 /* Input MUST be exactly one complete AU as established by the adapter.
  * This validates AVCC/NAL structure, NOT H.264 picture/slice completeness.
  * complete_au == 0 is rejected; arbitrary TCP chunks must not be submitted.
  * Crypto and byte-stream/AU boundary recovery are intentionally external. */
-int alt111_video_submit(struct alt111_video *v, uint64_t stream,
-                       const uint8_t *avcc, size_t size, unsigned complete_au);
+int alt111_video_submit(struct alt111_video *v, uint64_t stream, const uint8_t *avcc, size_t size,
+                        unsigned complete_au);
 /* Peek pointer valid only until the next mutating call. The adapter owns any
  * copy it needs across unlocked I/O. Advance only bytes successfully written. */
-int alt111_video_peek(const struct alt111_video *v, const uint8_t **bytes,
-                     size_t *size, struct alt111_output_ticket *ticket);
-int alt111_video_advance(struct alt111_video *v,
-                        const struct alt111_output_ticket *ticket, size_t sent);
+int alt111_video_peek(const struct alt111_video *v, const uint8_t **bytes, size_t *size,
+                      struct alt111_output_ticket *ticket);
+int alt111_video_advance(struct alt111_video *v, const struct alt111_output_ticket *ticket, size_t sent);
 
 #endif

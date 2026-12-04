@@ -41,7 +41,7 @@ public final class VcMapViewGate {
     private static boolean haveStock;
     private static boolean stockGal;
     private static boolean videoShown;
-    private static int forwarded = -1;              /* last value handed to CombiBAPListener */
+    private static int forwarded = -1; /* last value handed to CombiBAPListener */
     private static Sink sink;
 
     private VcMapViewGate() {}
@@ -51,8 +51,10 @@ public final class VcMapViewGate {
         return stockGalState && !clusterVideoShown;
     }
 
-    /** ClusterService.updateGALState(flag), on the stock caller's thread.  Returns the value
-     *  to hand to CombiBAPListener.setGALState in place of flag. */
+    /**
+     * ClusterService.updateGALState(flag), on the stock caller's thread. Returns the value to hand to
+     * CombiBAPListener.setGALState in place of flag.
+     */
     public static boolean onStockGalState(Sink s, boolean flag) {
         boolean eff, shown, repeat;
         synchronized (LOCK) {
@@ -66,8 +68,12 @@ public final class VcMapViewGate {
             forwarded = eff ? 1 : 0;
         }
         if (!repeat) {
-            Log.i(TAG, "vcmap: stock setGALState(" + flag + ")"
-                + (eff != flag ? " suppressed while cluster video is shown" : " forwarded"));
+            Log.i(
+                    TAG,
+                    "vcmap: stock setGALState("
+                            + flag
+                            + ")"
+                            + (eff != flag ? " suppressed while cluster video is shown" : " forwarded"));
         }
         return eff;
     }

@@ -6,8 +6,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.InputStreamReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,27 +15,32 @@ import java.util.Arrays;
 /** Deterministic font-free runtime tests; optional official Unicode fixtures. */
 public final class VCTextScrollTest {
     private static int checks;
+
     private static void check(boolean value, String label) {
         checks++;
         if (!value) throw new AssertionError(label);
     }
+
     private static void equal(Object a, Object b, String label) {
         check(a.equals(b), label + ": expected <" + a + "> got <" + b + ">");
     }
+
     private static String repeat(String s, int n) {
         StringBuilder b = new StringBuilder();
         while (n-- > 0) b.append(s);
         return b.toString();
     }
+
     private static String hex(String s) {
         StringBuilder out = new StringBuilder();
-        for (String cp : s.trim().split("\\s+"))
-            if (!cp.isEmpty()) out.appendCodePoint(Integer.parseInt(cp, 16));
+        for (String cp : s.trim().split("\\s+")) if (!cp.isEmpty()) out.appendCodePoint(Integer.parseInt(cp, 16));
         return out.toString();
     }
+
     private static void packedData() throws Exception {
-        check("jar".equals(VCTextData.class.getResource("vc-text.bin").getProtocol()),
-            "text data must come from the shipping JAR");
+        check(
+                "jar".equals(VCTextData.class.getResource("vc-text.bin").getProtocol()),
+                "text data must come from the shipping JAR");
         VCTextData d = VCTextData.get();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
@@ -56,25 +61,30 @@ public final class VCTextScrollTest {
         StringBuilder hash = new StringBuilder();
         for (byte b : digest) hash.append(String.format("%02x", b & 255));
         // Golden unpacked Unicode17/font data, captured before format v2.
-        equal("7f11283d92a1ec869641553789e78acf8e55f08dea778c009513719fedbee1b4", hash.toString(),
-            "every metric/Unicode record survives packing exactly");
+        equal(
+                "7f11283d92a1ec869641553789e78acf8e55f08dea778c009513719fedbee1b4",
+                hash.toString(),
+                "every metric/Unicode record survives packing exactly");
         equal(58224, records * 8, "retained table payload");
 
         InputStream resource = VCTextData.class.getResourceAsStream("vc-text.bin");
         bytes.reset();
         byte[] buffer = new byte[4096];
-        for (int n; (n = resource.read(buffer)) >= 0;) bytes.write(buffer, 0, n);
+        for (int n; (n = resource.read(buffer)) >= 0; ) bytes.write(buffer, 0, n);
         resource.close();
         byte[] data = bytes.toByteArray();
         for (int length : new int[] {0, 3, 6, data.length / 2, data.length - 1})
             rejected(Arrays.copyOf(data, length), "truncated embedded resource " + length);
-        byte[] oldVersion = data.clone(); oldVersion[3] = '1';
+        byte[] oldVersion = data.clone();
+        oldVersion[3] = '1';
         rejected(oldVersion, "old version fails explicitly");
         rejected(Arrays.copyOf(data, data.length + 1), "trailing resource data rejected");
-        rejected(new byte[] {'V', 'C', 'T', '2', (byte) 255, (byte) 255, (byte) 255, (byte) 255},
-            "unbounded varint rejected");
+        rejected(
+                new byte[] {'V', 'C', 'T', '2', (byte) 255, (byte) 255, (byte) 255, (byte) 255},
+                "unbounded varint rejected");
         System.out.println("VC packed data: all 7,278 records identical, 58,224 table bytes; JAR-only loading PASS");
     }
+
     private static void rejected(byte[] data, String label) {
         try {
             new VCTextData(new ByteArrayInputStream(data));
@@ -84,9 +94,12 @@ public final class VCTextScrollTest {
         }
         check(false, label);
     }
+
     private static void unicodeConformance(File dir) throws Exception {
-        BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(
-            new File(dir, "auxiliary/GraphemeBreakTest.txt")), "UTF-8"));
+        BufferedReader in =
+                new BufferedReader(
+                        new InputStreamReader(
+                                new FileInputStream(new File(dir, "auxiliary/GraphemeBreakTest.txt")), "UTF-8"));
         String line;
         int cases = 0;
         while ((line = in.readLine()) != null) {
@@ -106,7 +119,9 @@ public final class VCTextScrollTest {
         }
         in.close();
         System.out.println("Unicode 17 grapheme conformance: " + cases + " cases");
-        in = new BufferedReader(new InputStreamReader(new FileInputStream(new File(dir, "NormalizationTest.txt")), "UTF-8"));
+        in =
+                new BufferedReader(
+                        new InputStreamReader(new FileInputStream(new File(dir, "NormalizationTest.txt")), "UTF-8"));
         cases = 0;
         while ((line = in.readLine()) != null) {
             int comment = line.indexOf('#');
@@ -124,11 +139,12 @@ public final class VCTextScrollTest {
         in.close();
         System.out.println("Unicode 17 NFC conformance: " + cases + " cases");
     }
+
     private static void fit(String frame) throws Exception {
         check(frame.getBytes("UTF-8").length <= 96, "wire budget: " + frame);
         VCTextData d = VCTextData.get();
         int width = 0;
-        for (int i = 0; i < frame.length();) {
+        for (int i = 0; i < frame.length(); ) {
             int cp = frame.codePointAt(i);
             check(cp < 0xD800 || cp > 0xDFFF, "surrogate intact");
             width += d.advance(cp);
@@ -136,6 +152,7 @@ public final class VCTextScrollTest {
         }
         check(width <= CurrentPositionScroll.WIDTH_64, "width budget: " + frame);
     }
+
     private static void traverse(String source, String prefix, String suffix) throws Exception {
         CurrentPositionScroll scroll = new CurrentPositionScroll();
         scroll.configure(source, prefix, suffix, false);
@@ -154,10 +171,12 @@ public final class VCTextScrollTest {
             int start = normalized.indexOf(payload, lastStart + 1);
             check(start >= 0, "source fragment exists: " + payload);
             int end = start + payload.length();
-            check(Arrays.binarySearch(boundaries, start) >= 0 && Arrays.binarySearch(boundaries, end) >= 0,
-                "never split extended grapheme");
+            check(
+                    Arrays.binarySearch(boundaries, start) >= 0 && Arrays.binarySearch(boundaries, end) >= 0,
+                    "never split extended grapheme");
             check(start <= lastEnd, "no skipped source text");
-            lastStart = start; lastEnd = end;
+            lastStart = start;
+            lastEnd = end;
             scroll.sent(now);
             if (end == normalized.length()) break;
             long wait = scroll.waitMillis(now);
@@ -173,6 +192,7 @@ public final class VCTextScrollTest {
             equal(first, scroll.next(now + wait), "loop to first frame without blank");
         } else equal(-1L, scroll.waitMillis(now), "fitting text has no timer");
     }
+
     private static void timing() throws Exception {
         CurrentPositionScroll s = new CurrentPositionScroll();
         String text = "North Pennsylvania Avenue via Washington Boulevard and Main Street";
@@ -200,14 +220,17 @@ public final class VCTextScrollTest {
         equal(-1L, s.waitMillis(t), "stop cancels deadline");
         check(s.next(t) == null, "no stale frame after clear");
         s.configure("Café", "", "", false);
-        s.next(t); s.sent(t);
+        s.next(t);
+        s.sent(t);
         check(!s.configure("Cafe\u0301", "", "", false), "canonical equivalence preserves plan");
         equal(-1L, s.waitMillis(t), "NFD name normalized and static");
         s.configure(repeat("W", 12), "", "", false);
-        s.next(t); s.sent(t);
+        s.next(t);
+        s.sent(t);
         equal(-1L, s.waitMillis(t), "near-width-limit string fits");
         s.configure(repeat("W", 13), "", "", false);
-        s.next(t); s.sent(t);
+        s.next(t);
+        s.sent(t);
         check(s.waitMillis(t) > 0, "one more wide glyph triggers scrolling");
         s.configure("a" + repeat("\u0301", 100), "‹", "›", false);
         check(s.isFallback(), "oversized grapheme flagged");
@@ -218,6 +241,7 @@ public final class VCTextScrollTest {
         equal("\uFFFDx\uFFFD", s.next(t), "malformed UTF-16 repaired");
         check(s.missingGlyphs, "missing glyph coverage explicit");
     }
+
     public static void main(String[] args) throws Exception {
         packedData();
         traverse("Main Street", "● ", "");

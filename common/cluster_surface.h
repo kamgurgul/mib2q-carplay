@@ -41,16 +41,16 @@ typedef struct cluster_surface cluster_surface_t;
 cluster_surface_t *cluster_surface_create(const cluster_surface_cfg *cfg);
 
 /* Native handles for the caller's pixel pipeline (eglCreateWindowSurface / OMX). */
-screen_window_t    cluster_surface_window(cluster_surface_t *s);
-screen_context_t   cluster_surface_context(cluster_surface_t *s);
+screen_window_t cluster_surface_window(cluster_surface_t *s);
+screen_context_t cluster_surface_context(cluster_surface_t *s);
 
 /* Cheap health probe (~every 5 s): 1 = window lost/disowned → caller should tear
  * down its EGL/OMX surface, call cluster_surface_recreate(), then rebind. */
-int  cluster_surface_lost(cluster_surface_t *s);
+int cluster_surface_lost(cluster_surface_t *s);
 
 /* Destroy the window and open a fresh managed one (same cfg).  Caller rebinds its
  * surface to the new cluster_surface_window() afterwards.  100 ms backoff. 0=ok. */
-int  cluster_surface_recreate(cluster_surface_t *s);
+int cluster_surface_recreate(cluster_surface_t *s);
 
 /* Destroy window + context and free the handle. */
 void cluster_surface_destroy(cluster_surface_t *s);

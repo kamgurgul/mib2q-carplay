@@ -23,17 +23,17 @@
 #include <time.h>
 #include <unistd.h>
 
-void aa_log(const char *fmt, ...) { (void)fmt; }
+void aa_log(const char *fmt, ...) {
+    (void)fmt;
+}
 
-static uint64_t now(void)
-{
+static uint64_t now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
 }
 
-static void put(const char *path, const char *text)
-{
+static void put(const char *path, const char *text) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     assert(fd >= 0);
     assert(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
@@ -41,8 +41,7 @@ static void put(const char *path, const char *text)
 }
 
 /* The stamp as the renderer's hw_yield_until() parses it. */
-static unsigned long long stamp(void)
-{
+static unsigned long long stamp(void) {
     char b[32];
     unsigned long long t = 0;
     ssize_t n;
@@ -56,16 +55,14 @@ static unsigned long long stamp(void)
     return t;
 }
 
-static void *release_later(void *arg)
-{
+static void *release_later(void *arg) {
     (void)arg;
     usleep(150000);
     unlink(AA_HW_ACTIVE_PATH);           /* the renderer suspended its decoder */
     return NULL;
 }
 
-int main(void)
-{
+int main(void) {
     char me[32];
     uint64_t t0, t1;
     pthread_t t;

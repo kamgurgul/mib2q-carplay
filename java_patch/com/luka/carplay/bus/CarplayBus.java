@@ -30,11 +30,11 @@ public final class CarplayBus {
     private static final String TAG = "Bus";
 
     public static final String HOST = "127.0.0.1";
-    public static final int    PORT = 19810;
-    public static final int    MAGIC = 0x43504842;   /* "CPHB" */
-    public static final int    HEADER_SIZE = 16;
-    public static final int    MAX_PAYLOAD = 128 * 1024;
-    public static final int    MAX_TYPES = 0x0120;
+    public static final int PORT = 19810;
+    public static final int MAGIC = 0x43504842; /* "CPHB" */
+    public static final int HEADER_SIZE = 16;
+    public static final int MAX_PAYLOAD = 128 * 1024;
+    public static final int MAX_TYPES = 0x0120;
 
     /* flags */
     public static final int FLAG_STICKY = 0x01;
@@ -42,33 +42,45 @@ public final class CarplayBus {
     public static final int FLAG_REPLAY = 0x04;
 
     /* events hook -> Java */
-    public static final int EVT_HELLO       = 0x0001;
-    public static final int EVT_SYNC_BEGIN  = 0x0002;
-    public static final int EVT_SYNC_END    = 0x0003;
-    public static final int EVT_COVERART    = 0x0010;
-    public static final int EVT_RGD_UPDATE  = 0x0020;
-    public static final int EVT_TEL_LISTS   = 0x0040;   /* sticky text: r.* recents, f.* favorites */
-    public static final int EVT_TEL_COMM    = 0x0041;   /* sticky text: signal, registration, airplane, carrier */
+    public static final int EVT_HELLO = 0x0001;
+    public static final int EVT_SYNC_BEGIN = 0x0002;
+    public static final int EVT_SYNC_END = 0x0003;
+    public static final int EVT_COVERART = 0x0010;
+    public static final int EVT_RGD_UPDATE = 0x0020;
+    public static final int EVT_TEL_LISTS = 0x0040; /* sticky text: r.* recents, f.* favorites */
+    public static final int EVT_TEL_COMM = 0x0041; /* sticky text: signal, registration, airplane, carrier */
 
     /* commands Java -> hook (mirror bus_protocol.h) */
-    public static final int CMD_SYNC_REQ       = 0x0100;   /* replay all sticky state       */
-    public static final int CMD_ALT_ZOOM       = 0x0110;   /* [i8 signed MapScale step]     */
-    public static final int CMD_ALT_ZONE       = 0x0111;   /* [u8 0=full/1=sport/2=classic][u16 LE durationMs] */
-    public static final int CMD_ALT_ZONE_ACK   = 0x0112;   /* hook->Java [u8 mode][i32 LE status]       */
-    public static final int CMD_ALT_RGI        = 0x0116;   /* [u8 0=off 1=on] confirmed RGI presentation */
-    public static final int CMD_TEL            = 0x0117;   /* [u8 action][u8 on]: 1 mute, 2 hold, 3 accept, 4 end, 5 swap; 6 [u8 service][AddressBookID] dial a favorite */
-    public static final int CMD_ALT_HIDDEN     = 0x0119;   /* [u8 0=shown 1=hidden] phone map not on the cockpit */
-    public static final int CMD_VEHICLE        = 0x0118;   /* LE [u8 ver=1][u8 valid][u16 speed cm/s][u8 gear][u16 range km][i16 temp 0.1C][u8 warn][u32 ms] */
+    public static final int CMD_SYNC_REQ = 0x0100; /* replay all sticky state       */
+    public static final int CMD_ALT_ZOOM = 0x0110; /* [i8 signed MapScale step]     */
+    public static final int CMD_ALT_ZONE = 0x0111; /* [u8 0=full/1=sport/2=classic][u16 LE durationMs] */
+    public static final int CMD_ALT_ZONE_ACK = 0x0112; /* hook->Java [u8 mode][i32 LE status]       */
+    public static final int CMD_ALT_RGI = 0x0116; /* [u8 0=off 1=on] confirmed RGI presentation */
+    public static final int CMD_TEL =
+            0x0117; /* [u8 action][u8 on]: 1 mute, 2 hold, 3 accept, 4 end, 5 swap; 6 [u8 service][AddressBookID] dial a favorite */
+    public static final int CMD_ALT_HIDDEN = 0x0119; /* [u8 0=shown 1=hidden] phone map not on the cockpit */
+    public static final int CMD_VEHICLE =
+            0x0118; /* LE [u8 ver=1][u8 valid][u16 speed cm/s][u8 gear][u16 range km][i16 temp 0.1C][u8 warn][u32 ms] */
 
     public interface Listener {
         void onFrame(int type, int flags, byte[] payload, int len);
     }
 
     private static final CarplayBus INSTANCE = new CarplayBus();
-    public static CarplayBus getInstance() { return INSTANCE; }
-    private CarplayBus() { this(PORT); }
+
+    public static CarplayBus getInstance() {
+        return INSTANCE;
+    }
+
+    private CarplayBus() {
+        this(PORT);
+    }
+
     /* Package-local endpoint override keeps host lifecycle tests off the HU port. */
-    CarplayBus(int port) { this.port = port; }
+    CarplayBus(int port) {
+        this.port = port;
+    }
+
     private final int port;
 
     private final Object lock = new Object();
@@ -101,6 +113,7 @@ public final class CarplayBus {
         int generation;
         int type;
     }
+
     private final PendingWrite[] writeQueue = new PendingWrite[WRITE_QUEUE_CAPACITY];
     private int writeHead;
     private int writeTail;
@@ -112,7 +125,14 @@ public final class CarplayBus {
             if (running) return;
             final int lifecycle = ++lifecycleGeneration;
             running = true;
-            ioThread = new Thread(new Runnable() { public void run() { ioLoop(lifecycle); } }, "carplay-bus");
+            ioThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    ioLoop(lifecycle);
+                                }
+                            },
+                            "carplay-bus");
             ioThread.setDaemon(true);
             ioThread.start();
         }
@@ -125,19 +145,37 @@ public final class CarplayBus {
             running = false;
             ++lifecycleGeneration;
             closeConnectionLocked("stop");
-            if (serverSocket != null) { try { serverSocket.close(); } catch (IOException e) {} serverSocket = null; }
-            lock.notifyAll();                 /* wake the reader thread out of its wait() */
-            synchronized (writeLock) { clearWriteQueueLocked(); writeLock.notifyAll(); }
-            t = ioThread; ioThread = null;
-            r = readerThread; readerThread = null;
-            w = writerThread; writerThread = null;
+            if (serverSocket != null) {
+                try {
+                    serverSocket.close();
+                } catch (IOException e) {
+                }
+                serverSocket = null;
+            }
+            lock.notifyAll(); /* wake the reader thread out of its wait() */
+            synchronized (writeLock) {
+                clearWriteQueueLocked();
+                writeLock.notifyAll();
+            }
+            t = ioThread;
+            ioThread = null;
+            r = readerThread;
+            readerThread = null;
+            w = writerThread;
+            writerThread = null;
         }
-        joinOther(t); joinOther(r); joinOther(w);
+        joinOther(t);
+        joinOther(r);
+        joinOther(w);
     }
 
     private static void joinOther(Thread t) {
         if (t != null && t != Thread.currentThread()) {
-            try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try {
+                t.join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -145,41 +183,55 @@ public final class CarplayBus {
         return running && lifecycleGeneration == lifecycle;
     }
 
-    private Thread readerThread;   /* dedicated reader — decoupled from accept (see ioLoop) */
+    private Thread readerThread; /* dedicated reader — decoupled from accept (see ioLoop) */
 
     public boolean isConnected() {
-        synchronized (lock) { return sock != null; }
+        synchronized (lock) {
+            return sock != null;
+        }
     }
 
     /* ---- listeners ---- */
     public void on(final int type, final Listener l) {
         if (type < 0 || type >= MAX_TYPES) return;
         final Object[] held;
-        synchronized (lock) { listeners[type] = l; held = l != null ? unheard[type] : null; }
+        synchronized (lock) {
+            listeners[type] = l;
+            held = l != null ? unheard[type] : null;
+        }
         if (held == null) return;
         /* Deliver on our own thread under dispatchLock: callers register while holding
          * their own monitor (CoverArt.start), which a listener running on the reader
          * thread may need, so on() itself must never wait for dispatchLock.  A live
          * frame of this type dispatched first clears unheard[type] and wins. */
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                synchronized (dispatchLock) {
-                    synchronized (lock) {
-                        if (unheard[type] != held || listeners[type] != l) return;
-                        unheard[type] = null;
-                    }
-                    byte[] payload = (byte[]) held[1];
-                    try { l.onFrame(type, ((Integer) held[0]).intValue(), payload, payload.length); }
-                    catch (Throwable e) { Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + e); }
-                }
-            }
-        }, "carplay-bus-late-" + Integer.toHexString(type));
+        Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                synchronized (dispatchLock) {
+                                    synchronized (lock) {
+                                        if (unheard[type] != held || listeners[type] != l) return;
+                                        unheard[type] = null;
+                                    }
+                                    byte[] payload = (byte[]) held[1];
+                                    try {
+                                        l.onFrame(type, ((Integer) held[0]).intValue(), payload, payload.length);
+                                    } catch (Throwable e) {
+                                        Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + e);
+                                    }
+                                }
+                            }
+                        },
+                        "carplay-bus-late-" + Integer.toHexString(type));
         t.setDaemon(true);
         t.start();
     }
+
     public void off(int type) {
         if (type < 0 || type >= MAX_TYPES) return;
-        synchronized (lock) { listeners[type] = null; }
+        synchronized (lock) {
+            listeners[type] = null;
+        }
     }
 
     /* ---- writer (Java -> hook) ---- */
@@ -218,8 +270,10 @@ public final class CarplayBus {
                     writeQueue[writeHead] = null;
                     writeHead = (writeHead + 1) % WRITE_QUEUE_CAPACITY;
                     writeCount--;
-                    Log.w(TAG, "writer queue full; dropped oldest type=0x"
-                        + Integer.toHexString(dropped == null ? -1 : dropped.type));
+                    Log.w(
+                            TAG,
+                            "writer queue full; dropped oldest type=0x"
+                                    + Integer.toHexString(dropped == null ? -1 : dropped.type));
                 }
                 pending.packet = packet;
                 pending.generation = generation;
@@ -238,7 +292,10 @@ public final class CarplayBus {
             PendingWrite pending;
             synchronized (writeLock) {
                 while (isCurrentRun(lifecycle) && writeCount == 0) {
-                    try { writeLock.wait(); } catch (InterruptedException e) { }
+                    try {
+                        writeLock.wait();
+                    } catch (InterruptedException e) {
+                    }
                 }
                 if (!isCurrentRun(lifecycle)) return;
                 pending = writeQueue[writeHead];
@@ -248,17 +305,17 @@ public final class CarplayBus {
             }
             OutputStream ownedOut;
             synchronized (lock) {
-                if (!isCurrentRun(lifecycle) || pending == null ||
-                    pending.generation != connectionGeneration || out == null)
-                    continue;
+                if (!isCurrentRun(lifecycle)
+                        || pending == null
+                        || pending.generation != connectionGeneration
+                        || out == null) continue;
                 ownedOut = out;
             }
             try {
                 ownedOut.write(pending.packet);
                 ownedOut.flush();
             } catch (IOException e) {
-                Log.w(TAG, "writer failed type=0x" + Integer.toHexString(pending.type)
-                    + ": " + e.getMessage());
+                Log.w(TAG, "writer failed type=0x" + Integer.toHexString(pending.type) + ": " + e.getMessage());
                 synchronized (lock) {
                     if (out == ownedOut) closeConnectionLocked("writer error");
                 }
@@ -272,7 +329,9 @@ public final class CarplayBus {
     }
 
     private void clearWriteQueue() {
-        synchronized (writeLock) { clearWriteQueueLocked(); }
+        synchronized (writeLock) {
+            clearWriteQueueLocked();
+        }
     }
 
     public boolean sendBinary(int type, byte[] payload) {
@@ -288,26 +347,42 @@ public final class CarplayBus {
         private boolean overflow;
 
         void put(String key, String value) {
-            if (count < MAX) { keys[count] = key; vals[count] = value; count++; }
-            else overflow = true;
+            if (count < MAX) {
+                keys[count] = key;
+                vals[count] = value;
+                count++;
+            } else overflow = true;
         }
 
         public String str(String key, String def) {
             for (int i = 0; i < count; i++) if (key.equals(keys[i])) return vals[i];
             return def;
         }
-        public String str(String key) { return str(key, null); }
+
+        public String str(String key) {
+            return str(key, null);
+        }
 
         public int num(String key, int def) {
             String v = str(key, null);
             if (v == null) return def;
-            try { return Integer.parseInt(v.trim()); } catch (Exception e) { return def; }
+            try {
+                return Integer.parseInt(v.trim());
+            } catch (Exception e) {
+                return def;
+            }
         }
+
         public long num64(String key, long def) {
             String v = str(key, null);
             if (v == null) return def;
-            try { return Long.parseLong(v.trim()); } catch (Exception e) { return def; }
+            try {
+                return Long.parseLong(v.trim());
+            } catch (Exception e) {
+                return def;
+            }
         }
+
         public boolean bool(String key, boolean def) {
             String v = str(key, null);
             if (v == null) return def;
@@ -316,6 +391,7 @@ public final class CarplayBus {
             if ("false".equals(v) || "0".equals(v)) return false;
             return def;
         }
+
         public int[] intList(String key) {
             String v = str(key, null);
             if (v == null || v.length() == 0) return null;
@@ -326,28 +402,41 @@ public final class CarplayBus {
             for (int i = 0; i <= v.length(); i++) {
                 if (i == v.length() || v.charAt(i) == ',') {
                     int parsed;
-                    try { parsed = Integer.parseInt(v.substring(start, i).trim()); }
-                    catch (NumberFormatException e) { parsed = 0; }
+                    try {
+                        parsed = Integer.parseInt(v.substring(start, i).trim());
+                    } catch (NumberFormatException e) {
+                        parsed = 0;
+                    }
                     out[idx++] = parsed;
                     start = i + 1;
                 }
             }
             return out;
         }
+
         public boolean has(String key) {
             for (int i = 0; i < count; i++) if (key.equals(keys[i])) return true;
             return false;
         }
-        public int size() { return count; }
-        public boolean overflowed() { return overflow; }
+
+        public int size() {
+            return count;
+        }
+
+        public boolean overflowed() {
+            return overflow;
+        }
     }
 
     public static Data parseText(byte[] buf, int len) {
         Data d = new Data();
         if (buf == null || len <= 0 || len > buf.length) return d;
         String content;
-        try { content = new String(buf, 0, len, "UTF-8"); }
-        catch (Exception e) { content = new String(buf, 0, len); }
+        try {
+            content = new String(buf, 0, len, "UTF-8");
+        } catch (Exception e) {
+            content = new String(buf, 0, len);
+        }
         int pos = 0;
         while (pos < content.length()) {
             int eol = content.indexOf('\n', pos);
@@ -382,15 +471,31 @@ public final class CarplayBus {
         }
         synchronized (lock) {
             if (!isCurrentRun(lifecycle)) return;
-            writerThread = new Thread(new Runnable() { public void run() { writerLoop(lifecycle); } }, "carplay-bus-writer");
+            writerThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    writerLoop(lifecycle);
+                                }
+                            },
+                            "carplay-bus-writer");
             writerThread.setDaemon(true);
             writerThread.start();
-            readerThread = new Thread(new Runnable() { public void run() { readerLoop(lifecycle); } }, "carplay-bus-reader");
+            readerThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    readerLoop(lifecycle);
+                                }
+                            },
+                            "carplay-bus-reader");
             readerThread.setDaemon(true);
             readerThread.start();
         }
         while (isCurrentRun(lifecycle)) {
-            if (!acceptOne(lifecycle)) { if (isCurrentRun(lifecycle)) sleep(200); }
+            if (!acceptOne(lifecycle)) {
+                if (isCurrentRun(lifecycle)) sleep(200);
+            }
         }
     }
 
@@ -407,7 +512,11 @@ public final class CarplayBus {
                 serverSocket = ss;
                 return true;
             } catch (IOException e) {
-                if (ss != null) try { ss.close(); } catch (IOException closeError) { }
+                if (ss != null)
+                    try {
+                        ss.close();
+                    } catch (IOException closeError) {
+                    }
                 Log.e(TAG, "bind " + HOST + ":" + port + " failed: " + e.getMessage());
                 return false;
             }
@@ -416,7 +525,9 @@ public final class CarplayBus {
 
     private boolean acceptOne(int lifecycle) {
         ServerSocket ss;
-        synchronized (lock) { ss = isCurrentRun(lifecycle) ? serverSocket : null; }
+        synchronized (lock) {
+            ss = isCurrentRun(lifecycle) ? serverSocket : null;
+        }
         if (ss == null) return false;
         Socket s = null;
         try {
@@ -429,21 +540,28 @@ public final class CarplayBus {
             OutputStream oout = s.getOutputStream();
             synchronized (lock) {
                 if (!isCurrentRun(lifecycle) || serverSocket != ss) {
-                    s.close(); return false;
+                    s.close();
+                    return false;
                 }
                 /* A NEW connection PREEMPTS the current one: closing the old socket makes the reader's
                  * blocked readFully() throw → it drops the stale/dead peer and picks up this live one.
                  * Multiple hook instances or a half-open peer can therefore never wedge the bus. */
                 if (sock != null) closeConnectionLocked("preempted by new connection");
-                sock = s; in = iin; out = oout;
+                sock = s;
+                in = iin;
+                out = oout;
                 connectionGeneration++;
                 clearWriteQueue();
-                lock.notifyAll();               /* wake the reader onto the new socket */
+                lock.notifyAll(); /* wake the reader onto the new socket */
             }
             Log.i(TAG, "hook connected");
             return true;
         } catch (IOException e) {
-            if (s != null) try { s.close(); } catch (IOException closeError) { }
+            if (s != null)
+                try {
+                    s.close();
+                } catch (IOException closeError) {
+                }
             if (isCurrentRun(lifecycle)) Log.w(TAG, "accept failed: " + e.getMessage());
             return false;
         }
@@ -457,7 +575,11 @@ public final class CarplayBus {
             Socket owned;
             synchronized (lock) {
                 while (isCurrentRun(lifecycle) && (in == null || sock == null)) {
-                    try { lock.wait(); } catch (InterruptedException e) { /* re-check predicate */ }
+                    try {
+                        lock.wait();
+                    } catch (InterruptedException e) {
+                        /* re-check predicate */
+                    }
                 }
                 if (!isCurrentRun(lifecycle)) return;
                 din = new DataInputStream(in);
@@ -466,11 +588,17 @@ public final class CarplayBus {
             while (isCurrentRun(lifecycle)) {
                 try {
                     din.readFully(hdr);
-                    if (getBE32(hdr, 0) != MAGIC) { Log.w(TAG, "bad magic"); break; }
-                    int type  = getBE16(hdr, 8);
+                    if (getBE32(hdr, 0) != MAGIC) {
+                        Log.w(TAG, "bad magic");
+                        break;
+                    }
+                    int type = getBE16(hdr, 8);
                     int flags = hdr[10] & 0xFF;
-                    int len   = getBE32(hdr, 12);
-                    if (len < 0 || len > MAX_PAYLOAD) { Log.w(TAG, "bad len " + len); break; }
+                    int len = getBE32(hdr, 12);
+                    if (len < 0 || len > MAX_PAYLOAD) {
+                        Log.w(TAG, "bad len " + len);
+                        break;
+                    }
                     byte[] payload = (len > 0) ? new byte[len] : new byte[0];
                     if (len > 0) din.readFully(payload);
                     if (!dispatch(lifecycle, owned, type, flags, payload, len)) break;
@@ -484,7 +612,9 @@ public final class CarplayBus {
             }
             /* Only tear down if we still own the socket — if acceptOne preempted us, `sock` is already
              * the new one and must stay open for the next iteration. */
-            synchronized (lock) { if (sock == owned) closeConnectionLocked("reader exit"); }
+            synchronized (lock) {
+                if (sock == owned) closeConnectionLocked("reader exit");
+            }
         }
     }
 
@@ -495,23 +625,25 @@ public final class CarplayBus {
                 if (!isCurrentRun(lifecycle) || sock != owned) return false;
                 if (type < 0 || type >= MAX_TYPES) return true;
                 l = listeners[type];
-                if (l != null) unheard[type] = null;                   /* newer than a held one */
-                else if ((flags & FLAG_STICKY) != 0)
-                    unheard[type] = new Object[] { new Integer(flags), payload };
+                if (l != null) unheard[type] = null; /* newer than a held one */
+                else if ((flags & FLAG_STICKY) != 0) unheard[type] = new Object[] {new Integer(flags), payload};
             }
             if (l != null) {
-                try { l.onFrame(type, flags, payload, len); }
-                catch (Throwable t) { Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + t); }
+                try {
+                    l.onFrame(type, flags, payload, len);
+                } catch (Throwable t) {
+                    Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + t);
+                }
             }
             return true;
         }
     }
 
     /**
-     * Deliver a frame produced inside the HMI (Android Auto: no hook, no socket) exactly as
-     * dispatch() would: serialized on dispatchLock, and a STICKY frame with no listener yet
-     * is held in unheard[] so a late on() replays it.  Returns true when a listener consumed
-     * it.  Never throws.  Adapted from wasimlhr/mib2q-android-auto-cluster (GPL-3.0).
+     * Deliver a frame produced inside the HMI (Android Auto: no hook, no socket) exactly as dispatch() would:
+     * serialized on dispatchLock, and a STICKY frame with no listener yet is held in unheard[] so a late on() replays
+     * it. Returns true when a listener consumed it. Never throws. Adapted from wasimlhr/mib2q-android-auto-cluster
+     * (GPL-3.0).
      */
     public boolean injectLocal(int type, int flags, byte[] payload) {
         if (type < 0 || type >= MAX_TYPES || payload == null) return false;
@@ -520,12 +652,14 @@ public final class CarplayBus {
             synchronized (lock) {
                 l = listeners[type];
                 if (l != null) unheard[type] = null;
-                else if ((flags & FLAG_STICKY) != 0)
-                    unheard[type] = new Object[] { new Integer(flags), payload };
+                else if ((flags & FLAG_STICKY) != 0) unheard[type] = new Object[] {new Integer(flags), payload};
             }
             if (l == null) return false;
-            try { l.onFrame(type, flags, payload, payload.length); }
-            catch (Throwable t) { Log.w(TAG, "local listener 0x" + Integer.toHexString(type) + " threw: " + t); }
+            try {
+                l.onFrame(type, flags, payload, payload.length);
+            } catch (Throwable t) {
+                Log.w(TAG, "local listener 0x" + Integer.toHexString(type) + " threw: " + t);
+            }
             return true;
         }
     }
@@ -533,24 +667,55 @@ public final class CarplayBus {
     /* caller holds lock */
     private void closeConnectionLocked(String why) {
         if (sock != null) Log.i(TAG, "closing connection (" + why + ")");
-        for (int i = 0; i < MAX_TYPES; i++) unheard[i] = null;   /* that hook's state is gone */
-        if (in   != null) { try { in.close();   } catch (IOException e) {} in = null; }
-        if (out  != null) { try { out.close();  } catch (IOException e) {} out = null; }
-        if (sock != null) { try { sock.close(); } catch (IOException e) {} sock = null; }
+        for (int i = 0; i < MAX_TYPES; i++) unheard[i] = null; /* that hook's state is gone */
+        if (in != null) {
+            try {
+                in.close();
+            } catch (IOException e) {
+            }
+            in = null;
+        }
+        if (out != null) {
+            try {
+                out.close();
+            } catch (IOException e) {
+            }
+            out = null;
+        }
+        if (sock != null) {
+            try {
+                sock.close();
+            } catch (IOException e) {
+            }
+            sock = null;
+        }
     }
 
     /* ---- byte helpers ---- */
     private static void putBE32(byte[] b, int o, int v) {
-        b[o] = (byte)(v >>> 24); b[o+1] = (byte)(v >>> 16); b[o+2] = (byte)(v >>> 8); b[o+3] = (byte) v;
+        b[o] = (byte) (v >>> 24);
+        b[o + 1] = (byte) (v >>> 16);
+        b[o + 2] = (byte) (v >>> 8);
+        b[o + 3] = (byte) v;
     }
+
     private static void putBE16(byte[] b, int o, int v) {
-        b[o] = (byte)(v >>> 8); b[o+1] = (byte) v;
+        b[o] = (byte) (v >>> 8);
+        b[o + 1] = (byte) v;
     }
+
     private static int getBE32(byte[] b, int o) {
-        return ((b[o] & 0xFF) << 24) | ((b[o+1] & 0xFF) << 16) | ((b[o+2] & 0xFF) << 8) | (b[o+3] & 0xFF);
+        return ((b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16) | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF);
     }
+
     private static int getBE16(byte[] b, int o) {
-        return ((b[o] & 0xFF) << 8) | (b[o+1] & 0xFF);
+        return ((b[o] & 0xFF) << 8) | (b[o + 1] & 0xFF);
     }
-    private static void sleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException e) {} }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+        }
+    }
 }

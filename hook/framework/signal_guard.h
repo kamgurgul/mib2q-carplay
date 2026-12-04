@@ -6,7 +6,7 @@
 #include <signal.h>
 
 #define SPA_SIGNAL_GUARD_CAPACITY 8u
-#define SPA_SIGNAL_NOTE_MAX 160u
+#define SPA_SIGNAL_NOTE_MAX       160u
 
 typedef struct {
     int signalNumber;
@@ -19,8 +19,7 @@ typedef struct {
     unsigned count;
 } spa_signal_guard_t;
 
-int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber,
-                             const struct sigaction *replacement);
+int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber, const struct sigaction *replacement);
 void spa_signal_guard_restore(spa_signal_guard_t *guard);
 void spa_signal_guard_chain(spa_signal_guard_t *guard, int signalNumber);
 

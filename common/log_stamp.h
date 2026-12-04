@@ -12,8 +12,7 @@ static inline const char *log_stamp(void) {
     struct tm tm;
     clock_gettime(CLOCK_REALTIME, &ts);
     localtime_r(&ts.tv_sec, &tm);
-    snprintf(buf, sizeof(buf), "%02d:%02d:%02d.%03d", tm.tm_hour, tm.tm_min,
-             tm.tm_sec, (int)(ts.tv_nsec / 1000000));
+    snprintf(buf, sizeof(buf), "%02d:%02d:%02d.%03d", tm.tm_hour, tm.tm_min, tm.tm_sec, (int)(ts.tv_nsec / 1000000));
     return buf;
 }
 
@@ -22,7 +21,6 @@ static inline const char *log_stamp(void) {
  * touch or remove it and the next report follows.  Startup lines and errors
  * are always logged. */
 static inline int log_verbose_marker(void) {
-    return access("/mnt/app/carplay_verbose", F_OK) == 0
-        || access("/tmp/carplay_verbose", F_OK) == 0;
+    return access("/mnt/app/carplay_verbose", F_OK) == 0 || access("/tmp/carplay_verbose", F_OK) == 0;
 }
 #endif

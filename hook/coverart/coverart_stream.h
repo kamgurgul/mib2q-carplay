@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define COVERART_STREAM_MAX_FILE 800000u
-#define COVERART_STREAM_MAX_ACTIVE 4u
+#define COVERART_STREAM_MAX_FILE    800000u
+#define COVERART_STREAM_MAX_ACTIVE  4u
 #define COVERART_STREAM_MAX_PENDING (1024u * 1024u)
 
 typedef struct {
@@ -51,8 +51,7 @@ typedef struct {
  * byte pattern inside the image. Setup may be size-only (8 bytes) or include
  * a type (10+ bytes). Size-only 0 means unknown length; typed artwork size 0
  * returns a malloc-owned non-NULL pointer with length 0 (clear current art). */
-void coverart_stream_feed(coverart_stream_t *s, const uint8_t *bytes, size_t len,
-                         uint8_t **image, size_t *image_len);
+void coverart_stream_feed(coverart_stream_t *s, const uint8_t *bytes, size_t len, uint8_t **image, size_t *image_len);
 /* Identify resets transfers and sequencing but keeps negotiated session IDs. */
 void coverart_stream_reset(coverart_stream_t *s);
 void coverart_stream_dispose(coverart_stream_t *s);

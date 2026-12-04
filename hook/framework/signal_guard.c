@@ -6,9 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 
-int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber,
-                             const struct sigaction *replacement)
-{
+int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber, const struct sigaction *replacement) {
     spa_signal_guard_entry_t *entry;
     struct sigaction previous;
     unsigned i;
@@ -18,8 +16,7 @@ int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber,
         return -1;
     }
     for (i = 0; i < guard->count; ++i) {
-        if (guard->entries[i].installed &&
-            guard->entries[i].signalNumber == signalNumber) {
+        if (guard->entries[i].installed && guard->entries[i].signalNumber == signalNumber) {
             errno = EBUSY;
             return -1;
         }
@@ -47,8 +44,7 @@ int spa_signal_guard_install(spa_signal_guard_t *guard, int signalNumber,
     return 0;
 }
 
-void spa_signal_guard_restore(spa_signal_guard_t *guard)
-{
+void spa_signal_guard_restore(spa_signal_guard_t *guard) {
     unsigned i;
 
     if (!guard) return;
@@ -68,8 +64,7 @@ void spa_signal_guard_restore(spa_signal_guard_t *guard)
  * async-signal-safe.  The current signal remains blocked until our handler
  * returns, so the raised instance is delivered to the restored dio_manager
  * disposition afterwards (including SA_SIGINFO/default/ignore semantics). */
-void spa_signal_guard_chain(spa_signal_guard_t *guard, int signalNumber)
-{
+void spa_signal_guard_chain(spa_signal_guard_t *guard, int signalNumber) {
     size_t i;
 
     if (guard) {
@@ -91,9 +86,7 @@ void spa_signal_guard_chain(spa_signal_guard_t *guard, int signalNumber)
 }
 
 /* Decimal digits of v, at least minDigits (zero-padded), into out[pos..cap-1). */
-static size_t note_put_dec(char *out, size_t cap, size_t pos,
-                           unsigned long v, unsigned minDigits)
-{
+static size_t note_put_dec(char *out, size_t cap, size_t pos, unsigned long v, unsigned minDigits) {
     char digits[20];
     unsigned n = 0;
 
@@ -106,14 +99,12 @@ static size_t note_put_dec(char *out, size_t cap, size_t pos,
     return pos;
 }
 
-static size_t note_put_str(char *out, size_t cap, size_t pos, const char *s)
-{
+static size_t note_put_str(char *out, size_t cap, size_t pos, const char *s) {
     while (s && *s && pos < cap) out[pos++] = *s++;
     return pos;
 }
 
-size_t spa_signal_format_note(char *out, size_t cap, const char *msg)
-{
+size_t spa_signal_format_note(char *out, size_t cap, const char *msg) {
     static const char pidPart[] = " pid=";
     struct timespec ts;
     size_t pos = 0, tail;
@@ -148,8 +139,7 @@ size_t spa_signal_format_note(char *out, size_t cap, const char *msg)
     return pos;
 }
 
-int spa_signal_append_note(const char *path, const char *line, size_t len)
-{
+int spa_signal_append_note(const char *path, const char *line, size_t len) {
     size_t done = 0;
     int fd, rc = 0;
 
@@ -158,7 +148,10 @@ int spa_signal_append_note(const char *path, const char *line, size_t len)
     if (fd < 0) return -1;
     while (done < len) {
         ssize_t n = write(fd, line + done, len - done);
-        if (n > 0) { done += (size_t)n; continue; }
+        if (n > 0) {
+            done += (size_t)n;
+            continue;
+        }
         if (n < 0 && errno == EINTR) continue;
         rc = -1;
         break;

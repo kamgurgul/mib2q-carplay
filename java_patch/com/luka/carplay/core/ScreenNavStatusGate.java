@@ -6,6 +6,7 @@ package com.luka.carplay.core;
 
 import com.luka.carplay.framework.Log;
 import com.luka.carplay.rgd.GatedCombiService;
+
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
 import de.audi.tghu.navi.app.Navigation;
 import de.audi.tghu.navi.app.cluster.ClusterService;
@@ -26,54 +27,66 @@ public final class ScreenNavStatusGate {
     /* A narrow dispatcher boundary also permits deterministic lifecycle tests. */
     interface NavigationAccess {
         ClusterService cluster();
+
         boolean execute(Runnable task);
     }
-    private static NavigationAccess navigationAccess = new NavigationAccess() {
-        public ClusterService cluster() {
-            Navigation n = Navigation.getInstance();
-            return n == null ? null : n.getClusterService();
-        }
-        public boolean execute(Runnable task) {
-            Navigation n = Navigation.getInstance();
-            if (n == null || n.getDispatcher() == null) return false;
-            n.getDispatcher().execute(task);
-            return true;
-        }
-    };
 
-    private ScreenNavStatusGate() { }
+    private static NavigationAccess navigationAccess =
+            new NavigationAccess() {
+                public ClusterService cluster() {
+                    Navigation n = Navigation.getInstance();
+                    return n == null ? null : n.getClusterService();
+                }
+
+                public boolean execute(Runnable task) {
+                    Navigation n = Navigation.getInstance();
+                    if (n == null || n.getDispatcher() == null) return false;
+                    n.getDispatcher().execute(task);
+                    return true;
+                }
+            };
+
+    private ScreenNavStatusGate() {}
 
     private static boolean needsWork() {
         if (gate == null) return desiredRouteBlocked || desiredCurrentPositionBlocked;
         return seedPending || appliedRevision != policyRevision || gate.hasPendingReplay();
     }
 
-    /** One lazy worker, only while policy or a restoration remains pending. It
-     * survives phone disconnect, but performs no BAP/service I/O itself. */
+    /**
+     * One lazy worker, only while policy or a restoration remains pending. It survives phone disconnect, but performs
+     * no BAP/service I/O itself.
+     */
     private static void ensureRetryLocked() {
         if (retryThread != null || !needsWork()) return;
-        retryThread = new Thread(new Runnable() {
-            public void run() {
-                try {
-                    while (true) {
-                        try { Thread.sleep(1000L); }
-                        catch (InterruptedException e) { return; }
-                        synchronized (ScreenNavStatusGate.class) {
-                            if (!needsWork()) return;
-                            // A lost dispatcher task must not hold recovery forever. A late
-                            // task's ticket cannot clear or apply a newer submission.
-                            if (installScheduled && ++queuedWaits >= 5) invalidateTaskLocked();
-                            scheduleInstallLocked();
-                        }
-                    }
-                } finally {
-                    synchronized (ScreenNavStatusGate.class) {
-                        retryThread = null;
-                        if (needsWork()) ensureRetryLocked();
-                    }
-                }
-            }
-        }, "carplay-bap-restore");
+        retryThread =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    while (true) {
+                                        try {
+                                            Thread.sleep(1000L);
+                                        } catch (InterruptedException e) {
+                                            return;
+                                        }
+                                        synchronized (ScreenNavStatusGate.class) {
+                                            if (!needsWork()) return;
+                                            // A lost dispatcher task must not hold recovery forever. A late
+                                            // task's ticket cannot clear or apply a newer submission.
+                                            if (installScheduled && ++queuedWaits >= 5) invalidateTaskLocked();
+                                            scheduleInstallLocked();
+                                        }
+                                    }
+                                } finally {
+                                    synchronized (ScreenNavStatusGate.class) {
+                                        retryThread = null;
+                                        if (needsWork()) ensureRetryLocked();
+                                    }
+                                }
+                            }
+                        },
+                        "carplay-bap-restore");
         retryThread.setDaemon(true);
         retryThread.start();
     }
@@ -91,9 +104,12 @@ public final class ScreenNavStatusGate {
         queuedWaits = 0;
         final int ticket = ++installTicket;
         try {
-            if (!navigationAccess.execute(new Runnable() {
-                public void run() { installNow(ticket); }
-            })) installScheduled = false;
+            if (!navigationAccess.execute(
+                    new Runnable() {
+                        public void run() {
+                            installNow(ticket);
+                        }
+                    })) installScheduled = false;
         } catch (Throwable t) {
             installScheduled = false;
             warn(t);
@@ -115,8 +131,10 @@ public final class ScreenNavStatusGate {
             CombiBAPServiceNavi current = cs.getCombiBAPListenerCombiService();
             if (current == null) return;
             if (cs != clusterService || gate == null || current != gate) {
-                GatedCombiService next = current instanceof GatedCombiService
-                    ? (GatedCombiService) current : new GatedCombiService(current);
+                GatedCombiService next =
+                        current instanceof GatedCombiService
+                                ? (GatedCombiService) current
+                                : new GatedCombiService(current);
                 if (gate != null && gate != next) gate.retire();
                 gate = next;
                 clusterService = cs;
@@ -134,7 +152,9 @@ public final class ScreenNavStatusGate {
             appliedRouteBlocked = desiredRouteBlocked;
             appliedRevision = policyRevision;
             failureLogged = false;
-        } catch (Throwable t) { warn(t); }
+        } catch (Throwable t) {
+            warn(t);
+        }
     }
 
     private static void applyPolicy() {
@@ -142,8 +162,10 @@ public final class ScreenNavStatusGate {
         gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
     }
 
-    /** NavigationJobs, before the stock setter's updateAll. A replaced service
-     * is retired without publishing its snapshot to an obsolete endpoint. */
+    /**
+     * NavigationJobs, before the stock setter's updateAll. A replaced service is retired without publishing its
+     * snapshot to an obsolete endpoint.
+     */
     public static synchronized CombiBAPServiceNavi prepareCombiBAPService(
             ClusterService cs, CombiBAPServiceNavi incoming) {
         if (incoming == null) {
@@ -157,8 +179,8 @@ public final class ScreenNavStatusGate {
             }
             return null;
         }
-        GatedCombiService next = incoming instanceof GatedCombiService
-            ? (GatedCombiService) incoming : new GatedCombiService(incoming);
+        GatedCombiService next =
+                incoming instanceof GatedCombiService ? (GatedCombiService) incoming : new GatedCombiService(incoming);
         if (gate != null && gate != next) gate.retire();
         gate = next;
         clusterService = cs;
@@ -179,14 +201,19 @@ public final class ScreenNavStatusGate {
         } else {
             desiredCurrentPositionBlocked = false;
             ++policyRevision;
-            if (gate != null) { gate.requestReplay(true); gate.requestReplay(false); }
+            if (gate != null) {
+                gate.requestReplay(true);
+                gate.requestReplay(false);
+            }
         }
         scheduleInstallLocked();
         return gate != null && appliedRouteBlocked == blocked && !installScheduled;
     }
 
-    /** Acquire synchronously; release/replay only after the caller has finished
-     * CarPlay cleanup. A newer acquisition supersedes a queued release. */
+    /**
+     * Acquire synchronously; release/replay only after the caller has finished CarPlay cleanup. A newer acquisition
+     * supersedes a queued release.
+     */
     public static synchronized void setCurrentPositionInfoBlocked(boolean blocked) {
         if (desiredCurrentPositionBlocked != blocked || !blocked) ++policyRevision;
         desiredCurrentPositionBlocked = blocked;
@@ -199,8 +226,11 @@ public final class ScreenNavStatusGate {
 
     public static synchronized void onCombiBAPServiceChanged(ClusterService cs) {
         CombiBAPServiceNavi current = null;
-        try { if (cs != null) current = cs.getCombiBAPListenerCombiService(); }
-        catch (Throwable t) { warn(t); }
+        try {
+            if (cs != null) current = cs.getCombiBAPListenerCombiService();
+        } catch (Throwable t) {
+            warn(t);
+        }
         if (cs != clusterService || current != gate) {
             appliedRouteBlocked = false;
             appliedRevision = policyRevision - 1;

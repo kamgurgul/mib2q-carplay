@@ -84,10 +84,10 @@ DEFINE_LOG_MODULE(COVERART);
 #endif
 
 /* Output size */
-#define OUTPUT_WIDTH  256
+#define OUTPUT_WIDTH               256
 #define COVERART_CALLBACK_DRAIN_MS 500
-#define COVERART_WORKER_DRAIN_MS 1000
-#define OUTPUT_HEIGHT 256
+#define COVERART_WORKER_DRAIN_MS   1000
+#define OUTPUT_HEIGHT              256
 
 /* Function pointer types — only write() is still resolved (for the PNG output
  * file).  read()/recv()/open()/close() are NO LONGER interposed: cover art
@@ -108,11 +108,7 @@ static struct {
     uint32_t last_crc;
     int images_found;
     int slot;           /* ping-pong: 0 or 1 */
-} g_coverart = {
-    .last_crc = 0,
-    .images_found = 0,
-    .slot = 0
-};
+} g_coverart = {.last_crc = 0, .images_found = 0, .slot = 0};
 
 static pthread_t worker_thread;
 static pthread_mutex_t worker_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -131,9 +127,7 @@ static uint32_t crc32_bytes(const uint8_t* data, size_t size) {
     uint32_t crc = 0xFFFFFFFF;
     for (size_t i = 0; i < size; i++) {
         crc ^= data[i];
-        for (int j = 0; j < 8; j++) {
-            crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
-        }
+        for (int j = 0; j < 8; j++) { crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1)); }
     }
     return ~crc;
 }
@@ -151,8 +145,7 @@ static int is_jpeg(const uint8_t* data, size_t size) {
     return data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF;
 }
 
-static void resize_rgb(const uint8_t* src, int sw, int sh,
-                       uint8_t* dst, int dw, int dh, int flip) {
+static void resize_rgb(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh, int flip) {
     for (int y = 0; y < dh; y++) {
         int sy = y * sh / dh;
         int src_y = flip ? (sh - 1 - sy) : sy;
@@ -169,8 +162,7 @@ static void resize_rgb(const uint8_t* src, int sw, int sh,
 }
 
 /* Contain resize into dst canvas with black background */
-static void resize_rgb_contain(const uint8_t* src, int sw, int sh,
-                               uint8_t* dst, int dw, int dh, int flip) {
+static void resize_rgb_contain(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh, int flip) {
     if (!src || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
 
     memset(dst, 0, (size_t)dw * dh * 3);
@@ -221,17 +213,28 @@ static int build_png(const uint8_t* rgb, int w, int h, uint8_t** out_data, size_
     pos += 8;
 
     /* IHDR chunk */
-    uint8_t ihdr[13] = {
-        (uint8_t)((w >> 24) & 0xFF), (uint8_t)((w >> 16) & 0xFF),
-        (uint8_t)((w >> 8) & 0xFF), (uint8_t)(w & 0xFF),
-        (uint8_t)((h >> 24) & 0xFF), (uint8_t)((h >> 16) & 0xFF),
-        (uint8_t)((h >> 8) & 0xFF), (uint8_t)(h & 0xFF),
-        8, 2, 0, 0, 0
-    };
+    uint8_t ihdr[13] = {(uint8_t)((w >> 24) & 0xFF),
+                        (uint8_t)((w >> 16) & 0xFF),
+                        (uint8_t)((w >> 8) & 0xFF),
+                        (uint8_t)(w & 0xFF),
+                        (uint8_t)((h >> 24) & 0xFF),
+                        (uint8_t)((h >> 16) & 0xFF),
+                        (uint8_t)((h >> 8) & 0xFF),
+                        (uint8_t)(h & 0xFF),
+                        8,
+                        2,
+                        0,
+                        0,
+                        0};
 
-    buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 13;
-    memcpy(buf + pos, "IHDR", 4); pos += 4;
-    memcpy(buf + pos, ihdr, 13); pos += 13;
+    buf[pos++] = 0;
+    buf[pos++] = 0;
+    buf[pos++] = 0;
+    buf[pos++] = 13;
+    memcpy(buf + pos, "IHDR", 4);
+    pos += 4;
+    memcpy(buf + pos, ihdr, 13);
+    pos += 13;
     uLong png_crc = crc32(0L, Z_NULL, 0);
     png_crc = crc32(png_crc, (const Bytef*)"IHDR", 4);
     png_crc = crc32(png_crc, ihdr, 13);
@@ -241,7 +244,10 @@ static int build_png(const uint8_t* rgb, int w, int h, uint8_t** out_data, size_
     buf[pos++] = (uint8_t)(png_crc & 0xFF);
 
     uint8_t* raw = (uint8_t*)malloc(raw_len);
-    if (!raw) { free(buf); return -1; }
+    if (!raw) {
+        free(buf);
+        return -1;
+    }
 
     for (int y = 0; y < h; y++) {
         raw[y * (w * 3 + 1)] = 0;
@@ -250,10 +256,16 @@ static int build_png(const uint8_t* rgb, int w, int h, uint8_t** out_data, size_
 
     uLongf comp_len = compressBound((uLong)raw_len);
     uint8_t* comp = (uint8_t*)malloc(comp_len);
-    if (!comp) { free(raw); free(buf); return -1; }
+    if (!comp) {
+        free(raw);
+        free(buf);
+        return -1;
+    }
 
     if (compress2(comp, &comp_len, raw, (uLong)raw_len, Z_BEST_SPEED) != Z_OK) {
-        free(comp); free(raw); free(buf);
+        free(comp);
+        free(raw);
+        free(buf);
         return -1;
     }
     free(raw);
@@ -262,8 +274,10 @@ static int build_png(const uint8_t* rgb, int w, int h, uint8_t** out_data, size_
     buf[pos++] = (uint8_t)((comp_len >> 16) & 0xFF);
     buf[pos++] = (uint8_t)((comp_len >> 8) & 0xFF);
     buf[pos++] = (uint8_t)(comp_len & 0xFF);
-    memcpy(buf + pos, "IDAT", 4); pos += 4;
-    memcpy(buf + pos, comp, comp_len); pos += comp_len;
+    memcpy(buf + pos, "IDAT", 4);
+    pos += 4;
+    memcpy(buf + pos, comp, comp_len);
+    pos += comp_len;
     png_crc = crc32(0L, Z_NULL, 0);
     png_crc = crc32(png_crc, (const Bytef*)"IDAT", 4);
     png_crc = crc32(png_crc, comp, comp_len);
@@ -273,8 +287,12 @@ static int build_png(const uint8_t* rgb, int w, int h, uint8_t** out_data, size_
     buf[pos++] = (uint8_t)(png_crc & 0xFF);
     free(comp);
 
-    buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
-    memcpy(buf + pos, "IEND", 4); pos += 4;
+    buf[pos++] = 0;
+    buf[pos++] = 0;
+    buf[pos++] = 0;
+    buf[pos++] = 0;
+    memcpy(buf + pos, "IEND", 4);
+    pos += 4;
     png_crc = crc32(0L, Z_NULL, 0);
     png_crc = crc32(png_crc, (const Bytef*)"IEND", 4);
     buf[pos++] = (uint8_t)((png_crc >> 24) & 0xFF);
@@ -301,9 +319,7 @@ static int ensure_dir(const char* dir) {
     for (char* p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
-                LOG_ERROR(LOG_MODULE, "mkdir(%s) failed: %d", tmp, errno);
-            }
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) { LOG_ERROR(LOG_MODULE, "mkdir(%s) failed: %d", tmp, errno); }
             *p = '/';
         }
     }
@@ -336,9 +352,7 @@ static int ensure_dir(const char* dir) {
  *   4. Unlink old coverart_<old_slot>.png
  */
 static int write_png_file(const uint8_t* data, size_t len) {
-    if (!real_write) {
-        real_write = (WriteFunc)dlsym(RTLD_NEXT, "write");
-    }
+    if (!real_write) { real_write = (WriteFunc)dlsym(RTLD_NEXT, "write"); }
 
     ensure_dir(COVERART_DIR);
 
@@ -362,9 +376,12 @@ static int write_png_file(const uint8_t* data, size_t len) {
     size_t written = 0;
     int close_result;
     while (written < len) {
-        ssize_t n = real_write ? real_write(fd, data + written, len - written) :
-                                write(fd, data + written, len - written);
-        if (n > 0) { written += (size_t)n; continue; }
+        ssize_t n =
+            real_write ? real_write(fd, data + written, len - written) : write(fd, data + written, len - written);
+        if (n > 0) {
+            written += (size_t)n;
+            continue;
+        }
         if (n < 0 && errno == EINTR) continue;
         break;
     }
@@ -405,8 +422,8 @@ static void write_coverart_notify(uint32_t crc) {
     bus_text_builder_t b;
     uint8_t scratch[128];
     bus_text_begin_with(&b, "coverart", scratch, sizeof(scratch));
-    bus_text_uint(&b, "crc",  (uint64_t)crc);
-    bus_text_str (&b, "path", COVERART_FILE);
+    bus_text_uint(&b, "crc", (uint64_t)crc);
+    bus_text_str(&b, "path", COVERART_FILE);
     bus_send_text(EVT_COVERART, BUS_FLAG_STICKY, &b);
     LOG_DEBUG(LOG_MODULE, "bus EVT_COVERART crc=%08x", crc);
 }
@@ -416,9 +433,7 @@ static void dump_raw_jpeg(const uint8_t* data, size_t len, int index) {
     static const char* dump_dir = COVERART_DUMP_DIR;
     if (!dump_dir) return;
 
-    if (!real_write) {
-        real_write = (WriteFunc)dlsym(RTLD_NEXT, "write");
-    }
+    if (!real_write) { real_write = (WriteFunc)dlsym(RTLD_NEXT, "write"); }
 
     ensure_dir(dump_dir);
 
@@ -448,15 +463,11 @@ static void dump_raw_jpeg(const uint8_t* data, size_t len, int index) {
 
 /* Process and save artwork */
 static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
-    if (!data || len < COVERART_MIN_BYTES || len > COVERART_MAX_BYTES) {
-        return 0;
-    }
+    if (!data || len < COVERART_MIN_BYTES || len > COVERART_MAX_BYTES) { return 0; }
 
     /* CRC check for deduplication */
     uint32_t crc = crc32_bytes(data, len);
-    if (crc == g_coverart.last_crc) {
-        return 1;  /* Same image, already saved */
-    }
+    if (crc == g_coverart.last_crc) { return 1; /* Same image, already saved */ }
 
     /* Dump raw JPEG if enabled */
     dump_raw_jpeg(data, len, g_coverart.images_found + 1);
@@ -473,12 +484,9 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
 
     int src_w = 0, src_h = 0, channels = 0;
     if (!stbi_info_from_memory(data, (int)len, &src_w, &src_h, &channels) ||
-        !coverart_image_dimensions_safe(src_w, src_h,
-                                        COVERART_MAX_DIMENSION,
-                                        COVERART_MAX_PIXELS)) {
-        LOG_WARN(LOG_MODULE,
-                 "Image dimensions rejected before decode (%dx%d, %d ch, %zu bytes)",
-                 src_w, src_h, channels, len);
+        !coverart_image_dimensions_safe(src_w, src_h, COVERART_MAX_DIMENSION, COVERART_MAX_PIXELS)) {
+        LOG_WARN(LOG_MODULE, "Image dimensions rejected before decode (%dx%d, %d ch, %zu bytes)", src_w, src_h,
+                 channels, len);
         return 0;
     }
     uint8_t* rgb = stbi_load_from_memory(data, (int)len, &src_w, &src_h, &channels, 3);
@@ -490,8 +498,7 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
     }
 
     /* Check EXIF orientation */
-    int orientation = is_jpeg(data, len) ?
-                      coverart_jpeg_orientation(data, len) : 0;
+    int orientation = is_jpeg(data, len) ? coverart_jpeg_orientation(data, len) : 0;
 
     /*
      * IMPORTANT: Do not apply a default vertical flip.
@@ -508,8 +515,8 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
      */
     int flip = (orientation == 4) ? 1 : 0;
 
-    LOG_INFO(LOG_MODULE, "Decoded: %dx%d, %d ch, %zu bytes, orient=%d flip=%d",
-             src_w, src_h, channels, len, orientation, flip);
+    LOG_INFO(LOG_MODULE, "Decoded: %dx%d, %d ch, %zu bytes, orient=%d flip=%d", src_w, src_h, channels, len,
+             orientation, flip);
 
     /* Resize to output size */
     uint8_t* resized = (uint8_t*)malloc(OUTPUT_WIDTH * OUTPUT_HEIGHT * 3);
@@ -543,8 +550,7 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
     if (write_png_file(png, png_len) == 0) {
         g_coverart.last_crc = crc;
         g_coverart.images_found++;
-        LOG_INFO(LOG_MODULE, "Saved PNG #%d: %s (%zu bytes)",
-                 g_coverart.images_found, COVERART_FILE, png_len);
+        LOG_INFO(LOG_MODULE, "Saved PNG #%d: %s (%zu bytes)", g_coverart.images_found, COVERART_FILE, png_len);
 
         /* Write bus notification for Java watcher */
         write_coverart_notify(crc);
@@ -559,9 +565,7 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
 
 /* Check buffer for complete image */
 static int maybe_handle_image(const uint8_t* data, size_t size, uint32_t generation) {
-    if (!data || size < COVERART_MIN_BYTES || size > COVERART_MAX_BYTES) {
-        return 0;
-    }
+    if (!data || size < COVERART_MIN_BYTES || size > COVERART_MAX_BYTES) { return 0; }
 
     if (is_jpeg(data, size) || is_png(data, size)) {
         LOG_DEBUG(LOG_MODULE, "Found image: %zu bytes", size);
@@ -617,9 +621,7 @@ static void* coverart_worker_main(void* arg) {
         uint32_t generation;
 
         pthread_mutex_lock(&worker_mutex);
-        while (!pending_data && !worker_shutdown) {
-            pthread_cond_wait(&worker_cond, &worker_mutex);
-        }
+        while (!pending_data && !worker_shutdown) { pthread_cond_wait(&worker_cond, &worker_mutex); }
         if (worker_shutdown && !pending_data) {
             pthread_mutex_unlock(&worker_mutex);
             break;
@@ -632,7 +634,8 @@ static void* coverart_worker_main(void* arg) {
         pthread_mutex_unlock(&worker_mutex);
 
         if (data) {
-            if (len) (void)maybe_handle_image(data, len, generation);
+            if (len)
+                (void)maybe_handle_image(data, len, generation);
             else {
                 pthread_mutex_lock(&worker_mutex);
                 if (generation == worker_generation) {
@@ -700,8 +703,7 @@ static void enqueue_image_async(uint8_t* data, size_t len, uint32_t generation) 
     pthread_cond_signal(&worker_cond);
     pthread_mutex_unlock(&worker_mutex);
 
-    if (started_now)
-        LOG_INFO(LOG_MODULE, "Lazy joinable cover-art worker started");
+    if (started_now) LOG_INFO(LOG_MODULE, "Lazy joinable cover-art worker started");
 }
 
 /* NmeTransport::Recv seam — the sole cover-art input.  Fed by the framework's
@@ -729,27 +731,25 @@ static void handle_recv_stream(const uint8_t* buf, size_t len) {
      * logger. No image/control payload capture or receive-thread file I/O. */
     static uint32_t stats_generation;
     static unsigned stats_reports;
-    const coverart_stream_stats_t *stats = &g_recv_stream.stats;
+    const coverart_stream_stats_t* stats = &g_recv_stream.stats;
     if (stats_generation != generation) {
-        stats_generation = generation; stats_reports = 0;
+        stats_generation = generation;
+        stats_reports = 0;
     }
-    if (stats_reports < 64 &&
-        (stats->setups != previous.setups || stats->starts != previous.starts ||
-         stats->completed != previous.completed ||
-         (stats->packets != previous.packets &&
-          (stats->packets <= 12 || (stats->packets >> 7) != (previous.packets >> 7))))) {
+    if (stats_reports < 64 && (stats->setups != previous.setups || stats->starts != previous.starts ||
+                               stats->completed != previous.completed ||
+                               (stats->packets != previous.packets &&
+                                (stats->packets <= 12 || (stats->packets >> 7) != (previous.packets >> 7))))) {
         ++stats_reports;
         LOG_INFO(LOG_MODULE,
                  "RX packets=%u ctrl=%02x seq=%u next=%u session=%u kind=%u file=%u op=%02x "
-                 "setup=%u len=%u prefix=%016llx type=%u rejected=%u start=%u complete=%u gaps=%u old=%u checksum=%u pending=%u",
-                 (unsigned)stats->packets, stats->control, stats->seq, g_recv_stream.next_seq,
-                 stats->session, stats->session_kind, stats->file, stats->op,
-                 (unsigned)stats->setups, stats->setup_len,
-                 (unsigned long long)stats->setup_prefix, stats->setup_type,
-                 (unsigned)stats->rejected_setups,
-                 (unsigned)stats->starts, (unsigned)stats->completed,
-                 (unsigned)stats->gaps, (unsigned)stats->old_packets,
-                 (unsigned)stats->bad_checksum, (unsigned)g_recv_stream.pending_bytes);
+                 "setup=%u len=%u prefix=%016llx type=%u rejected=%u start=%u complete=%u gaps=%u old=%u checksum=%u "
+                 "pending=%u",
+                 (unsigned)stats->packets, stats->control, stats->seq, g_recv_stream.next_seq, stats->session,
+                 stats->session_kind, stats->file, stats->op, (unsigned)stats->setups, stats->setup_len,
+                 (unsigned long long)stats->setup_prefix, stats->setup_type, (unsigned)stats->rejected_setups,
+                 (unsigned)stats->starts, (unsigned)stats->completed, (unsigned)stats->gaps,
+                 (unsigned)stats->old_packets, (unsigned)stats->bad_checksum, (unsigned)g_recv_stream.pending_bytes);
     }
 
     static int seam_confirmed = 0; /* guarded by recv_mutex */
@@ -758,9 +758,7 @@ static void handle_recv_stream(const uint8_t* buf, size_t len) {
         LOG_INFO(LOG_MODULE, "NmeTransport::Recv seam confirmed (FF 5A) — cover art live");
     }
 
-    if (process_buf) {
-        enqueue_image_async(process_buf, process_len, generation);
-    }
+    if (process_buf) { enqueue_image_async(process_buf, process_len, generation); }
     /* Preserve completion order through enqueue: a delayed older callback
      * cannot replace the newer pending image from a concurrent Recv. */
     pthread_mutex_unlock(&recv_mutex);
@@ -779,8 +777,7 @@ static int coverart_callback_enter(void) {
 static void coverart_callback_leave(void) {
     pthread_mutex_lock(&runtime_mutex);
     if (runtime_callbacks > 0) runtime_callbacks--;
-    if (runtime_shutting_down && runtime_callbacks == 0)
-        pthread_cond_broadcast(&runtime_cond);
+    if (runtime_shutting_down && runtime_callbacks == 0) pthread_cond_broadcast(&runtime_cond);
     pthread_mutex_unlock(&runtime_mutex);
 }
 
@@ -806,7 +803,9 @@ static void coverart_reset_recv_stream(void) {
     ++recv_generation;
     pthread_mutex_lock(&worker_mutex);
     worker_generation = recv_generation;
-    free(pending_data); pending_data = NULL; pending_len = 0;
+    free(pending_data);
+    pending_data = NULL;
+    pending_len = 0;
     pthread_mutex_unlock(&worker_mutex);
     pthread_mutex_unlock(&recv_mutex);
     coverart_callback_leave();
@@ -830,8 +829,7 @@ static void coverart_runtime_init_once(void) {
     runtime_initialized = 1;
     pthread_mutex_unlock(&runtime_mutex);
 
-    LOG_INFO(LOG_MODULE,
-             "Cover art runtime initialized lazily (NmeTransport::Recv seam; worker deferred)");
+    LOG_INFO(LOG_MODULE, "Cover art runtime initialized lazily (NmeTransport::Recv seam; worker deferred)");
 }
 
 static void coverart_runtime_shutdown(void);
@@ -842,14 +840,12 @@ static void coverart_runtime_init(void) {
 
 /* Cover art is a pure receive-side tap: it wants the raw NmeTransport::Recv
  * bytes and the Identify session boundary, and touches no AirPlay seam. */
-const hook_module_def_t coverart_module_def = {
-    .name = "coverart",
-    .priority = HOOK_PRIORITY_LOW,
-    .on_init = coverart_runtime_init,
-    .on_shutdown = coverart_runtime_shutdown,
-    .on_transport_recv = coverart_on_transport_recv,
-    .on_transport_recv_reset = coverart_reset_recv_stream
-};
+const hook_module_def_t coverart_module_def = {.name = "coverart",
+                                               .priority = HOOK_PRIORITY_LOW,
+                                               .on_init = coverart_runtime_init,
+                                               .on_shutdown = coverart_runtime_shutdown,
+                                               .on_transport_recv = coverart_on_transport_recv,
+                                               .on_transport_recv_reset = coverart_reset_recv_stream};
 
 static void coverart_runtime_shutdown(void) {
     pthread_t thread_to_join;
@@ -875,14 +871,12 @@ static void coverart_runtime_shutdown(void) {
     runtime_shutting_down = 1;
     coverart_deadline_after_ms(&deadline, COVERART_CALLBACK_DRAIN_MS);
     while (runtime_callbacks != 0 && wait_rc != ETIMEDOUT)
-        wait_rc = pthread_cond_timedwait(&runtime_cond, &runtime_mutex,
-                                         &deadline);
+        wait_rc = pthread_cond_timedwait(&runtime_cond, &runtime_mutex, &deadline);
     callbacks_quiesced = (runtime_callbacks == 0);
     pthread_mutex_unlock(&runtime_mutex);
 
     if (!callbacks_quiesced)
-        LOG_WARN(LOG_MODULE,
-                 "cover-art callback drain exceeded %d ms; preserving buffers for process-exit reclaim",
+        LOG_WARN(LOG_MODULE, "cover-art callback drain exceeded %d ms; preserving buffers for process-exit reclaim",
                  COVERART_CALLBACK_DRAIN_MS);
 
     /* Tell the worker to exit and drop an unprocessed coalesced image.  A
@@ -903,8 +897,7 @@ static void coverart_runtime_shutdown(void) {
         wait_rc = 0;
         coverart_deadline_after_ms(&deadline, COVERART_WORKER_DRAIN_MS);
         while (!worker_exited && wait_rc != ETIMEDOUT)
-            wait_rc = pthread_cond_timedwait(&worker_cond, &worker_mutex,
-                                             &deadline);
+            wait_rc = pthread_cond_timedwait(&worker_cond, &worker_mutex, &deadline);
         worker_quiesced = worker_exited;
         join_worker = worker_quiesced;
     }
@@ -912,11 +905,9 @@ static void coverart_runtime_shutdown(void) {
 
     if (join_worker) {
         int join_rc = pthread_join(thread_to_join, NULL);
-        if (join_rc != 0)
-            LOG_ERROR(LOG_MODULE, "cover-art worker pthread_join failed rc=%d", join_rc);
+        if (join_rc != 0) LOG_ERROR(LOG_MODULE, "cover-art worker pthread_join failed rc=%d", join_rc);
     } else if (!worker_quiesced) {
-        LOG_WARN(LOG_MODULE,
-                 "cover-art worker drain exceeded %d ms; process-exit cleanup will reclaim it",
+        LOG_WARN(LOG_MODULE, "cover-art worker drain exceeded %d ms; process-exit cleanup will reclaim it",
                  COVERART_WORKER_DRAIN_MS);
     }
 
@@ -931,8 +922,7 @@ static void coverart_runtime_shutdown(void) {
     coverart_stream_dispose(&g_recv_stream);
     pthread_mutex_unlock(&recv_mutex);
 
-    LOG_INFO(LOG_MODULE, "Cleanup: recv_bytes seam, images=%d",
-             g_coverart.images_found);
+    LOG_INFO(LOG_MODULE, "Cleanup: recv_bytes seam, images=%d", g_coverart.images_found);
 
 finish:
     pthread_mutex_lock(&runtime_mutex);

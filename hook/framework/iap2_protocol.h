@@ -12,48 +12,48 @@
 #include "common.h"
 
 /* iAP2 sync bytes */
-#define IAP2_SYNC1      0x40
-#define IAP2_SYNC2      0x40
+#define IAP2_SYNC1 0x40
+#define IAP2_SYNC2 0x40
 
 /* iAP2 link header sync bytes */
 #define IAP2_LINK_SYNC1 0xFF
 #define IAP2_LINK_SYNC2 0x5A
 
 /* Minimum frame size (sync + len + msgid) */
-#define IAP2_MIN_FRAME  6
+#define IAP2_MIN_FRAME 6
 
 /* Common iAP2 message IDs */
-#define IAP2_MSG_IDENTIFY_START           0x1D00
-#define IAP2_MSG_IDENTIFY                 0x1D01
-#define IAP2_MSG_IDENTIFY_ACCEPTED        0x1D02
-#define IAP2_MSG_IDENTIFY_END             0x1D03
-#define IAP2_MSG_AUTH_REQ_CERT            0xAA00
-#define IAP2_MSG_AUTH_REQ_CHALLENGE       0xAA02
-#define IAP2_MSG_AUTH_COMPLETE            0xAA05
-#define IAP2_MSG_AUTH_SUCCESS             IAP2_MSG_AUTH_COMPLETE
-#define IAP2_MSG_NOW_PLAYING_START        0x5000
-#define IAP2_MSG_NOW_PLAYING_UPDATE       0x5001
-#define IAP2_MSG_CALL_STATE_START         0x4154
-#define IAP2_MSG_CALL_STATE_UPDATE        0x4155
-#define IAP2_MSG_COMMUNICATION_START      0x4157
-#define IAP2_MSG_COMMUNICATION_UPDATE     0x4158
-#define IAP2_MSG_ROUTE_GUIDANCE_START     0x5200
-#define IAP2_MSG_ROUTE_GUIDANCE_UPDATE    0x5201
-#define IAP2_MSG_ROUTE_GUIDANCE_MANEUVER  0x5202
-#define IAP2_MSG_ROUTE_GUIDANCE_STOP      0x5203
-#define IAP2_MSG_ROUTE_GUIDANCE_LANE      0x5204
-#define IAP2_MSG_START_LOCATION           0xFFFA
-#define IAP2_MSG_LOCATION_INFO            0xFFFB
-#define IAP2_MSG_STOP_LOCATION            0xFFFC
-#define IAP2_MSG_DEVICE_LANGUAGE_UPDATE   0x4E0A
-#define IAP2_MSG_DEVICE_TIME_UPDATE       0x4E0B
-#define IAP2_MSG_WIRELESS_UPDATE          0x4E0D
-#define IAP2_MSG_TRANSPORT_NOTIFY         0x4E0E
-#define IAP2_MSG_WIFI_CONFIG_REQ          0x5702
-#define IAP2_MSG_WIFI_CONFIG_INFO         0x5703
-#define IAP2_MSG_WIFI_CONFIG_REQ_ALT      0x56F2
-#define IAP2_MSG_WIFI_CONFIG_INFO_ALT     0x56F3
-#define IAP2_MSG_TRANSPORT_NOTIFY_ALT     0x4E1D
+#define IAP2_MSG_IDENTIFY_START          0x1D00
+#define IAP2_MSG_IDENTIFY                0x1D01
+#define IAP2_MSG_IDENTIFY_ACCEPTED       0x1D02
+#define IAP2_MSG_IDENTIFY_END            0x1D03
+#define IAP2_MSG_AUTH_REQ_CERT           0xAA00
+#define IAP2_MSG_AUTH_REQ_CHALLENGE      0xAA02
+#define IAP2_MSG_AUTH_COMPLETE           0xAA05
+#define IAP2_MSG_AUTH_SUCCESS            IAP2_MSG_AUTH_COMPLETE
+#define IAP2_MSG_NOW_PLAYING_START       0x5000
+#define IAP2_MSG_NOW_PLAYING_UPDATE      0x5001
+#define IAP2_MSG_CALL_STATE_START        0x4154
+#define IAP2_MSG_CALL_STATE_UPDATE       0x4155
+#define IAP2_MSG_COMMUNICATION_START     0x4157
+#define IAP2_MSG_COMMUNICATION_UPDATE    0x4158
+#define IAP2_MSG_ROUTE_GUIDANCE_START    0x5200
+#define IAP2_MSG_ROUTE_GUIDANCE_UPDATE   0x5201
+#define IAP2_MSG_ROUTE_GUIDANCE_MANEUVER 0x5202
+#define IAP2_MSG_ROUTE_GUIDANCE_STOP     0x5203
+#define IAP2_MSG_ROUTE_GUIDANCE_LANE     0x5204
+#define IAP2_MSG_START_LOCATION          0xFFFA
+#define IAP2_MSG_LOCATION_INFO           0xFFFB
+#define IAP2_MSG_STOP_LOCATION           0xFFFC
+#define IAP2_MSG_DEVICE_LANGUAGE_UPDATE  0x4E0A
+#define IAP2_MSG_DEVICE_TIME_UPDATE      0x4E0B
+#define IAP2_MSG_WIRELESS_UPDATE         0x4E0D
+#define IAP2_MSG_TRANSPORT_NOTIFY        0x4E0E
+#define IAP2_MSG_WIFI_CONFIG_REQ         0x5702
+#define IAP2_MSG_WIFI_CONFIG_INFO        0x5703
+#define IAP2_MSG_WIFI_CONFIG_REQ_ALT     0x56F2
+#define IAP2_MSG_WIFI_CONFIG_INFO_ALT    0x56F3
+#define IAP2_MSG_TRANSPORT_NOTIFY_ALT    0x4E1D
 
 /* iAP2 link-layer checksum is fixed at "negated 8-bit sum" by Apple's
  * spec (R12+ USB Host transport).  No algo enum - every payload uses
@@ -115,13 +115,11 @@ size_t iap2_find_tlv_offset(const uint8_t* payload, size_t len, uint16_t tlv_id,
 
 /* Build simple iAP2 frame (sync + len + msgid + payload)
  * Returns frame size, or 0 on error */
-size_t iap2_build_frame(uint8_t* out, size_t out_max, uint16_t msgid,
-                        const uint8_t* payload, size_t payload_len);
+size_t iap2_build_frame(uint8_t* out, size_t out_max, uint16_t msgid, const uint8_t* payload, size_t payload_len);
 
 /* Build TLV
  * Returns TLV size, or 0 on error */
-size_t iap2_build_tlv(uint8_t* out, size_t out_max, uint16_t tlv_id,
-                      const uint8_t* value, size_t value_len);
+size_t iap2_build_tlv(uint8_t* out, size_t out_max, uint16_t tlv_id, const uint8_t* value, size_t value_len);
 
 /* Build TLV with uint16 value */
 size_t iap2_build_tlv_u16(uint8_t* out, size_t out_max, uint16_t tlv_id, uint16_t value);

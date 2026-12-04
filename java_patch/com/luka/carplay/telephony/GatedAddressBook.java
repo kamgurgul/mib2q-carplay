@@ -14,6 +14,7 @@
 package com.luka.carplay.telephony;
 
 import com.luka.carplay.framework.Log;
+
 import de.audi.atip.interapp.combi.bap.phone.CombiBAPServiceAddressBook;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPPhonebookEntry;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPPhonebookEntryDetails;
@@ -32,19 +33,23 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
 
     public GatedAddressBook(CombiBAPServiceAddressBook r) {
         this.real = r;
-        synchronized (GatedAddressBook.class) { instance = this; }
+        synchronized (GatedAddressBook.class) {
+            instance = this;
+        }
     }
 
     /** Wraps once: a second registration must not stack wrappers. */
     public static Object wrap(Object service) {
         if (service instanceof GatedAddressBook || !(service instanceof CombiBAPServiceAddressBook)) return service;
-        return new GatedAddressBook((CombiBAPServiceAddressBook)service);
+        return new GatedAddressBook((CombiBAPServiceAddressBook) service);
     }
 
     /** From GatedPhoneService when its CarPlay gate flips. */
     static void setCarPlay(boolean on) {
         GatedAddressBook g;
-        synchronized (GatedAddressBook.class) { g = instance; }
+        synchronized (GatedAddressBook.class) {
+            g = instance;
+        }
         if (g != null) g.setGated(on);
     }
 
@@ -58,8 +63,9 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
             real.updatePbState(DOWNLOAD_STATE_NO_PHONE_BOOK_AVAILABLE, 0);
         } else {
             if (haveStockSupport) real.updateMobileServiceSupport(stockPbState, stockPhonebook, stockSpeller);
-            real.updatePbState(haveStockState ? stockState : DOWNLOAD_STATE_NO_PHONE_BOOK_AVAILABLE,
-                               haveStockState ? stockEntries : 0);
+            real.updatePbState(
+                    haveStockState ? stockState : DOWNLOAD_STATE_NO_PHONE_BOOK_AVAILABLE,
+                    haveStockState ? stockEntries : 0);
         }
     }
 
@@ -67,13 +73,16 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
 
     public synchronized void updateMobileServiceSupport(boolean pbState, boolean phonebook, boolean speller) {
         haveStockSupport = true;
-        stockPbState = pbState; stockPhonebook = phonebook; stockSpeller = speller;
+        stockPbState = pbState;
+        stockPhonebook = phonebook;
+        stockSpeller = speller;
         if (!gated) real.updateMobileServiceSupport(pbState, phonebook, speller);
     }
 
     public synchronized void updatePbState(int state, int entries) {
         haveStockState = true;
-        stockState = state; stockEntries = entries;
+        stockState = state;
+        stockEntries = entries;
         if (!gated) real.updatePbState(state, entries);
     }
 
@@ -83,8 +92,19 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
 
     /* ---------------- pass-through ---------------- */
 
-    public void responsePhonebookListElements(int i, CombiBAPPhonebookEntry[] e) { real.responsePhonebookListElements(i, e); }
-    public void responsePhonebookEntryDetails(long l, CombiBAPPhonebookEntryDetails[] d) { real.responsePhonebookEntryDetails(l, d); }
-    public void phonebookChanged(int i) { real.phonebookChanged(i); }
-    public void pbSpellerResult(int i, int j, int k) { real.pbSpellerResult(i, j, k); }
+    public void responsePhonebookListElements(int i, CombiBAPPhonebookEntry[] e) {
+        real.responsePhonebookListElements(i, e);
+    }
+
+    public void responsePhonebookEntryDetails(long l, CombiBAPPhonebookEntryDetails[] d) {
+        real.responsePhonebookEntryDetails(l, d);
+    }
+
+    public void phonebookChanged(int i) {
+        real.phonebookChanged(i);
+    }
+
+    public void pbSpellerResult(int i, int j, int k) {
+        real.pbSpellerResult(i, j, k);
+    }
 }

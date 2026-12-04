@@ -15,14 +15,12 @@
 #include <string.h>
 #include <unistd.h>
 
-static void put(const char *path, const char *text)
-{
+static void put(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
     assert(f && fputs(text, f) >= 0 && fclose(f) == 0);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     char rec[512], off[512], yield[512];
     uint64_t until = 0, now = 1000000;
     unsigned i;
@@ -30,7 +28,8 @@ int main(int argc, char **argv)
     snprintf(rec, sizeof(rec), "%s/hw.starts", argv[1]);
     snprintf(off, sizeof(off), "%s/hw.off", argv[1]);
     snprintf(yield, sizeof(yield), "%s/hw_yield", argv[1]);
-    unlink(rec); unlink(off);
+    unlink(rec);
+    unlink(off);
 
     /* Three starts are allowed; the fourth waits out the cooldown in software. */
     for (i = 0; i < ALTR_HW_START_MAX; i++) assert(altr_hw_starts_begin(rec, off, now, &until) == ALTR_HW_GO);
@@ -79,7 +78,9 @@ int main(int argc, char **argv)
     assert(altr_freeze_on_connect(1, 0) == ALTR_FREEZE_CLOSE);
     assert(altr_freeze_on_connect(0, 0) == ALTR_FREEZE_KEEP);
 
-    unlink(rec); unlink(off); unlink(yield);
+    unlink(rec);
+    unlink(off);
+    unlink(yield);
     printf("altscreen_policy_test: bounded hardware starts, yield stamp, hang-only persistence, "
            "key-frame pacing, freeze on connect PASS\n");
     return 0;

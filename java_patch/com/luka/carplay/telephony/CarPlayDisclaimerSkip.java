@@ -18,6 +18,7 @@
 package com.luka.carplay.telephony;
 
 import com.luka.carplay.framework.Log;
+
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.modelaccess.ChoiceModelApp;
 
@@ -34,8 +35,7 @@ public final class CarPlayDisclaimerSkip {
         long now = System.currentTimeMillis();
         synchronized (CarPlayDisclaimerSkip.class) {
             if (now >= lastPress && now - lastPress < REPRESS_GUARD_MS) {
-                Log.i(TAG, "CarPlay popup skip already pressed " + (now - lastPress)
-                        + " ms ago (" + source + ")");
+                Log.i(TAG, "CarPlay popup skip already pressed " + (now - lastPress) + " ms ago (" + source + ")");
                 return;
             }
             lastPress = now;
@@ -45,14 +45,13 @@ public final class CarPlayDisclaimerSkip {
             m.setValue(m.getValue() == 0 ? 1 : 0);
             Log.i(TAG, "CarPlay popup skipped (" + source + ") -> Apple CarPlay");
         } catch (Throwable t) {
-            Log.w(TAG, "CarPlay popup skip failed: " + t);   /* stock popup stays */
+            Log.w(TAG, "CarPlay popup skip failed: " + t); /* stock popup stays */
         }
     }
 
     /**
-     * The state ID a state machine exports under {@code label} (its parallel
-     * extStateLabelList / extStateIDList), or 0 when it has none.  State IDs are
-     * module-based (phone 300000+), so 0 never names a real state.
+     * The state ID a state machine exports under {@code label} (its parallel extStateLabelList / extStateIDList), or 0
+     * when it has none. State IDs are module-based (phone 300000+), so 0 never names a real state.
      */
     static int stateForLabel(String[] labels, int[] ids, String label) {
         if (labels == null || ids == null || label == null) return 0;

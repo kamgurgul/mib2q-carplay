@@ -67,17 +67,15 @@ typedef struct {
 #define LOG_DEFAULT_PATH "/tmp/carplay_hook.log"
 #endif
 
-#define LOG_CONFIG_DEFAULT { \
-    .log_path = LOG_DEFAULT_PATH, \
-    .min_level = LOG_LEVEL_WARN, \
-    .max_size = 1024 * 1024, \
-    .max_files = 3, \
-    .include_timestamp = true, \
-    .include_level = true, \
-    .include_module = true, \
-    /* do_write() is unbuffered already; fsync per line only stalls QNX /dev/shmem */ \
-    .flush_immediate = false \
-}
+#define LOG_CONFIG_DEFAULT                                                                                        \
+    {.log_path = LOG_DEFAULT_PATH,                                                                                \
+     .min_level = LOG_LEVEL_WARN,                                                                                 \
+     .max_size = 1024 * 1024,                                                                                     \
+     .max_files = 3,                                                                                              \
+     .include_timestamp = true,                                                                                   \
+     .include_level = true,                                                                                       \
+     .include_module = true,    /* do_write() is unbuffered already; fsync per line only stalls QNX /dev/shmem */ \
+     .flush_immediate = false}
 
 #if ENABLE_LOGGING || ENABLE_STATE_TRACE || ENABLE_ALTSCREEN_PACE_TRACE
 
@@ -94,28 +92,39 @@ void log_set_level(log_level_t level);
 log_level_t log_get_level(void);
 
 /* Core logging function */
-void log_write(log_level_t level, const char* module, const char* fmt, ...)
-    __attribute__((format(printf, 3, 4)));
+void log_write(log_level_t level, const char* module, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
 /* Log with hex dump */
-void log_hexdump(log_level_t level, const char* module, const char* prefix,
-                 const uint8_t* data, size_t len, size_t max_bytes);
+void log_hexdump(log_level_t level, const char* module, const char* prefix, const uint8_t* data, size_t len,
+                 size_t max_bytes);
 
 #else /* All logging and scoped traces disabled. */
 
 /* No-op versions when logging is disabled */
 static inline hook_result_t log_init(const log_config_t* config) {
-    (void)config; return HOOK_OK;
+    (void)config;
+    return HOOK_OK;
 }
 static inline void log_shutdown(void) {}
-static inline void log_set_level(log_level_t level) { (void)level; }
-static inline log_level_t log_get_level(void) { return LOG_LEVEL_NONE; }
-static inline void log_write(log_level_t level, const char* module, const char* fmt, ...) {
-    (void)level; (void)module; (void)fmt;
+static inline void log_set_level(log_level_t level) {
+    (void)level;
 }
-static inline void log_hexdump(log_level_t level, const char* module, const char* prefix,
-                               const uint8_t* data, size_t len, size_t max_bytes) {
-    (void)level; (void)module; (void)prefix; (void)data; (void)len; (void)max_bytes;
+static inline log_level_t log_get_level(void) {
+    return LOG_LEVEL_NONE;
+}
+static inline void log_write(log_level_t level, const char* module, const char* fmt, ...) {
+    (void)level;
+    (void)module;
+    (void)fmt;
+}
+static inline void log_hexdump(log_level_t level, const char* module, const char* prefix, const uint8_t* data,
+                               size_t len, size_t max_bytes) {
+    (void)level;
+    (void)module;
+    (void)prefix;
+    (void)data;
+    (void)len;
+    (void)max_bytes;
 }
 
 #endif /* Logging or scoped trace writer. */
@@ -123,28 +132,21 @@ static inline void log_hexdump(log_level_t level, const char* module, const char
 #if ENABLE_LOGGING
 
 /* Convenience macros for logging */
-#define LOG_DEBUG(module, fmt, ...) \
-    log_write(LOG_LEVEL_DEBUG, module, fmt, ##__VA_ARGS__)
+#define LOG_DEBUG(module, fmt, ...) log_write(LOG_LEVEL_DEBUG, module, fmt, ##__VA_ARGS__)
 
-#define LOG_INFO(module, fmt, ...) \
-    log_write(LOG_LEVEL_INFO, module, fmt, ##__VA_ARGS__)
+#define LOG_INFO(module, fmt, ...) log_write(LOG_LEVEL_INFO, module, fmt, ##__VA_ARGS__)
 
-#define LOG_WARN(module, fmt, ...) \
-    log_write(LOG_LEVEL_WARN, module, fmt, ##__VA_ARGS__)
+#define LOG_WARN(module, fmt, ...) log_write(LOG_LEVEL_WARN, module, fmt, ##__VA_ARGS__)
 
-#define LOG_ERROR(module, fmt, ...) \
-    log_write(LOG_LEVEL_ERROR, module, fmt, ##__VA_ARGS__)
+#define LOG_ERROR(module, fmt, ...) log_write(LOG_LEVEL_ERROR, module, fmt, ##__VA_ARGS__)
 
 /* Module-specific logging helpers */
-#define DEFINE_LOG_MODULE(name) \
-    static const char* LOG_MODULE = #name
+#define DEFINE_LOG_MODULE(name) static const char* LOG_MODULE = #name
 
 /* Hex dump convenience */
-#define LOG_HEXDUMP(module, prefix, data, len) \
-    log_hexdump(LOG_LEVEL_DEBUG, module, prefix, data, len, 32)
+#define LOG_HEXDUMP(module, prefix, data, len) log_hexdump(LOG_LEVEL_DEBUG, module, prefix, data, len, 32)
 
-#define LOG_HEXDUMP_FULL(module, prefix, data, len) \
-    log_hexdump(LOG_LEVEL_DEBUG, module, prefix, data, len, 0)
+#define LOG_HEXDUMP_FULL(module, prefix, data, len) log_hexdump(LOG_LEVEL_DEBUG, module, prefix, data, len, 0)
 
 /* True when /mnt/app/carplay_verbose or /tmp/carplay_verbose existed at the first call
  * (checked once per process, i.e. per dio_manager session).  It lifts the log to INFO.
@@ -160,21 +162,29 @@ hook_result_t log_dump_file_once(const char* path, const uint8_t* data, size_t l
 #else /* ENABLE_LOGGING == 0 */
 
 /* No-op versions when logging is disabled */
-static inline bool log_verbose(void) { return false; }
-#define LOG_DEBUG(module, fmt, ...)      ((void)0)
-#define LOG_INFO(module, fmt, ...)       ((void)0)
-#define LOG_WARN(module, fmt, ...)       ((void)0)
-#define LOG_ERROR(module, fmt, ...)      ((void)0)
+static inline bool log_verbose(void) {
+    return false;
+}
+#define LOG_DEBUG(module, fmt, ...)                 ((void)0)
+#define LOG_INFO(module, fmt, ...)                  ((void)0)
+#define LOG_WARN(module, fmt, ...)                  ((void)0)
+#define LOG_ERROR(module, fmt, ...)                 ((void)0)
 #define DEFINE_LOG_MODULE(name)          /* empty */
-#define LOG_HEXDUMP(module, prefix, data, len)       ((void)0)
-#define LOG_HEXDUMP_FULL(module, prefix, data, len)  ((void)0)
+#define LOG_HEXDUMP(module, prefix, data, len)      ((void)0)
+#define LOG_HEXDUMP_FULL(module, prefix, data, len) ((void)0)
 
 /* No-op dump functions */
 static inline hook_result_t log_dump_file(const char* path, const uint8_t* data, size_t len) {
-    (void)path; (void)data; (void)len; return HOOK_OK;
+    (void)path;
+    (void)data;
+    (void)len;
+    return HOOK_OK;
 }
 static inline hook_result_t log_dump_file_once(const char* path, const uint8_t* data, size_t len) {
-    (void)path; (void)data; (void)len; return HOOK_OK;
+    (void)path;
+    (void)data;
+    (void)len;
+    return HOOK_OK;
 }
 
 #endif /* ENABLE_LOGGING */

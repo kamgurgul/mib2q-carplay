@@ -32,16 +32,21 @@ static pthread_t writer_thread;
 static int writer_seen, clients_lost, clients_closed;
 static int kf_cached, kf_start, kf_phone, kf_gone, drop_logs;
 
-void aa_log(const char *fmt, ...)
-{
+void aa_log(const char *fmt, ...) {
     pthread_mutex_lock(&seen_lock);
-    if (!strncmp(fmt, "tee.client connected", 20)) { writer_thread = pthread_self(); writer_seen = 1; }
+    if (!strncmp(fmt, "tee.client connected", 20)) {
+        writer_thread = pthread_self();
+        writer_seen = 1;
+    }
     if (!strncmp(fmt, "tee.client lost", 15)) clients_lost++;
     if (!strncmp(fmt, "tee.client closed its end", 25)) clients_closed++;
     if (!strncmp(fmt, "tee.client keyframe after", 25)) {
-        if (strstr(fmt, "(cached)")) kf_cached++;
-        else if (strstr(fmt, "(stream start)")) kf_start++;
-        else if (strstr(fmt, "phone's next one")) kf_phone++;
+        if (strstr(fmt, "(cached)"))
+            kf_cached++;
+        else if (strstr(fmt, "(stream start)"))
+            kf_start++;
+        else if (strstr(fmt, "phone's next one"))
+            kf_phone++;
     }
     if (!strncmp(fmt, "tee.client gone after waiting", 29)) kf_gone++;
     if (!strncmp(fmt, "tee.drop", 8)) drop_logs++;
@@ -50,8 +55,7 @@ void aa_log(const char *fmt, ...)
 
 /* The key-frame log lines reach these counts within 1.5 s. The writer thread logs right after
  * the send (or the close), so the client can see its data before the line is counted. */
-static int kf_counts(int cached, int start, int phone, int gone)
-{
+static int kf_counts(int cached, int start, int phone, int gone) {
     int i, ok = 0;
     for (i = 0; i < 75 && !ok; i++) {
         pthread_mutex_lock(&seen_lock);
@@ -60,14 +64,16 @@ static int kf_counts(int cached, int start, int phone, int gone)
         if (!ok) usleep(20000);
     }
     if (!ok)
-        printf("FAIL: key-frame log cached=%d start=%d phone=%d gone=%d, wanted %d %d %d %d\n",
-               kf_cached, kf_start, kf_phone, kf_gone, cached, start, phone, gone);
+        printf("FAIL: key-frame log cached=%d start=%d phone=%d gone=%d, wanted %d %d %d %d\n", kf_cached, kf_start,
+               kf_phone, kf_gone, cached, start, phone, gone);
     return ok;
 }
-int aa_marker(const char *path) { (void)path; return 0; }
+int aa_marker(const char *path) {
+    (void)path;
+    return 0;
+}
 
-static int lost(void)
-{
+static int lost(void) {
     int n;
     pthread_mutex_lock(&seen_lock);
     n = clients_lost;
@@ -75,8 +81,7 @@ static int lost(void)
     return n;
 }
 
-static int closed_end(void)
-{
+static int closed_end(void) {
     int n;
     pthread_mutex_lock(&seen_lock);
     n = clients_closed;
@@ -86,8 +91,7 @@ static int closed_end(void)
 
 static int port;
 
-static int client(void)
-{
+static int client(void) {
     struct sockaddr_in sa;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     assert(fd >= 0);
@@ -101,11 +105,10 @@ static int client(void)
 }
 
 /* Read exactly n bytes within ms; returns bytes read (n on success, 0 on EOF). */
-static size_t read_n(int fd, unsigned char *buf, size_t n, int ms)
-{
+static size_t read_n(int fd, unsigned char *buf, size_t n, int ms) {
     size_t got = 0;
     while (got < n) {
-        struct pollfd p = { fd, POLLIN, 0 };
+        struct pollfd p = {fd, POLLIN, 0};
         ssize_t r;
         if (poll(&p, 1, ms) <= 0) break;
         r = recv(fd, buf + got, n - got, 0);
@@ -115,43 +118,37 @@ static size_t read_n(int fd, unsigned char *buf, size_t n, int ms)
     return got;
 }
 
-static int nothing_for(int fd, int ms)
-{
-    struct pollfd p = { fd, POLLIN, 0 };
+static int nothing_for(int fd, int ms) {
+    struct pollfd p = {fd, POLLIN, 0};
     return poll(&p, 1, ms) == 0;
 }
 
-static int closed_within(int fd, int ms)
-{
+static int closed_within(int fd, int ms) {
     unsigned char b;
-    struct pollfd p = { fd, POLLIN, 0 };
+    struct pollfd p = {fd, POLLIN, 0};
     if (poll(&p, 1, ms) <= 0) return 0;
     return recv(fd, &b, 1, 0) == 0;
 }
 
-static const unsigned char SPS_PPS[] = { 0, 0, 0, 1, 0x67, 1, 2, 3, 0, 0, 0, 1, 0x68, 4, 5 };
-static const unsigned char IDR[] = { 0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc };
-static const unsigned char P1[] = { 0, 0, 0, 1, 0x41, 0x11 };
-static const unsigned char P2[] = { 0, 0, 0, 1, 0x41, 0x22 };
-static const unsigned char P3[] = { 0, 0, 0, 1, 0x41, 0x33 };
+static const unsigned char SPS_PPS[] = {0, 0, 0, 1, 0x67, 1, 2, 3, 0, 0, 0, 1, 0x68, 4, 5};
+static const unsigned char IDR[] = {0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc};
+static const unsigned char P1[] = {0, 0, 0, 1, 0x41, 0x11};
+static const unsigned char P2[] = {0, 0, 0, 1, 0x41, 0x22};
+static const unsigned char P3[] = {0, 0, 0, 1, 0x41, 0x33};
 
-static void expect(int fd, const unsigned char *a, size_t an, const unsigned char *b, size_t bn,
-                   const char *what)
-{
+static void expect(int fd, const unsigned char *a, size_t an, const unsigned char *b, size_t bn, const char *what) {
     unsigned char buf[64];
     assert(an + bn <= sizeof(buf));
-    if (read_n(fd, buf, an + bn, 1500) != an + bn ||
-        memcmp(buf, a, an) != 0 || (bn && memcmp(buf + an, b, bn) != 0)) {
+    if (read_n(fd, buf, an + bn, 1500) != an + bn || memcmp(buf, a, an) != 0 || (bn && memcmp(buf + an, b, bn) != 0)) {
         printf("FAIL: %s\n", what);
         exit(1);
     }
 }
 
-int main(void)
-{
+int main(void) {
     int a, b, c, d, e, f, i;
     pthread_t writer;
-    struct linger rst = { 1, 0 };
+    struct linger rst = {1, 0};
     static unsigned char big[300 * 1024];
 
     signal(SIGPIPE, SIG_DFL);           /* gal's disposition: the default ends the process */
@@ -223,7 +220,10 @@ int main(void)
     {
         int kf = 0;
         assert(write(c, "K", 1) == 1);
-        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        for (i = 0; i < 50 && !kf; i++) {
+            usleep(20000);
+            kf = aa_tee_keyframe_wanted();
+        }
         assert(kf);
         usleep(250000);
         assert(aa_tee_keyframe_wanted() == 1);   /* reading it changes nothing */
@@ -236,7 +236,10 @@ int main(void)
         /* A request goes with the client that made it. */
         assert(write(c, "K", 1) == 1);
         kf = 0;
-        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        for (i = 0; i < 50 && !kf; i++) {
+            usleep(20000);
+            kf = aa_tee_keyframe_wanted();
+        }
         assert(kf);
     }
     /* A renderer that closes its end is dropped on the next read, not at the next send. */
@@ -276,7 +279,10 @@ int main(void)
 #endif
     assert(setsockopt(d, SOL_SOCKET, SO_LINGER, &rst, sizeof(rst)) == 0);
     close(d);
-    for (i = 0; i < 50 && !lost(); i++) { aa_tee_frame(P2, sizeof(P2)); usleep(20000); }
+    for (i = 0; i < 50 && !lost(); i++) {
+        aa_tee_frame(P2, sizeof(P2));
+        usleep(20000);
+    }
     assert(lost() >= 1);
     e = client();
     expect(e, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "after a reset client: cached keyframe");
@@ -301,7 +307,10 @@ int main(void)
         aa_tee_frame(huge, sizeof(huge));
         aa_tee_frame(huge, sizeof(huge));        /* the second one is already in the wait */
         aa_tee_frame(P2, sizeof(P2));            /* undecodable without the dropped picture */
-        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        for (i = 0; i < 50 && !kf; i++) {
+            usleep(20000);
+            kf = aa_tee_keyframe_wanted();
+        }
         assert(kf);                              /* the watching client needs a key frame */
         assert(nothing_for(g, 300));
         assert(aa_tee_keyframe_wanted() == 1);   /* stands until one comes */
@@ -328,7 +337,10 @@ int main(void)
         expect(h, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "lost stream: cached keyframe");
         expect(h, P3, sizeof(P3), NULL, 0, "lost stream: cached P frame");
         kf = 0;
-        for (i = 0; i < 50 && !kf; i++) { usleep(20000); kf = aa_tee_keyframe_wanted(); }
+        for (i = 0; i < 50 && !kf; i++) {
+            usleep(20000);
+            kf = aa_tee_keyframe_wanted();
+        }
         assert(kf);
         aa_tee_frame(IDR, sizeof(IDR));
         expect(h, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "lost stream: next keyframe");
@@ -344,7 +356,10 @@ int main(void)
         pthread_mutex_lock(&seen_lock);
         drops_seen = drop_logs;
         pthread_mutex_unlock(&seen_lock);
-        if (drops_seen != 2) { printf("FAIL: %d tee.drop lines, wanted 2\n", drops_seen); return 1; }
+        if (drops_seen != 2) {
+            printf("FAIL: %d tee.drop lines, wanted 2\n", drops_seen);
+            return 1;
+        }
     }
 
     /* NAL scan used by the producer. */

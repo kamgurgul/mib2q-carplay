@@ -1,12 +1,14 @@
 package com.luka.carplay.rgd;
 
-import java.io.DataInputStream;
 import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-/** Generated font bounds and Unicode 17 data, loaded once from inside this JAR.
- * No fonts, AWT, ICU, native shaper or modern JRE APIs on the HU. */
+/**
+ * Generated font bounds and Unicode 17 data, loaded once from inside this JAR. No fonts, AWT, ICU, native shaper or
+ * modern JRE APIs on the HU.
+ */
 final class VCTextData {
     final int unknownAdvance;
     // Three 21-bit fields per positive long. No expanded int[3*n] copy remains.
@@ -16,7 +18,9 @@ final class VCTextData {
         static final VCTextData DATA = new VCTextData();
     }
 
-    static VCTextData get() { return Holder.DATA; }
+    static VCTextData get() {
+        return Holder.DATA;
+    }
 
     private VCTextData() {
         this(VCTextData.class.getResourceAsStream("vc-text.bin"));
@@ -36,7 +40,10 @@ final class VCTextData {
         } catch (IOException e) {
             throw new IllegalStateException("VC text data: " + e);
         } finally {
-            try { in.close(); } catch (IOException ignored) { }
+            try {
+                in.close();
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -53,7 +60,9 @@ final class VCTextData {
         throw new IOException("VC varint overflow");
     }
 
-    private static int unzigzag(int value) { return (value >>> 1) ^ -(value & 1); }
+    private static int unzigzag(int value) {
+        return (value >>> 1) ^ -(value & 1);
+    }
 
     private static int field(int value) throws IOException {
         if (value < 0 || value > 0x1fffff) throw new IOException("VC field overflow");
@@ -93,9 +102,17 @@ final class VCTextData {
         return table;
     }
 
-    static int first(long record) { return (int) (record >>> 42); }
-    static int second(long record) { return (int) (record >>> 21) & 0x1fffff; }
-    static int third(long record) { return (int) record & 0x1fffff; }
+    static int first(long record) {
+        return (int) (record >>> 42);
+    }
+
+    static int second(long record) {
+        return (int) (record >>> 21) & 0x1fffff;
+    }
+
+    static int third(long record) {
+        return (int) record & 0x1fffff;
+    }
 
     static int range(long[] table, int cp, int missing) {
         int lo = 0, hi = table.length - 1;
@@ -109,7 +126,9 @@ final class VCTextData {
         return missing;
     }
 
-    int props(int cp) { return range(properties, cp, 0); }
+    int props(int cp) {
+        return range(properties, cp, 0);
+    }
 
     /** In 1/64 px. Unknown glyphs have an explicit .notdef bound, not zero. */
     int advance(int cp) {

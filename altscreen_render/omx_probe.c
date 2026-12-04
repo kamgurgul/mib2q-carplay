@@ -28,36 +28,35 @@
 #include <stdio.h>
 #include <string.h>
 
-static OMX_ERRORTYPE cb_event(OMX_HANDLETYPE h, void *a, OMX_U32 e, OMX_U32 d1, OMX_U32 d2, void *p)
-{
-    (void)h; (void)a; (void)p;
+static OMX_ERRORTYPE cb_event(OMX_HANDLETYPE h, void *a, OMX_U32 e, OMX_U32 d1, OMX_U32 d2, void *p) {
+    (void)h;
+    (void)a;
+    (void)p;
     fprintf(stderr, "omx_probe: event %u data1=0x%x data2=0x%x\n", e, d1, d2);
     return 0;
 }
-static OMX_ERRORTYPE cb_buffer(OMX_HANDLETYPE h, void *a, OMX_BUFFERHEADERTYPE *b) { (void)h; (void)a; (void)b; return 0; }
+static OMX_ERRORTYPE cb_buffer(OMX_HANDLETYPE h, void *a, OMX_BUFFERHEADERTYPE *b) {
+    (void)h;
+    (void)a;
+    (void)b;
+    return 0;
+}
 
-static void log_port(const char *tag, const OMX_PARAM_PORTDEFINITIONTYPE *d)
-{
+static void log_port(const char *tag, const OMX_PARAM_PORTDEFINITIONTYPE *d) {
     fprintf(stderr,
             "omx_probe: %s port=%u dir=%u enabled=%u buffers actual=%u min=%u size=%u "
             "contiguous=%u align=%u frame=%ux%u stride=%d slice=%u compression=%u color=0x%x"
             " -> screen format 0x%x\n",
-            tag, d->nPortIndex, d->eDir, d->bEnabled, d->nBufferCountActual,
-            d->nBufferCountMin, d->nBufferSize, d->bBuffersContiguous, d->nBufferAlignment,
-            d->format.video.nFrameWidth, d->format.video.nFrameHeight,
-            (int)d->format.video.nStride, d->format.video.nSliceHeight,
-            d->format.video.eCompressionFormat, d->format.video.eColorFormat,
-            omx_screen_format_for(d->format.video.eColorFormat));
+            tag, d->nPortIndex, d->eDir, d->bEnabled, d->nBufferCountActual, d->nBufferCountMin, d->nBufferSize,
+            d->bBuffersContiguous, d->nBufferAlignment, d->format.video.nFrameWidth, d->format.video.nFrameHeight,
+            (int)d->format.video.nStride, d->format.video.nSliceHeight, d->format.video.eCompressionFormat,
+            d->format.video.eColorFormat, omx_screen_format_for(d->format.video.eColorFormat));
 }
 
-int altr_omx_probe(int width, int height)
-{
-    static const char *const ext[] = {
-        "OMX.QCOM.index.param.video.SyntaxHdr",
-        "OMX.QCOM.index.config.video.DisplayPictureBuffer",
-        NULL
-    };
-    OMX_CALLBACKTYPE cbs = { cb_event, cb_buffer, cb_buffer };
+int altr_omx_probe(int width, int height) {
+    static const char *const ext[] = {"OMX.QCOM.index.param.video.SyntaxHdr",
+                                      "OMX.QCOM.index.config.video.DisplayPictureBuffer", NULL};
+    OMX_CALLBACKTYPE cbs = {cb_event, cb_buffer, cb_buffer};
     OMX_PARAM_PORTDEFINITIONTYPE in, out;
     OMX_HANDLETYPE handle = NULL;
     OMX_COMPONENTTYPE *c;
@@ -80,8 +79,7 @@ int altr_omx_probe(int width, int height)
         return -1;
     }
     c = (OMX_COMPONENTTYPE *)handle;
-    if (c->GetState && c->GetState(handle, &state) == 0)
-        fprintf(stderr, "omx_probe: state=%u (1=Loaded)\n", state);
+    if (c->GetState && c->GetState(handle, &state) == 0) fprintf(stderr, "omx_probe: state=%u (1=Loaded)\n", state);
 
     for (i = 0; ext[i]; ++i) {
         OMX_INDEXTYPE idx = 0;
@@ -100,8 +98,7 @@ int altr_omx_probe(int width, int height)
         in.format.video.eCompressionFormat = OMX_VIDEO_CodingAVC;
         e = c->SetParameter(handle, OMX_IndexParamPortDefinition, &in);
         fprintf(stderr, "omx_probe: set input %dx%d AVC err=0x%x\n", width, height, e);
-        if (c->GetParameter(handle, OMX_IndexParamPortDefinition, &in) == 0)
-            log_port("input (after set)", &in);
+        if (c->GetParameter(handle, OMX_IndexParamPortDefinition, &in) == 0) log_port("input (after set)", &in);
     }
 
     omx_init_struct(&out, sizeof(out));
@@ -120,8 +117,8 @@ int altr_omx_probe(int width, int height)
             if (e != OMX_ErrorNoMore) fprintf(stderr, "omx_probe: output format[%u] err=0x%x\n", i, e);
             break;
         }
-        fprintf(stderr, "omx_probe: output format[%u] color=0x%x compression=%u -> screen 0x%x\n",
-                i, f.eColorFormat, f.eCompressionFormat, omx_screen_format_for(f.eColorFormat));
+        fprintf(stderr, "omx_probe: output format[%u] color=0x%x compression=%u -> screen 0x%x\n", i, f.eColorFormat,
+                f.eCompressionFormat, omx_screen_format_for(f.eColorFormat));
     }
 
     e = omx->free_handle(handle);

@@ -63,7 +63,9 @@ public final class SteeringWheelInputModule implements Module {
     private boolean pressMapTab;
     private boolean pressLong;
 
-    public String name() { return "mfw-input"; }
+    public String name() {
+        return "mfw-input";
+    }
 
     public synchronized boolean start(FrameworkRef fw) {
         /* combiManager is optional, so it must NOT be part of the already-started test - it would
@@ -88,20 +90,20 @@ public final class SteeringWheelInputModule implements Module {
          * permanently in the retry loop ("modules still pending after 10 s") and the MFW OK key
          * was never hooked at all - in either view.  When it is absent the map-tab gate uses the
          * VC's own main-map visibility (see isConfirmedMapTab()). */
-        FrameworkRef.ServiceHandle combiHandle =
-            fw.getServiceHandle(IMMICombiScreenChangeManager.class);
+        FrameworkRef.ServiceHandle combiHandle = fw.getServiceHandle(IMMICombiScreenChangeManager.class);
         if (combiHandle != null && !(combiHandle.service() instanceof IMMICombiScreenChangeManager)) {
             combiHandle.release();
             combiHandle = null;
         }
 
-        DSIKeyPanel panel = (DSIKeyPanel)handle.service();
-        IMMICombiScreenChangeManager manager = combiHandle == null
-            ? null : (IMMICombiScreenChangeManager)combiHandle.service();
+        DSIKeyPanel panel = (DSIKeyPanel) handle.service();
+        IMMICombiScreenChangeManager manager =
+                combiHandle == null ? null : (IMMICombiScreenChangeManager) combiHandle.service();
         ServiceRegistration registration = null;
         try {
-            registration = fw.serviceManager().registerDSIListener(
-                DSI_INSTANCE, DSIKeyPanelListener.class.getName(), listener);
+            registration =
+                    fw.serviceManager()
+                            .registerDSIListener(DSI_INSTANCE, DSIKeyPanelListener.class.getName(), listener);
             panel.setNotification(DSIKeyPanel.ATTR_KEY2, listener);
 
             keyPanelHandle = handle;
@@ -111,15 +113,22 @@ public final class SteeringWheelInputModule implements Module {
             listenerRegistration = registration;
             running = true;
             clearPendingSelects();
-            Log.i(TAG, "raw MFW OK listener ready (key=40 mapContext="
-                + (manager == null ? "unavailable, using CarPlay RGI state" : "20") + ")");
+            Log.i(
+                    TAG,
+                    "raw MFW OK listener ready (key=40 mapContext="
+                            + (manager == null ? "unavailable, using CarPlay RGI state" : "20")
+                            + ")");
             return true;
         } catch (Throwable t) {
-            try { panel.clearNotification(DSIKeyPanel.ATTR_KEY2, listener); }
-            catch (Throwable ignored) { }
+            try {
+                panel.clearNotification(DSIKeyPanel.ATTR_KEY2, listener);
+            } catch (Throwable ignored) {
+            }
             if (registration != null) {
-                try { fw.serviceManager().unregisterService(registration); }
-                catch (Throwable ignored) { }
+                try {
+                    fw.serviceManager().unregisterService(registration);
+                } catch (Throwable ignored) {
+                }
             }
             handle.release();
             if (combiHandle != null) combiHandle.release();
@@ -146,20 +155,27 @@ public final class SteeringWheelInputModule implements Module {
         clearPendingSelects();
 
         if (panel != null) {
-            try { panel.clearNotification(DSIKeyPanel.ATTR_KEY2, listener); }
-            catch (Throwable t) { Log.w(TAG, "clear notification failed: " + t); }
+            try {
+                panel.clearNotification(DSIKeyPanel.ATTR_KEY2, listener);
+            } catch (Throwable t) {
+                Log.w(TAG, "clear notification failed: " + t);
+            }
         }
         if (registration != null) {
-            try { registration.unregister(); }
-            catch (Throwable t) { Log.w(TAG, "unregister failed: " + t); }
+            try {
+                registration.unregister();
+            } catch (Throwable t) {
+                Log.w(TAG, "unregister failed: " + t);
+            }
         }
         if (handle != null) handle.release();
         if (combiHandle != null) combiHandle.release();
     }
 
-    /** Consume only the TerminalMode DDS_SELECT that originated as raw MFW key 40.
-     *  The stock keyboard stack posts the collapsed HMI event asynchronously, so
-     *  the short-lived marker is armed in the raw DSI callback first. */
+    /**
+     * Consume only the TerminalMode DDS_SELECT that originated as raw MFW key 40. The stock keyboard stack posts the
+     * collapsed HMI event asynchronously, so the short-lived marker is armed in the raw DSI callback first.
+     */
     public static boolean consumeCollapsedSelect(KeyState state) {
         long now = System.currentTimeMillis();
         synchronized (SELECT_LOCK) {
@@ -181,8 +197,13 @@ public final class SteeringWheelInputModule implements Module {
     private static void armCollapsedSelect(int rawState) {
         long until = System.currentTimeMillis() + COLLAPSED_SELECT_WINDOW_MS;
         synchronized (SELECT_LOCK) {
-            if (rawState == KST_PRESSED) { pendingPressUntil = until; wheelHeld = true; }
-            else if (rawState == KST_RELEASED) { pendingReleaseUntil = until; wheelHeld = false; }
+            if (rawState == KST_PRESSED) {
+                pendingPressUntil = until;
+                wheelHeld = true;
+            } else if (rawState == KST_RELEASED) {
+                pendingReleaseUntil = until;
+                wheelHeld = false;
+            }
         }
     }
 
@@ -214,8 +235,7 @@ public final class SteeringWheelInputModule implements Module {
         }
         try {
             MMICombiDisplayStatus status = manager.getLastConfirmedDisplayStatus();
-            return status != null
-                && status.getMainContext() == MMICombiDisplayStatus.MAIN_CONTEXT_NAVIGATION_MAP;
+            return status != null && status.getMainContext() == MMICombiDisplayStatus.MAIN_CONTEXT_NAVIGATION_MAP;
         } catch (Throwable t) {
             Log.w(TAG, "cannot read confirmed VC context: " + t);
             return false;
@@ -223,16 +243,14 @@ public final class SteeringWheelInputModule implements Module {
     }
 
     private final class RawKeyListener implements DSIKeyPanelListener {
-        public void updateKey2(int keyboardId, int keyCode, int keyState,
-                               int timeStamp, int validFlag) {
+        public void updateKey2(int keyboardId, int keyCode, int keyState, int timeStamp, int validFlag) {
             if (!running || validFlag != ATTR_VALID) return;
 
             if (keyCode == KEY_DDS) {
                 clearCollapsedSelect(keyState);
                 return;
             }
-            if (keyCode != KEY_MFW_ROLLER_LEFT
-                    || (keyboardId != KBD_MFW && keyboardId != KBD_MFW_3GP)) return;
+            if (keyCode != KEY_MFW_ROLLER_LEFT || (keyboardId != KBD_MFW && keyboardId != KBD_MFW_3GP)) return;
 
             if (keyState == KST_LONGPRESSED) {
                 boolean fire;
@@ -270,25 +288,38 @@ public final class SteeringWheelInputModule implements Module {
             if (shortPress) ScreenModule.onSteeringWheelOkPressed();
         }
 
-        public void asyncException(int errorCode, String errorString, int requestType) { }
-        public void updateEncoder2(int keyboardId, int keyCode, int steps, int subSteps, int validFlag) { }
-        public void updateDisplayTurnMechStatus(int state, int validFlag) { }
-        public void updateRecognizerLanguage2(int keyboardId, String language, int languageCode, int validFlag) { }
-        public void updateRecognizerMode(int keyboardId, int mode, int validFlag) { }
-        public void updateCharacterEvent2(int keyboardId, String[] characters, int[] confidence, int validFlag) { }
-        public void updateGesture2(int keyboardId, int gesture, int x, boolean flag, int y,
-                                   int z, int a, int b, int c, int validFlag) { }
-        public void genericSettingResponse(int setting, int value, int result) { }
-        public void updateProximity(int keyboardId, int value, int validFlag) { }
-        public void updateAdvancedProximity(int a, int b, int c, int d, int e,
-                                            int f, int g, int h, int i, int validFlag) { }
-        public void lastKey(int keyboardId, int keyCode, int keyState) { }
-        public void updateKeyboardType(int keyboardType, int validFlag) { }
-        public void updateTouchSensitiveArea(int keyboardId, int x, int y,
-                                             int width, int height, int validFlag) { }
-        public void getVersionInfo(int keyboardId, int component, String version) { }
-        public void updateInputPanelReady(int keyboardId, int startupState, int validFlag) { }
-        public void getProperty(int keyboardId, int property, int index,
-                                int validFlag, byte[] value) { }
+        public void asyncException(int errorCode, String errorString, int requestType) {}
+
+        public void updateEncoder2(int keyboardId, int keyCode, int steps, int subSteps, int validFlag) {}
+
+        public void updateDisplayTurnMechStatus(int state, int validFlag) {}
+
+        public void updateRecognizerLanguage2(int keyboardId, String language, int languageCode, int validFlag) {}
+
+        public void updateRecognizerMode(int keyboardId, int mode, int validFlag) {}
+
+        public void updateCharacterEvent2(int keyboardId, String[] characters, int[] confidence, int validFlag) {}
+
+        public void updateGesture2(
+                int keyboardId, int gesture, int x, boolean flag, int y, int z, int a, int b, int c, int validFlag) {}
+
+        public void genericSettingResponse(int setting, int value, int result) {}
+
+        public void updateProximity(int keyboardId, int value, int validFlag) {}
+
+        public void updateAdvancedProximity(
+                int a, int b, int c, int d, int e, int f, int g, int h, int i, int validFlag) {}
+
+        public void lastKey(int keyboardId, int keyCode, int keyState) {}
+
+        public void updateKeyboardType(int keyboardType, int validFlag) {}
+
+        public void updateTouchSensitiveArea(int keyboardId, int x, int y, int width, int height, int validFlag) {}
+
+        public void getVersionInfo(int keyboardId, int component, String version) {}
+
+        public void updateInputPanelReady(int keyboardId, int startupState, int validFlag) {}
+
+        public void getProperty(int keyboardId, int property, int index, int validFlag, byte[] value) {}
     }
 }

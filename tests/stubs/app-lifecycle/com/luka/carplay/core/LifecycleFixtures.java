@@ -10,8 +10,11 @@ abstract class LifecycleTestModule implements Module {
             java.lang.reflect.Field field = CarPlayApp.class.getDeclaredField("lock");
             field.setAccessible(true);
             return field.get(null);
-        } catch (Exception e) { throw new AssertionError(e); }
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
+
     static final Object gate = new Object();
     /* 0 screen, 1 rgd, 2 steering-wheel input (CarPlay only, last), 3 altscreen */
     static final int[] starts = new int[5], stops = new int[5];
@@ -19,14 +22,22 @@ abstract class LifecycleTestModule implements Module {
     static boolean released;
     static volatile boolean badLockOrder;
     final int index;
-    LifecycleTestModule(int i) { index = i; }
-    public String name() { return "lifecycle-test-" + index; }
+
+    LifecycleTestModule(int i) {
+        index = i;
+    }
+
+    public String name() {
+        return "lifecycle-test-" + index;
+    }
+
     private void checkLock() {
         if (Thread.holdsLock(stateLock())) {
             badLockOrder = true;
             throw new AssertionError("external module called under state lock");
         }
     }
+
     public boolean start(FrameworkRef fw) {
         checkLock();
         synchronized (gate) {
@@ -38,28 +49,82 @@ abstract class LifecycleTestModule implements Module {
                 while (!released) {
                     long remaining = deadline - System.currentTimeMillis();
                     if (remaining <= 0) throw new AssertionError("module release timeout");
-                    try { gate.wait(remaining); }
-                    catch (InterruptedException x) { throw new AssertionError(x); }
+                    try {
+                        gate.wait(remaining);
+                    } catch (InterruptedException x) {
+                        throw new AssertionError(x);
+                    }
                 }
                 blockIndex = -1;
             }
         }
         return true;
     }
-    public void stop() { checkLock(); synchronized (gate) { stops[index]++; } }
-    static int count(int index) { synchronized (gate) { return starts[index]; } }
+
+    public void stop() {
+        checkLock();
+        synchronized (gate) {
+            stops[index]++;
+        }
+    }
+
+    static int count(int index) {
+        synchronized (gate) {
+            return starts[index];
+        }
+    }
 }
-final class ScreenModule extends LifecycleTestModule { ScreenModule() { super(0); } }
-final class AltScreenModule extends LifecycleTestModule { AltScreenModule() { super(3); } }
+
+final class ScreenModule extends LifecycleTestModule {
+    ScreenModule() {
+        super(0);
+    }
+}
+
+final class AltScreenModule extends LifecycleTestModule {
+    AltScreenModule() {
+        super(3);
+    }
+}
+
 /* CarPlayApp finds the navigation-rebind target by this name. */
-final class RgdModule extends LifecycleTestModule { RgdModule() { super(1); } public String name() { return "rgd"; } }
-final class SteeringWheelInputModule extends LifecycleTestModule { SteeringWheelInputModule() { super(2); } }
-final class VehicleDataModule extends LifecycleTestModule { VehicleDataModule() { super(4); } }
+final class RgdModule extends LifecycleTestModule {
+    RgdModule() {
+        super(1);
+    }
+
+    public String name() {
+        return "rgd";
+    }
+}
+
+final class SteeringWheelInputModule extends LifecycleTestModule {
+    SteeringWheelInputModule() {
+        super(2);
+    }
+}
+
+final class VehicleDataModule extends LifecycleTestModule {
+    VehicleDataModule() {
+        super(4);
+    }
+}
+
 final class FrameworkRef {
     static volatile boolean failNext;
+
     FrameworkRef(IContext context) {
-        if (failNext) { failNext = false; throw new IllegalStateException("injected framework failure"); }
+        if (failNext) {
+            failNext = false;
+            throw new IllegalStateException("injected framework failure");
+        }
     }
-    boolean isReady() { return true; }
-    IFrameworkAccess framework() { return null; }
+
+    boolean isReady() {
+        return true;
+    }
+
+    IFrameworkAccess framework() {
+        return null;
+    }
 }

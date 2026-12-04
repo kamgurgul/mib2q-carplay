@@ -1,7 +1,9 @@
 import com.luka.carplay.core.ScreenModule;
 import com.luka.carplay.rgd.BAPBridge;
 import com.luka.carplay.rgd.RouteGuidance;
+
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -15,6 +17,7 @@ public final class RouteInfoPresentationTest {
     private static final class Output implements InvocationHandler {
         String position, turnTo, signPost;
         int positionCalls, turnCalls, timeCalls, timeType;
+
         public Object invoke(Object proxy, Method method, Object[] args) {
             String name = method.getName();
             if (name.equals("updateCurrentPositionInfo")) {
@@ -34,8 +37,7 @@ public final class RouteInfoPresentationTest {
         }
     }
 
-    private static void set(Class owner, Object target, String name, Object value)
-            throws Exception {
+    private static void set(Class owner, Object target, String name, Object value) throws Exception {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
@@ -69,8 +71,8 @@ public final class RouteInfoPresentationTest {
         return state;
     }
 
-    private static Output render(BAPBridge bridge, Output output,
-            RouteGuidance.State state, boolean small, int phase) throws Exception {
+    private static Output render(BAPBridge bridge, Output output, RouteGuidance.State state, boolean small, int phase)
+            throws Exception {
         set(ScreenModule.class, null, "smallScreenViewArea", Boolean.valueOf(small)); // target: boolean flag
         output.position = output.turnTo = output.signPost = "STALE";
         output.positionCalls = output.turnCalls = output.timeCalls = 0;
@@ -87,8 +89,9 @@ public final class RouteInfoPresentationTest {
         for (int i = 0; i < output.position.length(); i++) {
             char c = output.position.charAt(i);
             if (Character.isHighSurrogate(c)) {
-                check("complete supplementary character", i + 1 < output.position.length()
-                    && Character.isLowSurrogate(output.position.charAt(++i)));
+                check(
+                        "complete supplementary character",
+                        i + 1 < output.position.length() && Character.isLowSurrogate(output.position.charAt(++i)));
             } else check("no orphan low surrogate", !Character.isLowSurrogate(c));
         }
         return output;
@@ -98,9 +101,12 @@ public final class RouteInfoPresentationTest {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         Output output = new Output();
         BAPBridge bridge = new BAPBridge();
-        CombiBAPServiceNavi service = (CombiBAPServiceNavi) Proxy.newProxyInstance(
-            RouteInfoPresentationTest.class.getClassLoader(),
-            new Class[] {CombiBAPServiceNavi.class}, output);
+        CombiBAPServiceNavi service =
+                (CombiBAPServiceNavi)
+                        Proxy.newProxyInstance(
+                                RouteInfoPresentationTest.class.getClassLoader(),
+                                new Class[] {CombiBAPServiceNavi.class},
+                                output);
         set(BAPBridge.class, bridge, "appConnectorNavi", service);
         set(BAPBridge.class, bridge, "initialized", Boolean.TRUE);
         set(BAPBridge.class, bridge, "bapSessionStarted", Boolean.TRUE);
@@ -108,16 +114,21 @@ public final class RouteInfoPresentationTest {
         for (int view = 0; view < 2; view++) {
             boolean small = view == 1;
             RouteGuidance.State state = route();
-            equal("signpost priority, no road stripping", "\u2039Exit 12: Main Street\u203A",
-                render(bridge, output, state, small, 0).position);
-            equal("unknown ETA retains navigation", "\u2039Exit 12: Main Street\u203A",
-                render(bridge, output, state, small, 1).position);
+            equal(
+                    "signpost priority, no road stripping",
+                    "\u2039Exit 12: Main Street\u203A",
+                    render(bridge, output, state, small, 0).position);
+            equal(
+                    "unknown ETA retains navigation",
+                    "\u2039Exit 12: Main Street\u203A",
+                    render(bridge, output, state, small, 1).position);
             state.mExitInfo[0] = " \t\n";
             equal("next road fallback", "\u25CF Main Street", render(bridge, output, state, small, 0).position);
             state.mAfterRoad[0] = repeat("\u0416", 70);
             String wide = render(bridge, output, state, small, 0).position;
-            check("wide Cyrillic fits pixels before wire limit", wide.startsWith("\u25CF ")
-                && wide.length() > 3 && wide.length() < 20);
+            check(
+                    "wide Cyrillic fits pixels before wire limit",
+                    wide.startsWith("\u25CF ") && wide.length() > 3 && wide.length() < 20);
             state.mAfterRoad[0] = " \t";
             equal("maneuver name fallback", "\u25CF Maneuver name", render(bridge, output, state, small, 0).position);
             state.mName[0] = null;
@@ -127,41 +138,65 @@ public final class RouteInfoPresentationTest {
             equal("unknown ETA and road", "\u2026", render(bridge, output, state, small, 1).position);
             state = route();
             state.maneuverOrder = new int[0];
-            equal("empty list ignores stale maneuver slots", "Current Road",
-                render(bridge, output, state, small, 0).position);
+            equal(
+                    "empty list ignores stale maneuver slots",
+                    "Current Road",
+                    render(bridge, output, state, small, 0).position);
             state = route();
             state.mExitInfo[0] = "  Exit\n12\t Main  Street  ";
-            equal("transport whitespace", "\u2039Exit 12 Main Street\u203A", render(bridge, output, state, small, 0).position);
-            String[] longSigns = {repeat("x", 120), repeat("\u0416", 70),
-                repeat("\u9053", 31), repeat("x", 89) + "\uD83D\uDE97z",
-                repeat("x", 86) + "\uD83D\uDE97z"};
+            equal(
+                    "transport whitespace",
+                    "\u2039Exit 12 Main Street\u203A",
+                    render(bridge, output, state, small, 0).position);
+            String[] longSigns = {
+                repeat("x", 120),
+                repeat("\u0416", 70),
+                repeat("\u9053", 31),
+                repeat("x", 89) + "\uD83D\uDE97z",
+                repeat("x", 86) + "\uD83D\uDE97z"
+            };
             for (int i = 0; i < longSigns.length; i++) {
                 state.mExitInfo[0] = longSigns[i];
                 String frame = render(bridge, output, state, small, 0).position;
-                check("every long signpost retains both quotes", frame.startsWith("\u2039") && frame.endsWith("\u203A"));
+                check(
+                        "every long signpost retains both quotes",
+                        frame.startsWith("\u2039") && frame.endsWith("\u203A"));
                 check("overflow is fitted in pixels, not only bytes", frame.length() < longSigns[i].length());
             }
             state.mExitInfo[0] = "Cafe\u0301";
-            equal("composed accent reaches the firmware font", "\u2039Caf\u00E9\u203A",
-                render(bridge, output, state, small, 0).position);
+            equal(
+                    "composed accent reaches the firmware font",
+                    "\u2039Caf\u00E9\u203A",
+                    render(bridge, output, state, small, 0).position);
         }
 
         RouteGuidance.State state = route();
         set(BAPBridge.class, bridge, "lastEtaSeconds", Long.valueOf(System.currentTimeMillis() / 1000L + 2220));
         equal("small dotted-circle time", "\u25CC 37 min", render(bridge, output, state, true, 1).position);
         byte[] wire = output.position.getBytes("UTF-8");
-        check("exact U+25CC wire prefix", (wire[0] & 255) == 0xE2
-            && (wire[1] & 255) == 0x97 && (wire[2] & 255) == 0x8C && wire[3] == 0x20);
+        check(
+                "exact U+25CC wire prefix",
+                (wire[0] & 255) == 0xE2 && (wire[1] & 255) == 0x97 && (wire[2] & 255) == 0x8C && wire[3] == 0x20);
         String full = render(bridge, output, state, false, 1).position;
-        check("full marked arrival and duration in one field", full.startsWith("\u25CC ") && full.endsWith(" | 37 min"));
+        check(
+                "full marked arrival and duration in one field",
+                full.startsWith("\u25CC ") && full.endsWith(" | 37 min"));
         check("full marker appears only once", full.indexOf('\u25CC', 1) < 0);
-        equal("next click restores quoted navigation", "\u2039Exit 12: Main Street\u203A",
-            render(bridge, output, state, false, 0).position);
+        equal(
+                "next click restores quoted navigation",
+                "\u2039Exit 12: Main Street\u203A",
+                render(bridge, output, state, false, 0).position);
         set(BAPBridge.class, bridge, "lastEtaSeconds", Long.valueOf(-1));
         set(BAPBridge.class, bridge, "lastTimeRemainingSeconds", Long.valueOf(3900));
-        set(BAPBridge.class, bridge, "lastTimeRemainingSampleSeconds", Long.valueOf(System.currentTimeMillis() / 1000L));
-        equal("duration-only input and long-trip format", "\u25CC 1 h 05 min",
-            render(bridge, output, state, true, 1).position);
+        set(
+                BAPBridge.class,
+                bridge,
+                "lastTimeRemainingSampleSeconds",
+                Long.valueOf(System.currentTimeMillis() / 1000L));
+        equal(
+                "duration-only input and long-trip format",
+                "\u25CC 1 h 05 min",
+                render(bridge, output, state, true, 1).position);
         full = render(bridge, output, state, false, 1).position;
         check("duration-only input produces arrival too", full.startsWith("\u25CC ") && full.endsWith(" | 1 h 05 min"));
         set(BAPBridge.class, bridge, "lastEtaSeconds", Long.valueOf(1));

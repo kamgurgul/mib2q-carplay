@@ -24,16 +24,17 @@
 package com.luka.carplay.cluster;
 
 import com.luka.carplay.framework.Log;
+
 import de.audi.tghu.fwhmi.IDisplayManagerKombiControl;
 import de.esolutions.hmi.widgets.audi.base.Layout;
 
 public final class ClusterLayerController {
 
     /* CarPlay cluster displayables (see dc[80] = {98,101,102,99} in DisplayManagerMIB2High). */
-    private static final int MANEUVER      = 98;    /* maneuver_render (Software) */
-    private static final int BACKING_SPORT = 101;   /* 987 KDK backing, 328x180 */
-    private static final int BACKING_POPUP = 102;   /* 987 KDK backing, 210x153 */
-    private static final int VIDEO         = 99;    /* altscreen_render CarPlay map video */
+    private static final int MANEUVER = 98; /* maneuver_render (Software) */
+    private static final int BACKING_SPORT = 101; /* 987 KDK backing, 328x180 */
+    private static final int BACKING_POPUP = 102; /* 987 KDK backing, 210x153 */
+    private static final int VIDEO = 99; /* altscreen_render CarPlay map video */
     /* Stock CombiMapController/Layout slots.  Names describe the KDK stage, not the skin: the
      * in-tube values themselves differ between LayoutMIB2HighB9 and LayoutMIB2HighB9Sport. */
     private static final int LC_IN_TUBE_X = 58, LC_IN_TUBE_Y = 59;
@@ -60,13 +61,8 @@ public final class ClusterLayerController {
     private static boolean lastStockVisible;
     private static int lastStockOpacity;
     /* Safe fallback used only before stock CombiMapController publishes its live Layout. */
-    private static Geometry lastGeometry = new Geometry(
-        984, 139, 1091, 110,
-        59, 27, 210, 153,
-        0, 0, 328, 180,
-        -476, 0,
-        0, 26,
-        "fallback-sport");
+    private static Geometry lastGeometry =
+            new Geometry(984, 139, 1091, 110, 59, 27, 210, 153, 0, 0, 328, 180, -476, 0, 0, 26, "fallback-sport");
     private static boolean haveLayout;
     private static boolean errorLogged;
     private static String lastAppliedSignature;
@@ -78,19 +74,25 @@ public final class ClusterLayerController {
         void onManeuverViewportChanged();
     }
 
-    public static void setViewportListener(ViewportListener listener) { viewportListener = listener; }
+    public static void setViewportListener(ViewportListener listener) {
+        viewportListener = listener;
+    }
+
     public static void clearViewportListener(ViewportListener listener) {
         if (viewportListener == listener) viewportListener = null;
     }
 
-    /** Source pixels actually visible on VC, in the renderer's 328x181 frame.
-     * Use the same stage selection and crop as applyNow(), without moving the plane. */
+    /**
+     * Source pixels actually visible on VC, in the renderer's 328x181 frame. Use the same stage selection and crop as
+     * applyNow(), without moving the plane.
+     */
     public static int[] maneuverViewport() {
         synchronized (LOCK) {
             boolean popup = haveVcStage ? vcPopup : lastStockPopup;
             Geometry g = lastGeometry;
-            return popup ? new int[]{g.popupCropX, g.popupCropY, g.popupCropW, g.popupCropH}
-                : new int[]{g.inTubeCropX, g.inTubeCropY, g.inTubeCropW, g.inTubeCropH};
+            return popup
+                    ? new int[] {g.popupCropX, g.popupCropY, g.popupCropW, g.popupCropH}
+                    : new int[] {g.inTubeCropX, g.inTubeCropY, g.inTubeCropW, g.inTubeCropH};
         }
     }
 
@@ -104,12 +106,24 @@ public final class ClusterLayerController {
         final int mapX, mapY;
         final String layoutName;
 
-        Geometry(int inTubeX, int inTubeY, int popupX, int popupY,
-                 int popupCropX, int popupCropY, int popupCropW, int popupCropH,
-                 int inTubeCropX, int inTubeCropY, int inTubeCropW, int inTubeCropH,
-                 int smallStageDX, int smallStageDY,
-                 int mapX, int mapY,
-                 String layoutName) {
+        Geometry(
+                int inTubeX,
+                int inTubeY,
+                int popupX,
+                int popupY,
+                int popupCropX,
+                int popupCropY,
+                int popupCropW,
+                int popupCropH,
+                int inTubeCropX,
+                int inTubeCropY,
+                int inTubeCropW,
+                int inTubeCropH,
+                int smallStageDX,
+                int smallStageDY,
+                int mapX,
+                int mapY,
+                String layoutName) {
             this.inTubeX = inTubeX;
             this.inTubeY = inTubeY;
             this.popupX = popupX;
@@ -131,36 +145,44 @@ public final class ClusterLayerController {
 
         boolean sameValues(Geometry other) {
             return other != null
-                && inTubeX == other.inTubeX && inTubeY == other.inTubeY
-                && popupX == other.popupX && popupY == other.popupY
-                && popupCropX == other.popupCropX && popupCropY == other.popupCropY
-                && popupCropW == other.popupCropW && popupCropH == other.popupCropH
-                && inTubeCropX == other.inTubeCropX && inTubeCropY == other.inTubeCropY
-                && inTubeCropW == other.inTubeCropW && inTubeCropH == other.inTubeCropH
-                && smallStageDX == other.smallStageDX && smallStageDY == other.smallStageDY
-                && mapX == other.mapX && mapY == other.mapY;
+                    && inTubeX == other.inTubeX
+                    && inTubeY == other.inTubeY
+                    && popupX == other.popupX
+                    && popupY == other.popupY
+                    && popupCropX == other.popupCropX
+                    && popupCropY == other.popupCropY
+                    && popupCropW == other.popupCropW
+                    && popupCropH == other.popupCropH
+                    && inTubeCropX == other.inTubeCropX
+                    && inTubeCropY == other.inTubeCropY
+                    && inTubeCropW == other.inTubeCropW
+                    && inTubeCropH == other.inTubeCropH
+                    && smallStageDX == other.smallStageDX
+                    && smallStageDY == other.smallStageDY
+                    && mapX == other.mapX
+                    && mapY == other.mapY;
         }
     }
 
     private static Geometry geometryFrom(Layout layout) {
         return new Geometry(
-            layout.getIntegerConstant(LC_IN_TUBE_X),
-            layout.getIntegerConstant(LC_IN_TUBE_Y),
-            layout.getIntegerConstant(LC_POPUP_X),
-            layout.getIntegerConstant(LC_POPUP_Y),
-            layout.getIntegerConstant(LC_POPUP_CROP_X),
-            layout.getIntegerConstant(LC_POPUP_CROP_Y),
-            layout.getIntegerConstant(LC_POPUP_CROP_W),
-            layout.getIntegerConstant(LC_POPUP_CROP_H),
-            layout.getIntegerConstant(LC_IN_TUBE_CROP_X),
-            layout.getIntegerConstant(LC_IN_TUBE_CROP_Y),
-            layout.getIntegerConstant(LC_IN_TUBE_CROP_W),
-            layout.getIntegerConstant(LC_IN_TUBE_CROP_H),
-            layout.getIntegerConstant(LC_SMALL_STAGE_DX),
-            layout.getIntegerConstant(LC_SMALL_STAGE_DY),
-            layout.getIntegerConstant(LC_MAP_X),
-            layout.getIntegerConstant(LC_MAP_Y),
-            layout.getClass().getName());
+                layout.getIntegerConstant(LC_IN_TUBE_X),
+                layout.getIntegerConstant(LC_IN_TUBE_Y),
+                layout.getIntegerConstant(LC_POPUP_X),
+                layout.getIntegerConstant(LC_POPUP_Y),
+                layout.getIntegerConstant(LC_POPUP_CROP_X),
+                layout.getIntegerConstant(LC_POPUP_CROP_Y),
+                layout.getIntegerConstant(LC_POPUP_CROP_W),
+                layout.getIntegerConstant(LC_POPUP_CROP_H),
+                layout.getIntegerConstant(LC_IN_TUBE_CROP_X),
+                layout.getIntegerConstant(LC_IN_TUBE_CROP_Y),
+                layout.getIntegerConstant(LC_IN_TUBE_CROP_W),
+                layout.getIntegerConstant(LC_IN_TUBE_CROP_H),
+                layout.getIntegerConstant(LC_SMALL_STAGE_DX),
+                layout.getIntegerConstant(LC_SMALL_STAGE_DY),
+                layout.getIntegerConstant(LC_MAP_X),
+                layout.getIntegerConstant(LC_MAP_Y),
+                layout.getClass().getName());
     }
 
     /** Seed/cache the exact OEM geometry even before the first KDK model delta. */
@@ -175,8 +197,7 @@ public final class ClusterLayerController {
         }
         boolean changed;
         synchronized (LOCK) {
-            changed = !geometry.sameValues(lastGeometry)
-                || !geometry.layoutName.equals(lastGeometry.layoutName);
+            changed = !geometry.sameValues(lastGeometry) || !geometry.layoutName.equals(lastGeometry.layoutName);
             lastDm = dm;
             lastTerminal = terminal;
             lastGeometry = geometry;
@@ -185,22 +206,53 @@ public final class ClusterLayerController {
         if (changed) {
             ViewportListener listener = viewportListener;
             if (listener != null) {
-                try { listener.onManeuverViewportChanged(); }
-                catch (Throwable t) { Log.w("ClusterLayers", "viewport listener failed: " + t); }
+                try {
+                    listener.onManeuverViewportChanged();
+                } catch (Throwable t) {
+                    Log.w("ClusterLayers", "viewport listener failed: " + t);
+                }
             }
-            Log.i("ClusterLayers", "layout=" + geometry.layoutName
-                + " inTube=(" + geometry.inTubeX + "," + geometry.inTubeY + ") crop=("
-                + geometry.inTubeCropX + "," + geometry.inTubeCropY + ","
-                + geometry.inTubeCropW + "x" + geometry.inTubeCropH + ") popup=("
-                + geometry.popupX + "," + geometry.popupY + ") crop=("
-                + geometry.popupCropX + "," + geometry.popupCropY + ","
-                + geometry.popupCropW + "x" + geometry.popupCropH + ")"
-                + " smallStage=(" + geometry.smallStageDX + "," + geometry.smallStageDY + ")");
+            Log.i(
+                    "ClusterLayers",
+                    "layout="
+                            + geometry.layoutName
+                            + " inTube=("
+                            + geometry.inTubeX
+                            + ","
+                            + geometry.inTubeY
+                            + ") crop=("
+                            + geometry.inTubeCropX
+                            + ","
+                            + geometry.inTubeCropY
+                            + ","
+                            + geometry.inTubeCropW
+                            + "x"
+                            + geometry.inTubeCropH
+                            + ") popup=("
+                            + geometry.popupX
+                            + ","
+                            + geometry.popupY
+                            + ") crop=("
+                            + geometry.popupCropX
+                            + ","
+                            + geometry.popupCropY
+                            + ","
+                            + geometry.popupCropW
+                            + "x"
+                            + geometry.popupCropH
+                            + ")"
+                            + " smallStage=("
+                            + geometry.smallStageDX
+                            + ","
+                            + geometry.smallStageDY
+                            + ")");
         }
     }
 
-    /** Cold-boot fallback before the first stock KDK model update. The first real update replaces
-     * the conservative popup geometry with the authoritative popup/in-tube layout. */
+    /**
+     * Cold-boot fallback before the first stock KDK model update. The first real update replaces the conservative popup
+     * geometry with the authoritative popup/in-tube layout.
+     */
     public static void bind(IDisplayManagerKombiControl dm, int terminal) {
         synchronized (LOCK) {
             if (lastDm != dm) {
@@ -244,16 +296,26 @@ public final class ClusterLayerController {
         if (changed) {
             ViewportListener listener = viewportListener;
             if (listener != null) {
-                try { listener.onManeuverViewportChanged(); }
-                catch (Throwable t) { Log.w("ClusterLayers", "viewport listener failed: " + t); }
+                try {
+                    listener.onManeuverViewportChanged();
+                } catch (Throwable t) {
+                    Log.w("ClusterLayers", "viewport listener failed: " + t);
+                }
             }
         }
     }
 
-    /** Cache stock hints for normal-navigation restoration. CarPlay uses the same VC
-     * visibility/presentation inputs, captured before stock availability can mask them. */
-    public static void apply(IDisplayManagerKombiControl dm, int terminal, Layout layout,
-                             boolean stockVisible, int stockOpacity, boolean inTube) {
+    /**
+     * Cache stock hints for normal-navigation restoration. CarPlay uses the same VC visibility/presentation inputs,
+     * captured before stock availability can mask them.
+     */
+    public static void apply(
+            IDisplayManagerKombiControl dm,
+            int terminal,
+            Layout layout,
+            boolean stockVisible,
+            int stockOpacity,
+            boolean inTube) {
         updateLayout(dm, terminal, layout);
         synchronized (LOCK) {
             lastDm = dm;
@@ -268,7 +330,9 @@ public final class ClusterLayerController {
 
     /** Re-apply the last stock KDK geometry after ScreenModule changes ctx 80/81. */
     public static void reapply() {
-        synchronized (APPLY_LOCK) { reapplySerialized(); }
+        synchronized (APPLY_LOCK) {
+            reapplySerialized();
+        }
     }
 
     private static void reapplySerialized() {
@@ -288,15 +352,14 @@ public final class ClusterLayerController {
         applyNow(dm, terminal, geometry, stockVisible, stockOpacity);
     }
 
-    private static void applyNow(IDisplayManagerKombiControl dm, int terminal, Geometry geometry,
-                                 boolean stockVisible, int stockOpacity) {
+    private static void applyNow(
+            IDisplayManagerKombiControl dm, int terminal, Geometry geometry, boolean stockVisible, int stockOpacity) {
         boolean popup;
         boolean carplayOwnsCluster = com.luka.carplay.core.ScreenModule.isConnected();
         int permittedOpacity;
         synchronized (LOCK) {
             popup = carplayOwnsCluster && haveVcStage ? vcPopup : lastStockPopup;
-            permittedOpacity = haveVcVisibility ? (vcVisible ? 100 : 0)
-                : (stockVisible ? stockOpacity : 0);
+            permittedOpacity = haveVcVisibility ? (vcVisible ? 100 : 0) : (stockVisible ? stockOpacity : 0);
         }
         /* Do NOT apply the layout's small-stage offset (80/81) here.  Stock adds it to the map
          * planes 33/58 only; the KDK panel and its backing have no view-size dependency at all
@@ -311,16 +374,14 @@ public final class ClusterLayerController {
          * ctx 81 is video with no maneuver. Nothing else in the patch touches 99,
          * so without this it keeps its default opacity/position and the cluster
          * shows only the maneuver overlay. */
-        boolean videoActive = carplayOwnsCluster
-            && com.luka.carplay.core.ScreenModule.isAltScreenShown();
+        boolean videoActive = carplayOwnsCluster && com.luka.carplay.core.ScreenModule.isAltScreenShown();
         boolean smallStage = com.luka.carplay.core.ScreenModule.isSmallScreenViewArea();
         int videoX = geometry.mapX + (smallStage ? geometry.smallStageDX : 0);
         int videoY = geometry.mapY + (smallStage ? geometry.smallStageDY : 0);
         logDecision(geometry, popup, carplayOpacity, videoActive, videoX, videoY);
         if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) {
             /* Android Auto: the gal hook reads the layout from a file (no bus peer). */
-            com.luka.carplay.aa.AaClusterView.publish(popup, geometry.layoutName,
-                geometry.smallStageDX, geometry.mapY);
+            com.luka.carplay.aa.AaClusterView.publish(popup, geometry.layoutName, geometry.smallStageDX, geometry.mapY);
         } else {
             sendAltViewArea(videoActive, popup, geometry.smallStageDX != 0);
         }
@@ -338,10 +399,8 @@ public final class ClusterLayerController {
             if (!carplayOwnsCluster) {
                 dm.setOpacity(MANEUVER, terminal, 0);
                 if (stockVisible) {
-                    dm.setOpacity(popup ? BACKING_POPUP : BACKING_SPORT,
-                                  terminal, stockOpacity);
-                    dm.setOpacity(popup ? BACKING_SPORT : BACKING_POPUP,
-                                  terminal, 0);
+                    dm.setOpacity(popup ? BACKING_POPUP : BACKING_SPORT, terminal, stockOpacity);
+                    dm.setOpacity(popup ? BACKING_SPORT : BACKING_POPUP, terminal, 0);
                 } else {
                     dm.setOpacity(BACKING_SPORT, terminal, 0);
                     dm.setOpacity(BACKING_POPUP, terminal, 0);
@@ -379,20 +438,26 @@ public final class ClusterLayerController {
         }
     }
 
-    /** CarPlay cluster video only: tell the hook which VC layout is showing so iOS keeps
-     *  the puck inside the visible map (ViewArea 0 = wide map, 1 = classic small window
-     *  between the dials, 2 = Sport small map left of the rev counter). VC FctID 54 drives
-     *  {@code popup}: large map = wide. A small-stage offset (Sport: -476) shifts plane 99
-     *  in the small map, so that skin needs its own SafeArea. Serialized by APPLY_LOCK;
-     *  re-sent for every new video session. */
+    /**
+     * CarPlay cluster video only: tell the hook which VC layout is showing so iOS keeps the puck inside the visible map
+     * (ViewArea 0 = wide map, 1 = classic small window between the dials, 2 = Sport small map left of the rev counter).
+     * VC FctID 54 drives {@code popup}: large map = wide. A small-stage offset (Sport: -476) shifts plane 99 in the
+     * small map, so that skin needs its own SafeArea. Serialized by APPLY_LOCK; re-sent for every new video session.
+     */
     private static void sendAltViewArea(boolean videoActive, boolean popup, boolean shiftedSmallMap) {
-        if (!videoActive) { lastZoneSent = -1; return; }
+        if (!videoActive) {
+            lastZoneSent = -1;
+            return;
+        }
         int zone = altZone(popup, shiftedSmallMap);
         if (zone == lastZoneSent) return;
         boolean sent = sendAltZone(zone);
         if (sent) lastZoneSent = zone;
-        Log.i("ClusterLayers", "AltScreen view area -> " + altZoneName(zone)
-            + (sent ? "" : " (bus send dropped, retried on the next change)"));
+        Log.i(
+                "ClusterLayers",
+                "AltScreen view area -> "
+                        + altZoneName(zone)
+                        + (sent ? "" : " (bus send dropped, retried on the next change)"));
     }
 
     /** CMD_ALT_ZONE mode: 0=full, 1=sport, 2=classic. */
@@ -405,18 +470,18 @@ public final class ClusterLayerController {
     }
 
     private static boolean sendAltZone(int zone) {
-        return com.luka.carplay.bus.CarplayBus.getInstance().sendBinary(
-            com.luka.carplay.bus.CarplayBus.CMD_ALT_ZONE, new byte[]{(byte) zone, 0, 0});
+        return com.luka.carplay.bus.CarplayBus.getInstance()
+                .sendBinary(com.luka.carplay.bus.CarplayBus.CMD_ALT_ZONE, new byte[] {(byte) zone, 0, 0});
     }
 
-    /** A new CarPlay hook (bus HELLO, once per phone session) starts at the wide view and
-     *  builds the phone's /info about 1.5 s later. Tell it the cockpit's layout now, so /info
-     *  declares that view as initialViewArea and the phone lays out its first cluster frame
-     *  for the visible map, as it does after a VIEW press (issue #68). Until 1.5 the layout
-     *  went out only once video was live, so a classic or Sport cockpit started on the wide
-     *  SafeArea. The hook keeps it for the session; the send at video start repeats it and
-     *  changes nothing. Same stage source as {@link #maneuverViewport()}: the VC's FctID 54,
-     *  which arrives with or without a CarPlay session. */
+    /**
+     * A new CarPlay hook (bus HELLO, once per phone session) starts at the wide view and builds the phone's /info about
+     * 1.5 s later. Tell it the cockpit's layout now, so /info declares that view as initialViewArea and the phone lays
+     * out its first cluster frame for the visible map, as it does after a VIEW press (issue #68). Until 1.5 the layout
+     * went out only once video was live, so a classic or Sport cockpit started on the wide SafeArea. The hook keeps it
+     * for the session; the send at video start repeats it and changes nothing. Same stage source as {@link
+     * #maneuverViewport()}: the VC's FctID 54, which arrives with or without a CarPlay session.
+     */
     public static void sendAltViewAreaToNewHook() {
         synchronized (APPLY_LOCK) {
             boolean popup;
@@ -435,34 +500,65 @@ public final class ClusterLayerController {
             }
             int zone = altZone(popup, geometry.smallStageDX != 0);
             boolean sent = sendAltZone(zone);
-            Log.i("ClusterLayers", "AltScreen view area for the new session (initialViewArea) -> "
-                + altZoneName(zone) + (sent ? "" : " (bus send dropped, sent again at video start)"));
+            Log.i(
+                    "ClusterLayers",
+                    "AltScreen view area for the new session (initialViewArea) -> "
+                            + altZoneName(zone)
+                            + (sent ? "" : " (bus send dropped, sent again at video start)"));
         }
     }
 
-    /** One line per distinct geometry decision — the exact numbers written to the DM.
-     *  Every Classic/Sport/singlescreen bug so far was a guess about which branch ran; this makes
-     *  it readable in /tmp/carplay_java.log instead. Logged only when the tuple changes. */
-    private static void logDecision(Geometry g, boolean popup, int opacity,
-                                    boolean videoActive, int videoX, int videoY) {
+    /**
+     * One line per distinct geometry decision — the exact numbers written to the DM. Every Classic/Sport/singlescreen
+     * bug so far was a guess about which branch ran; this makes it readable in /tmp/carplay_java.log instead. Logged
+     * only when the tuple changes.
+     */
+    private static void logDecision(
+            Geometry g, boolean popup, int opacity, boolean videoActive, int videoX, int videoY) {
         int cropX = popup ? g.popupCropX : g.inTubeCropX;
         int cropY = popup ? g.popupCropY : g.inTubeCropY;
         int cropW = popup ? g.popupCropW : g.inTubeCropW;
         int cropH = popup ? g.popupCropH : g.inTubeCropH;
-        int dstX  = popup ? g.popupX     : g.inTubeX;
-        int dstY  = popup ? g.popupY     : g.inTubeY;
+        int dstX = popup ? g.popupX : g.inTubeX;
+        int dstY = popup ? g.popupY : g.inTubeY;
 
-        String line = "apply " + g.layoutName
-            + " view=" + (com.luka.carplay.core.ScreenModule.isSmallScreenViewArea()
-                          ? "single" : "full")
-            + " stage=" + (popup ? "popup" : "inTube")
-            + " backing=" + (popup ? BACKING_POPUP : BACKING_SPORT)
-            + " opacity=" + opacity
-            + " src=(" + cropX + "," + cropY + " " + cropW + "x" + cropH + ")"
-            + " dst=(" + dstX + "," + dstY + ")"
-            + " smallStageOffset=(" + g.smallStageDX + "," + g.smallStageDY + ") [not applied to KDK]"
-            + " video=" + (videoActive ? "on" : "off")
-            + " videoDst=(" + videoX + "," + videoY + ")";
+        String line =
+                "apply "
+                        + g.layoutName
+                        + " view="
+                        + (com.luka.carplay.core.ScreenModule.isSmallScreenViewArea() ? "single" : "full")
+                        + " stage="
+                        + (popup ? "popup" : "inTube")
+                        + " backing="
+                        + (popup ? BACKING_POPUP : BACKING_SPORT)
+                        + " opacity="
+                        + opacity
+                        + " src=("
+                        + cropX
+                        + ","
+                        + cropY
+                        + " "
+                        + cropW
+                        + "x"
+                        + cropH
+                        + ")"
+                        + " dst=("
+                        + dstX
+                        + ","
+                        + dstY
+                        + ")"
+                        + " smallStageOffset=("
+                        + g.smallStageDX
+                        + ","
+                        + g.smallStageDY
+                        + ") [not applied to KDK]"
+                        + " video="
+                        + (videoActive ? "on" : "off")
+                        + " videoDst=("
+                        + videoX
+                        + ","
+                        + videoY
+                        + ")";
 
         /* Every value that can change the picture is in the line, so comparing the line itself
          * is the dedup key. */
@@ -472,5 +568,4 @@ public final class ClusterLayerController {
         }
         Log.i("ClusterLayers", line);
     }
-
 }

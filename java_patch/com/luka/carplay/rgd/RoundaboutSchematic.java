@@ -1,8 +1,9 @@
 package com.luka.carplay.rgd;
 
-/** Deliberately synthetic presentation of an ordinal, never measured geometry.
- * Both outputs share the HUD's 22.5-degree grid, expressed in half-degrees.
- * Reserve one direction for the entry and one exit AFTER the selected exit. */
+/**
+ * Deliberately synthetic presentation of an ordinal, never measured geometry. Both outputs share the HUD's 22.5-degree
+ * grid, expressed in half-degrees. Reserve one direction for the entry and one exit AFTER the selected exit.
+ */
 final class RoundaboutSchematic {
     final int exitAngle;
     final int[] junctionAngles;
@@ -27,10 +28,12 @@ final class RoundaboutSchematic {
     }
 
     static RoundaboutSchematic create(ManeuverSemantics value, int[] receivedRoads) {
-        if (value.exitNumber < 1 || value.exitNumber > 14 || value.hasAngle()
+        if (value.exitNumber < 1
+                || value.exitNumber > 14
+                || value.hasAngle()
                 || value.junctionType != ManeuverMapper.JUNCTION_ROUNDABOUT
                 || (value.drivingSide != ManeuverMapper.DRIVING_SIDE_LEFT
-                    && value.drivingSide != ManeuverMapper.DRIVING_SIDE_RIGHT)) return null;
+                        && value.drivingSide != ManeuverMapper.DRIVING_SIDE_RIGHT)) return null;
         // Do not mix fictional positions with even partial real geometry.
         if (receivedRoads != null) {
             for (int i = 0; i < receivedRoads.length; i++)

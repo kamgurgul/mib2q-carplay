@@ -9,9 +9,9 @@
 #if ENABLE_LOGGING || ENABLE_STATE_TRACE || ENABLE_ALTSCREEN_PACE_TRACE
 
 /* Maximum tracked dump files for once-only dumps */
-#define MAX_DUMP_FILES 32
-#define MAX_LOG_LINE 1024
-#define LOG_QUEUE_CAPACITY 64
+#define MAX_DUMP_FILES       32
+#define MAX_LOG_LINE         1024
+#define LOG_QUEUE_CAPACITY   64
 #define LOG_SHUTDOWN_WAIT_MS 750
 
 typedef struct {
@@ -40,12 +40,7 @@ static struct {
     /* Tracked dump files */
     char* dumped_files[MAX_DUMP_FILES];
     int dump_count;
-} g_log = {
-    .fd = -1,
-    .initialized = false,
-    .lock_initialized = false,
-    .dump_count = 0
-};
+} g_log = {.fd = -1, .initialized = false, .lock_initialized = false, .dump_count = 0};
 
 /* The log lock is first touched concurrently by the bus connector/writer/timer
  * threads and the cover-art worker after lazy runtime initialisation.  A
@@ -69,23 +64,19 @@ typedef ssize_t (*write_func_t)(int fd, const void* buf, size_t count);
 static write_func_t real_write_fn = NULL;
 
 static ssize_t do_write(int fd, const void* buf, size_t count) {
-    if (!real_write_fn) {
-        real_write_fn = (write_func_t)dlsym(RTLD_NEXT, "write");
-    }
-    if (real_write_fn) {
-        return real_write_fn(fd, buf, count);
-    }
+    if (!real_write_fn) { real_write_fn = (write_func_t)dlsym(RTLD_NEXT, "write"); }
+    if (real_write_fn) { return real_write_fn(fd, buf, count); }
     /* Fallback - should not happen */
     return -1;
 }
 
 static const char* level_str(log_level_t level) {
     switch (level) {
-        case LOG_LEVEL_DEBUG: return "DBG";
-        case LOG_LEVEL_INFO:  return "INF";
-        case LOG_LEVEL_WARN:  return "WRN";
-        case LOG_LEVEL_ERROR: return "ERR";
-        default:              return "???";
+    case LOG_LEVEL_DEBUG: return "DBG";
+    case LOG_LEVEL_INFO: return "INF";
+    case LOG_LEVEL_WARN: return "WRN";
+    case LOG_LEVEL_ERROR: return "ERR";
+    default: return "???";
     }
 }
 
@@ -95,8 +86,7 @@ static void rotate_logs(void) {
     char old_path[256], new_path[256];
 
     /* Remove oldest */
-    snprintf(old_path, sizeof(old_path), "%s.%d",
-             g_log.config.log_path, g_log.config.max_files);
+    snprintf(old_path, sizeof(old_path), "%s.%d", g_log.config.log_path, g_log.config.max_files);
     (void)unlink(old_path);
 
     /* Rotate existing */
@@ -139,8 +129,7 @@ static void* log_writer_main(void* unused) {
         log_entry_t entry;
 
         pthread_mutex_lock(&g_log.lock);
-        while (!g_log.shutdown && g_log.queue_count == 0)
-            pthread_cond_wait(&g_log.cond, &g_log.lock);
+        while (!g_log.shutdown && g_log.queue_count == 0) pthread_cond_wait(&g_log.cond, &g_log.lock);
 #if (ENABLE_STATE_TRACE || ENABLE_ALTSCREEN_PACE_TRACE) && !ENABLE_LOGGING
         /* Trace-only shutdown is itself evidence. Drain already-enqueued
          * terminal records before exiting; log_shutdown still caps the wait,
@@ -160,8 +149,7 @@ static void* log_writer_main(void* unused) {
         pthread_mutex_unlock(&g_log.lock);
 
         if (g_log.fd < 0 && g_log.config.log_path)
-            g_log.fd = open(g_log.config.log_path,
-                            O_WRONLY | O_CREAT | O_APPEND, 0644);
+            g_log.fd = open(g_log.config.log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (g_log.fd >= 0) {
             (void)do_write(g_log.fd, entry.data, entry.len);
             if (g_log.config.flush_immediate) (void)fsync(g_log.fd);
@@ -249,8 +237,7 @@ void log_shutdown(void) {
     g_log.queue_head = g_log.queue_tail = g_log.queue_count = 0;
 #endif
     pthread_cond_broadcast(&g_log.cond);
-    while (g_log.writer_created && g_log.writer_running &&
-           waited_ms < LOG_SHUTDOWN_WAIT_MS) {
+    while (g_log.writer_created && g_log.writer_running && waited_ms < LOG_SHUTDOWN_WAIT_MS) {
         struct timespec deadline;
         int wait_ms = 10;
         clock_gettime(CLOCK_REALTIME, &deadline);
@@ -327,8 +314,7 @@ void log_write(log_level_t level, const char* module, const char* fmt, ...) {
         g_log.initialized = true;
         if (!log_start_writer_locked()) g_log.initialized = false;
     }
-    if (!g_log.initialized || g_log.shutdown ||
-        (g_log.owner_pid != 0 && g_log.owner_pid != (int)getpid())) {
+    if (!g_log.initialized || g_log.shutdown || (g_log.owner_pid != 0 && g_log.owner_pid != (int)getpid())) {
         pthread_mutex_unlock(&g_log.lock);
         return;
     }
@@ -343,21 +329,15 @@ void log_write(log_level_t level, const char* module, const char* fmt, ...) {
         clock_gettime(CLOCK_REALTIME, &ts);
         struct tm tm;
         localtime_r(&ts.tv_sec, &tm);
-        off += snprintf(line + off, sizeof(line) - off,
-                       "%02d:%02d:%02d.%03d ",
-                       tm.tm_hour, tm.tm_min, tm.tm_sec,
-                       (int)(ts.tv_nsec / 1000000));
+        off += snprintf(line + off, sizeof(line) - off, "%02d:%02d:%02d.%03d ", tm.tm_hour, tm.tm_min, tm.tm_sec,
+                        (int)(ts.tv_nsec / 1000000));
     }
 
     /* Level */
-    if (cfg.include_level) {
-        off += snprintf(line + off, sizeof(line) - off, "[%s] ", level_str(level));
-    }
+    if (cfg.include_level) { off += snprintf(line + off, sizeof(line) - off, "[%s] ", level_str(level)); }
 
     /* Module */
-    if (cfg.include_module && module) {
-        off += snprintf(line + off, sizeof(line) - off, "[%s] ", module);
-    }
+    if (cfg.include_module && module) { off += snprintf(line + off, sizeof(line) - off, "[%s] ", module); }
 
     /* snprintf reports the size it wanted, not the bytes it stored. Keep the
      * cursor inside the fixed stack record even if a future caller supplies an
@@ -389,8 +369,7 @@ void log_write(log_level_t level, const char* module, const char* fmt, ...) {
     if (off <= 0) return;
 
     pthread_mutex_lock(&g_log.lock);
-    if (!g_log.initialized || g_log.shutdown || !g_log.writer_created ||
-        g_log.owner_pid != (int)getpid()) {
+    if (!g_log.initialized || g_log.shutdown || !g_log.writer_created || g_log.owner_pid != (int)getpid()) {
         pthread_mutex_unlock(&g_log.lock);
         return;
     }
@@ -412,13 +391,12 @@ void log_write(log_level_t level, const char* module, const char* fmt, ...) {
 bool log_verbose(void) {
     static volatile int verbose = -1;       /* benign race: every caller stores the same value */
     if (verbose < 0)
-        verbose = access("/mnt/app/carplay_verbose", F_OK) == 0
-               || access("/tmp/carplay_verbose", F_OK) == 0;
+        verbose = access("/mnt/app/carplay_verbose", F_OK) == 0 || access("/tmp/carplay_verbose", F_OK) == 0;
     return verbose != 0;
 }
 
-void log_hexdump(log_level_t level, const char* module, const char* prefix,
-                 const uint8_t* data, size_t len, size_t max_bytes) {
+void log_hexdump(log_level_t level, const char* module, const char* prefix, const uint8_t* data, size_t len,
+                 size_t max_bytes) {
     if (!data || len == 0) return;
 
     size_t dump_len = (max_bytes > 0 && len > max_bytes) ? max_bytes : len;
@@ -428,8 +406,7 @@ void log_hexdump(log_level_t level, const char* module, const char* prefix,
 
     if (prefix) {
         int n = snprintf(line + off, sizeof(line) - (size_t)off, "%s ", prefix);
-        if (n > 0) off += (n >= (int)sizeof(line) - off)
-                           ? ((int)sizeof(line) - off - 1) : n;
+        if (n > 0) off += (n >= (int)sizeof(line) - off) ? ((int)sizeof(line) - off - 1) : n;
     }
     if (off < (int)sizeof(line) - 1) {
         int available = (int)sizeof(line) - off;
@@ -444,8 +421,7 @@ void log_hexdump(log_level_t level, const char* module, const char* prefix,
         off += (n >= available) ? (available - 1) : n;
     }
 
-    if (dump_len < len && off < (int)sizeof(line) - 1)
-        (void)snprintf(line + off, sizeof(line) - (size_t)off, "...");
+    if (dump_len < len && off < (int)sizeof(line) - 1) (void)snprintf(line + off, sizeof(line) - (size_t)off, "...");
 
     log_write(level, module, "%s", line);
 }
@@ -482,9 +458,7 @@ hook_result_t log_dump_file_once(const char* path, const uint8_t* data, size_t l
     /* Track this file */
     if (g_log.dump_count < MAX_DUMP_FILES) {
         g_log.dumped_files[g_log.dump_count] = strdup(path);
-        if (g_log.dumped_files[g_log.dump_count]) {
-            g_log.dump_count++;
-        }
+        if (g_log.dumped_files[g_log.dump_count]) { g_log.dump_count++; }
     }
 
     pthread_mutex_unlock(&g_log.lock);

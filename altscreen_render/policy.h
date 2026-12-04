@@ -17,17 +17,16 @@
  * and never closed cleanly is counted in a /tmp record; after ALTR_HW_START_MAX of
  * them hardware waits ALTR_HW_COOLDOWN_MS, after ALTR_HW_ROUNDS_MAX such rounds it
  * stays off for this boot. */
-#define ALTR_HW_START_MAX     3u
-#define ALTR_HW_COOLDOWN_MS   30000u
-#define ALTR_HW_ROUNDS_MAX    2u
+#define ALTR_HW_START_MAX   3u
+#define ALTR_HW_COOLDOWN_MS 30000u
+#define ALTR_HW_ROUNDS_MAX  2u
 
 enum { ALTR_HW_GO = 0, ALTR_HW_DEFER = 1, ALTR_HW_OFF = -1 };
 
 /* Before a hardware start. record = the start record file, off_boot = the file that
  * switches hardware off for this boot (created on ALTR_HW_OFF). ALTR_HW_GO = counted,
  * go ahead; ALTR_HW_DEFER = software until *defer_until; ALTR_HW_OFF = off for this boot. */
-int altr_hw_starts_begin(const char *record, const char *off_boot, uint64_t now_ms,
-                         uint64_t *defer_until);
+int altr_hw_starts_begin(const char *record, const char *off_boot, uint64_t now_ms, uint64_t *defer_until);
 
 /* A picture came out, or the decoder closed cleanly: the start record is dropped. */
 void altr_hw_starts_clear(const char *record);

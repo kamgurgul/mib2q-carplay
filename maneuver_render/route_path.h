@@ -21,11 +21,11 @@ extern "C" {
 #endif
 
 /* Segment types */
-#define RSEG_LINE  0
-#define RSEG_ARC   1
+#define RSEG_LINE 0
+#define RSEG_ARC  1
 
-#define RPATH_MAX_SEGS  48
-#define RPATH_MAX_PTS  (CR_ROUTE_PROGRESS_POINTS - 1)
+#define RPATH_MAX_SEGS            48
+#define RPATH_MAX_PTS             (CR_ROUTE_PROGRESS_POINTS - 1)
 #define RPATH_ANIMATION_EXTENSION 0.5f
 #define RPATH_ARROW_LENGTH_FACTOR 1.3f
 
@@ -72,30 +72,23 @@ typedef struct {
 /* Path building */
 void rpath_clear(route_path_t *p);
 void rpath_add_line(route_path_t *p, float x0, float y0, float x1, float y1);
-void rpath_add_arc(route_path_t *p, float cx, float cy, float radius,
-                   float start_rad, float end_rad);
+void rpath_add_arc(route_path_t *p, float cx, float cy, float radius, float start_rad, float end_rad);
 void rpath_densify(route_path_t *p);
 void rpath_set_arrow(route_path_t *p, float x, float y, float angle_rad);
 
 /* Mesh generation + drawing.
  * t0/t1 = animation window: extrude path from fraction t0 to t1.
  * 0.0 = path start, 1.0 = path end. */
-void rpath_extrude(const route_path_t *p, route_mesh_t *m,
-                   float width, float base_y, float top_y,
-                   float t0, float t1);
-void rpath_extrude_partial(const route_path_t *p, route_mesh_t *m,
-                           float width, float base_y, float top_y,
-                           float t0, float t1,
-                           int cap_start, int cap_end, int tip_end);
-void rpath_draw(const route_mesh_t *m,
-                float r, float g, float b, float a);
+void rpath_extrude(const route_path_t *p, route_mesh_t *m, float width, float base_y, float top_y, float t0, float t1);
+void rpath_extrude_partial(const route_path_t *p, route_mesh_t *m, float width, float base_y, float top_y, float t0,
+                           float t1, int cap_start, int cap_end, int tip_end);
+void rpath_draw(const route_mesh_t *m, float r, float g, float b, float a);
 
 /* Append segments from src to dst, applying 2D rigid transform:
  * rotated by (cos_r, sin_r) then translated by (tx, ty).
  * rot_rad is the rotation angle for adjusting arc start/end. */
-void rpath_xform_append(route_path_t *dst, const route_path_t *src,
-                         float tx, float ty, float cos_r, float sin_r,
-                         float rot_rad);
+void rpath_xform_append(route_path_t *dst, const route_path_t *src, float tx, float ty, float cos_r, float sin_r,
+                        float rot_rad);
 
 /* Height ramp restart: set the distance where the second maneuver starts
  * on a combined path.  Each maneuver gets its own independent ramp.

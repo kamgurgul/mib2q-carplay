@@ -21,8 +21,7 @@ static inline void cr_decode_maneuver(const cr_cmd_t *cmd, maneuver_state_t *out
     out->direction = CR_MAN_DIRECTION(p);
     out->exit_angle = CR_MAN_EXIT_ANGLE(p) * scale;
     out->driving_side = CR_MAN_DRIVING_SIDE(p) == 1 ? 1 : 0;
-    out->bap_geometry = (cmd->flags & MAN_FLAG_BAP_GEOMETRY) != 0
-        && !(cmd->flags & MAN_FLAG_SNAP_TO_ROAD);
+    out->bap_geometry = (cmd->flags & MAN_FLAG_BAP_GEOMETRY) != 0 && !(cmd->flags & MAN_FLAG_SNAP_TO_ROAD);
     count = CR_MAN_JUNC_COUNT(p);
     if (count > MAX_JUNCTION_ANGLES) count = MAX_JUNCTION_ANGLES;
     out->junction_angle_count = count;

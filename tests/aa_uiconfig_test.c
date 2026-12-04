@@ -16,18 +16,17 @@
 #include <assert.h>
 #include <stdio.h>
 
-void aa_log(const char *fmt, ...) { (void)fmt; }
+void aa_log(const char *fmt, ...) {
+    (void)fmt;
+}
 static int daynight;          /* aa_cluster.daynight present */
 static int legacy;            /* aa_cluster.uiconfig_legacy present */
 static int turncard_off;      /* aa_cluster.turncard_off present */
 static int rgd_off, rgd_off_tmp;   /* /mnt/app/carplay_rgd.disabled, /tmp/carplay_rgd.disabled */
-int aa_marker(const char *path)
-{
-    return (daynight && !strcmp(path, AA_MARKER_DAYNIGHT))
-        || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY))
-        || (turncard_off && !strcmp(path, AA_MARKER_TURNCARD_OFF))
-        || (rgd_off && !strcmp(path, AA_MARKER_RGD_OFF))
-        || (rgd_off_tmp && !strcmp(path, AA_MARKER_RGD_OFF_TMP));
+int aa_marker(const char *path) {
+    return (daynight && !strcmp(path, AA_MARKER_DAYNIGHT)) || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
+           (turncard_off && !strcmp(path, AA_MARKER_TURNCARD_OFF)) || (rgd_off && !strcmp(path, AA_MARKER_RGD_OFF)) ||
+           (rgd_off_tmp && !strcmp(path, AA_MARKER_RGD_OFF_TMP));
 }
 
 #define V2(v) (unsigned char)(0x80 | ((v) & 0x7f)), (unsigned char)((v) >> 7)
@@ -35,31 +34,40 @@ int aa_marker(const char *path)
 /* The receiver's operator new, found by heap_copy through dlsym like on the car. */
 static unsigned char new_buf[128];
 static unsigned new_len;
-void *_Znwj(unsigned n) { assert(n <= sizeof(new_buf)); new_len = n; return new_buf; }
+void *_Znwj(unsigned n) {
+    assert(n <= sizeof(new_buf));
+    new_len = n;
+    return new_buf;
+}
 
 /* Independent encoder for the expected bytes. */
-static unsigned enc_varint(unsigned char *b, unsigned v)
-{
+static unsigned enc_varint(unsigned char *b, unsigned v) {
     unsigned n = 0;
-    while (v >= 0x80u) { b[n++] = (unsigned char)(v | 0x80u); v >>= 7; }
+    while (v >= 0x80u) {
+        b[n++] = (unsigned char)(v | 0x80u);
+        v >>= 7;
+    }
     b[n++] = (unsigned char)v;
     return n;
 }
-static unsigned enc_insets(unsigned char *o, unsigned char tag, unsigned t, unsigned bo, unsigned l, unsigned r)
-{
+static unsigned enc_insets(unsigned char *o, unsigned char tag, unsigned t, unsigned bo, unsigned l, unsigned r) {
     unsigned char in[20];
     unsigned ni = 0;
-    in[ni++] = 0x08; ni += enc_varint(in + ni, t);
-    in[ni++] = 0x10; ni += enc_varint(in + ni, bo);
-    in[ni++] = 0x18; ni += enc_varint(in + ni, l);
-    in[ni++] = 0x20; ni += enc_varint(in + ni, r);
-    o[0] = tag; o[1] = (unsigned char)ni;
+    in[ni++] = 0x08;
+    ni += enc_varint(in + ni, t);
+    in[ni++] = 0x10;
+    ni += enc_varint(in + ni, bo);
+    in[ni++] = 0x18;
+    ni += enc_varint(in + ni, l);
+    in[ni++] = 0x20;
+    ni += enc_varint(in + ni, r);
+    o[0] = tag;
+    o[1] = (unsigned char)ni;
     memcpy(o + 2, in, ni);
     return ni + 2;
 }
 /* Expected UiConfig body for viewport insets t/b/l/r. */
-static unsigned want_body(unsigned char *o, int old, unsigned t, unsigned b, unsigned l, unsigned r, unsigned theme)
-{
+static unsigned want_body(unsigned char *o, int old, unsigned t, unsigned b, unsigned l, unsigned r, unsigned theme) {
     unsigned n = 0;
     if (old) {
         n += enc_insets(o + n, 0x12, t + 270, b + 270, l + 240, r + 240);
@@ -68,8 +76,12 @@ static unsigned want_body(unsigned char *o, int old, unsigned t, unsigned b, uns
         n += enc_insets(o + n, 0x12, t, b, l, r);
         n += enc_insets(o + n, 0x1a, t, b, l, r);
     }
-    o[n++] = 0x20; o[n++] = (unsigned char)theme;
-    if (conn_turncard) { o[n++] = 0x28; o[n++] = 5; }   /* field 5: the car draws the turn card */
+    o[n++] = 0x20;
+    o[n++] = (unsigned char)theme;
+    if (conn_turncard) {
+        o[n++] = 0x28;
+        o[n++] = 5;
+    }   /* field 5: the car draws the turn card */
     return n;
 }
 
@@ -77,8 +89,7 @@ static unsigned want_body(unsigned char *o, int old, unsigned t, unsigned b, uns
 static int queued;
 static unsigned char queued_msg[96];
 static unsigned queued_len, queued_channel;
-void _ZN13MessageRouter13queueOutgoingEhPvj(void *router, unsigned char channel, void *data, unsigned len)
-{
+void _ZN13MessageRouter13queueOutgoingEhPvj(void *router, unsigned char channel, void *data, unsigned len) {
     (void)router;
     queued++;
     queued_channel = channel;
@@ -86,8 +97,7 @@ void _ZN13MessageRouter13queueOutgoingEhPvj(void *router, unsigned char channel,
     memcpy(queued_msg, data, queued_len);
 }
 
-static void put(const char *path, const char *text)
-{
+static void put(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
     assert(f);
     fputs(text, f);
@@ -96,8 +106,7 @@ static void put(const char *path, const char *text)
 
 /* 0x8009 for a view = header + the UiConfig for viewport insets t/b/l/r, dark theme, in the
  * encoding the session connected with (conn_legacy). */
-static void check_view(int view, unsigned t, unsigned b, unsigned l, unsigned r)
-{
+static void check_view(int view, unsigned t, unsigned b, unsigned l, unsigned r) {
     unsigned char p[96], want[64];
     unsigned wn = want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK);
     unsigned n = aa_relayout_message(p, sizeof(p), view, UI_THEME_DARK);
@@ -105,34 +114,30 @@ static void check_view(int view, unsigned t, unsigned b, unsigned l, unsigned r)
     assert(p[0] == 0x80 && p[1] == 0x09 && p[2] == 0x0a && p[3] == wn);   /* 0x8009, field 1 = UiConfig */
     assert(!memcmp(p + 4, want, wn));
 }
-static int queued_is(unsigned t, unsigned b, unsigned l, unsigned r)
-{
+static int queued_is(unsigned t, unsigned b, unsigned l, unsigned r) {
     unsigned char want[64];
     unsigned wn = want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK);
     return queued_len == 4 + wn && !memcmp(queued_msg + 4, want, wn);
 }
 
-int main(void)
-{
+int main(void) {
     /* The exact wire bytes of the B9 full view, pinned: margins (field 1) 270 270 240 240 around
      * the viewport, then the preset 97 176 350 370 relative to it as content (field 2) and
      * stable (field 3) insets, then the dark theme (field 4). */
-    static const unsigned char full_wire[] = {
-        0x80, 0x09, 0x0a, 42,
-        0x0a, 12, 0x08, V2(270), 0x10, V2(270), 0x18, V2(240), 0x20, V2(240),
-        0x12, 11, 0x08, 97, 0x10, V2(176), 0x18, V2(350), 0x20, V2(370),
-        0x1a, 11, 0x08, 97, 0x10, V2(176), 0x18, V2(350), 0x20, V2(370),
-        0x20, 2 };
+    static const unsigned char full_wire[] = {0x80, 0x09,    0x0a, 42,      0x0a, 12, 0x08, V2(270), 0x10, V2(270),
+                                              0x18, V2(240), 0x20, V2(240), 0x12, 11, 0x08, 97,      0x10, V2(176),
+                                              0x18, V2(350), 0x20, V2(370), 0x1a, 11, 0x08, 97,      0x10, V2(176),
+                                              0x18, V2(350), 0x20, V2(370), 0x20, 2};
     unsigned char p[96];
 
     /* Presets are valid before any connect-time UiConfig ran. */
-    assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire)
-        && !memcmp(p, full_wire, sizeof(full_wire)));
+    assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire) &&
+           !memcmp(p, full_wire, sizeof(full_wire)));
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
     check_view(2, 78, 176, 484, 394);
-    assert(aa_relayout_message(p, sizeof(p), 3, UI_THEME_DARK) == 0
-        && aa_relayout_message(p, sizeof(p), -1, UI_THEME_DARK) == 0);
+    assert(aa_relayout_message(p, sizeof(p), 3, UI_THEME_DARK) == 0 &&
+           aa_relayout_message(p, sizeof(p), -1, UI_THEME_DARK) == 0);
     assert(aa_relayout_message(p, 10, 0, UI_THEME_DARK) == 0);      /* no room: nothing */
     assert(aa_relayout_message(p, sizeof(full_wire) - 1, 0, UI_THEME_DARK) == 0);   /* never truncated */
 
@@ -145,12 +150,11 @@ int main(void)
     /* aa_cluster.uiconfig_legacy: the 1.4 bytes, only content insets in frame coordinates. */
     {
         static const unsigned char legacy_full[] = {
-            0x80, 0x09, 0x0a, 16,
-            0x12, 12, 0x08, V2(97 + 270), 0x10, V2(176 + 270), 0x18, V2(350 + 240), 0x20, V2(370 + 240),
-            0x20, 2 };
+            0x80,          0x09, 0x0a,          16,   0x12,          12,   0x08, V2(97 + 270), 0x10,
+            V2(176 + 270), 0x18, V2(350 + 240), 0x20, V2(370 + 240), 0x20, 2};
         conn_legacy = 1;
-        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(legacy_full)
-            && !memcmp(p, legacy_full, sizeof(legacy_full)));
+        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(legacy_full) &&
+               !memcmp(p, legacy_full, sizeof(legacy_full)));
         check_view(2, 78, 176, 484, 394);
         conn_legacy = 0;
     }
@@ -158,12 +162,16 @@ int main(void)
     /* Day/night record from Java (fixed 6 bytes), honoured only with the opt-in marker. */
     unlink(AA_THEME_PATH);
     daynight = 0;
-    put(AA_THEME_PATH, "day  \n");    assert(aa_theme_state() == UI_THEME_DARK);   /* no marker */
+    put(AA_THEME_PATH, "day  \n");
+    assert(aa_theme_state() == UI_THEME_DARK);   /* no marker */
     daynight = 1;
     assert(aa_theme_state() == UI_THEME_LIGHT);
-    put(AA_THEME_PATH, "night\n");    assert(aa_theme_state() == UI_THEME_DARK);
-    put(AA_THEME_PATH, "da");         assert(aa_theme_state() == UI_THEME_DARK);   /* mid-write */
-    unlink(AA_THEME_PATH);            assert(aa_theme_state() == UI_THEME_DARK);   /* no record */
+    put(AA_THEME_PATH, "night\n");
+    assert(aa_theme_state() == UI_THEME_DARK);
+    put(AA_THEME_PATH, "da");
+    assert(aa_theme_state() == UI_THEME_DARK);   /* mid-write */
+    unlink(AA_THEME_PATH);
+    assert(aa_theme_state() == UI_THEME_DARK);   /* no record */
     daynight = 0;
 
     /* View record from Java; missing or garbled = unknown. The 8-byte record of a jar before
@@ -172,10 +180,14 @@ int main(void)
         int dx = 0, y = 0;
         unlink(AA_VIEW_PATH);
         assert(aa_view_state() == -1);
-        put(AA_VIEW_PATH, "full   \n");  assert(aa_view_state() == 0);
-        put(AA_VIEW_PATH, "classic\n");  assert(aa_view_state() == 1);
-        put(AA_VIEW_PATH, "sport  \n");  assert(view_read(&dx, &y) == 2 && dx == -476 && y == 26);
-        put(AA_VIEW_PATH, "spo");        assert(aa_view_state() == -1);
+        put(AA_VIEW_PATH, "full   \n");
+        assert(aa_view_state() == 0);
+        put(AA_VIEW_PATH, "classic\n");
+        assert(aa_view_state() == 1);
+        put(AA_VIEW_PATH, "sport  \n");
+        assert(view_read(&dx, &y) == 2 && dx == -476 && y == 26);
+        put(AA_VIEW_PATH, "spo");
+        assert(aa_view_state() == -1);
         /* 22 bytes, as AaClusterView.record writes them (tests/AaRouteStateTest.java). */
         put(AA_VIEW_PATH, "sport     -460     18\n");
         assert(view_read(&dx, &y) == 2 && dx == -460 && y == 18);
@@ -192,17 +204,22 @@ int main(void)
     /* The presets follow the layout; geo_dx / geo_y are what a connect or a view change read.
      * Q7 / Q7Sport: map origin row 18 (B9 26) = every window 8 rows lower in the viewport;
      * Sport small stage -460 (B9Sport -476) = the Sport window 16 px further left. */
-    geo_dx = -460; geo_y = 18;
+    geo_dx = -460;
+    geo_y = 18;
     check_view(0, 105, 168, 350, 370);
     check_view(2, 86, 168, 468, 410);
-    geo_dx = 0; geo_y = 26;                    /* B9 classic skin: no Sport shift to apply */
+    geo_dx = 0;
+    geo_y = 26;                    /* B9 classic skin: no Sport shift to apply */
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
-    geo_dx = -476; geo_y = 300;                /* would push an inset below 0: that axis stays */
+    geo_dx = -476;
+    geo_y = 300;                /* would push an inset below 0: that axis stays */
     check_view(2, 78, 176, 484, 394);
-    geo_dx = 1000; geo_y = 26;
+    geo_dx = 1000;
+    geo_y = 26;
     check_view(2, 78, 176, 484, 394);
-    geo_dx = -476; geo_y = 26;
+    geo_dx = -476;
+    geo_y = 26;
 
     /* Connect: the VideoConfiguration gets field 11 = UiConfig in its unknown-fields string
      * (a heap string from the receiver's operator new), in the encoding the marker picks. */
@@ -214,15 +231,14 @@ int main(void)
         apply(vconf, "test");
         wn = want_body(want, 0, 97, 176, 350, 370, UI_THEME_DARK);
         assert(!conn_legacy && rd(vconf, 0x18) == 2 + wn && rd(vconf, 0x1c) == 2 + wn);
-        assert(new_len == 2 + wn + 1 && new_buf[0] == 0x5a && new_buf[1] == wn
-            && !memcmp(new_buf + 2, want, wn));
+        assert(new_len == 2 + wn + 1 && new_buf[0] == 0x5a && new_buf[1] == wn && !memcmp(new_buf + 2, want, wn));
         memset(vconf, 0, sizeof(vconf));
         wr(vconf, 0x28, AA_CODEC_RES_1080P);
         legacy = 1;
         apply(vconf, "test");
         wn = want_body(want, 1, 97, 176, 350, 370, UI_THEME_DARK);
-        assert(conn_legacy && rd(vconf, 0x18) == 2 + wn && new_buf[0] == 0x5a && new_buf[1] == wn
-            && !memcmp(new_buf + 2, want, wn));
+        assert(conn_legacy && rd(vconf, 0x18) == 2 + wn && new_buf[0] == 0x5a && new_buf[1] == wn &&
+               !memcmp(new_buf + 2, want, wn));
         check_view(0, 97, 176, 350, 370);     /* the session's view changes keep its encoding */
         legacy = 0;
         memset(vconf, 0, sizeof(vconf));
@@ -238,26 +254,27 @@ int main(void)
      * The connect block above already ran with it (want_body follows conn_turncard). */
     {
         /* The B9 full view with the flag, pinned: the bytes above plus 0x28 5. */
-        static const unsigned char card_wire[] = {
-            0x80, 0x09, 0x0a, 44,
-            0x0a, 12, 0x08, V2(270), 0x10, V2(270), 0x18, V2(240), 0x20, V2(240),
-            0x12, 11, 0x08, 97, 0x10, V2(176), 0x18, V2(350), 0x20, V2(370),
-            0x1a, 11, 0x08, 97, 0x10, V2(176), 0x18, V2(350), 0x20, V2(370),
-            0x20, 2, 0x28, 5 };
+        static const unsigned char card_wire[] = {0x80, 0x09,    0x0a, 44,      0x0a, 12, 0x08, V2(270), 0x10, V2(270),
+                                                  0x18, V2(240), 0x20, V2(240), 0x12, 11, 0x08, 97,      0x10, V2(176),
+                                                  0x18, V2(350), 0x20, V2(370), 0x1a, 11, 0x08, 97,      0x10, V2(176),
+                                                  0x18, V2(350), 0x20, V2(370), 0x20, 2,  0x28, 5};
         static const unsigned char card_legacy[] = {
-            0x80, 0x09, 0x0a, 18,
-            0x12, 12, 0x08, V2(97 + 270), 0x10, V2(176 + 270), 0x18, V2(350 + 240), 0x20, V2(370 + 240),
-            0x20, 2, 0x28, 5 };
+            0x80,          0x09, 0x0a,          18,   0x12,          12,   0x08, V2(97 + 270), 0x10,
+            V2(176 + 270), 0x18, V2(350 + 240), 0x20, V2(370 + 240), 0x20, 2,    0x28,         5};
         unsigned char vconf[0x40];
         int i;
         assert(conn_turncard);                              /* the connect above, no markers */
         assert(aa_turncard_state());                        /* default: only the car's arrow */
-        rgd_off = 1;      assert(!aa_turncard_state());     /* route guidance off: no card on the car */
-        rgd_off = 0; rgd_off_tmp = 1;
+        rgd_off = 1;
+        assert(!aa_turncard_state());     /* route guidance off: no card on the car */
+        rgd_off = 0;
+        rgd_off_tmp = 1;
         assert(!aa_turncard_state());                       /* off for this boot only */
         rgd_off_tmp = 0;
-        turncard_off = 1; assert(!aa_turncard_state());     /* opt-out: the phone keeps its card */
-        turncard_off = 0; assert(aa_turncard_state());
+        turncard_off = 1;
+        assert(!aa_turncard_state());     /* opt-out: the phone keeps its card */
+        turncard_off = 0;
+        assert(aa_turncard_state());
 
         for (i = 0; i < 2; i++) {                           /* viewport, then legacy encoding */
             const unsigned char *want = i ? card_legacy : card_wire;
@@ -278,15 +295,16 @@ int main(void)
         /* Opt-out set (or route guidance off) while connected: the session keeps its value;
          * the next connect drops the field. */
         turncard_off = 1;
-        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(card_legacy)
-            && !memcmp(p, card_legacy, sizeof(card_legacy)));
+        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(card_legacy) &&
+               !memcmp(p, card_legacy, sizeof(card_legacy)));
         memset(vconf, 0, sizeof(vconf));
         wr(vconf, 0x28, AA_CODEC_RES_1080P);
         apply(vconf, "test");
         assert(!conn_turncard && !conn_legacy);
-        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire)
-            && !memcmp(p, full_wire, sizeof(full_wire)));
-        turncard_off = 0; rgd_off = 1;                      /* no opt-out, route guidance off */
+        assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire) &&
+               !memcmp(p, full_wire, sizeof(full_wire)));
+        turncard_off = 0;
+        rgd_off = 1;                      /* no opt-out, route guidance off */
         memset(vconf, 0, sizeof(vconf));
         wr(vconf, 0x28, AA_CODEC_RES_1080P);
         apply(vconf, "test");
@@ -297,13 +315,19 @@ int main(void)
     /* Density: default 125 (1:1 physical size on the 125 PPI panel); file 80..400. */
     unlink(AA_FILE_DPI);
     assert(aa_dpi() == 125);
-    put(AA_FILE_DPI, "140\n");       assert(aa_dpi() == 140);
-    put(AA_FILE_DPI, "999\n");       assert(aa_dpi() == 125);
+    put(AA_FILE_DPI, "140\n");
+    assert(aa_dpi() == 140);
+    put(AA_FILE_DPI, "999\n");
+    assert(aa_dpi() == 125);
     /* Frame rate: 30 unless the shared file says exactly 60 (Android Auto knows only these). */
-    unlink(AA_FILE_FPS);             assert(aa_fps() == 30);
-    put(AA_FILE_FPS, "60\n");        assert(aa_fps() == 60);
-    put(AA_FILE_FPS, "24\n");        assert(aa_fps() == 30);
-    put(AA_FILE_FPS, "junk\n");      assert(aa_fps() == 30);
+    unlink(AA_FILE_FPS);
+    assert(aa_fps() == 30);
+    put(AA_FILE_FPS, "60\n");
+    assert(aa_fps() == 60);
+    put(AA_FILE_FPS, "24\n");
+    assert(aa_fps() == 30);
+    put(AA_FILE_FPS, "junk\n");
+    assert(aa_fps() == 30);
     unlink(AA_FILE_FPS);
 
     /* Insets override: 12 numbers in viewport pixels, otherwise the presets stay. They are
@@ -311,9 +335,11 @@ int main(void)
     put(AA_FILE_INSETS, "10 20 30 40  11 21 31 41  12 22 32 42\n");
     load_insets();
     check_view(2, 12, 22, 32, 42);
-    geo_dx = -460; geo_y = 18;
+    geo_dx = -460;
+    geo_y = 18;
     check_view(2, 12, 22, 32, 42);
-    geo_dx = -476; geo_y = 26;
+    geo_dx = -476;
+    geo_y = 26;
     put(AA_FILE_INSETS, "10 20 30\n");                   /* too few: defaults back */
     load_insets();
     check_view(0, 97, 176, 350, 370);
@@ -396,10 +422,14 @@ int main(void)
         assert(queued == 4);
         unlink(AA_FILE_INSETS);
         load_insets();
-        geo_dx = -476; geo_y = 26;
+        geo_dx = -476;
+        geo_y = 26;
     }
     unlink(AA_VIEW_PATH);
 
-    printf("aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect UiConfig, view record with layout geometry (Q7, #53), density, frame rate, insets file, day/night theme, no mid-session theme change (#19), turn-card flag with route guidance, opt-out, at connect only (#56) PASS\n");
+    printf(
+        "aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect "
+        "UiConfig, view record with layout geometry (Q7, #53), density, frame rate, insets file, day/night theme, no "
+        "mid-session theme change (#19), turn-card flag with route guidance, opt-out, at connect only (#56) PASS\n");
     return 0;
 }

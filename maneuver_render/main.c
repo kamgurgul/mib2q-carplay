@@ -27,8 +27,8 @@
 
 #include "platform.h"
 
-#define TARGET_FPS     30
-#define FRAME_TIME_NS  (1000000000L / TARGET_FPS)
+#define TARGET_FPS    30
+#define FRAME_TIME_NS (1000000000L / TARGET_FPS)
 #include "gl_compat.h"
 #include "render.h"
 #include "arrow_progress.h"
@@ -40,14 +40,12 @@
 #include "lane_guidance.h"
 #include "lane_panel.h"
 
-#define WINDOW_W CR_DEFAULT_WIDTH
-#define WINDOW_H CR_DEFAULT_HEIGHT
+#define WINDOW_W                   CR_DEFAULT_WIDTH
+#define WINDOW_H                   CR_DEFAULT_HEIGHT
 #define FLAG_ATLAS_LOCAL_PATH      "./flag_atlas.rgba"
 #define FLAG_ATLAS_PRODUCTION_PATH "/mnt/app/root/hooks/flag_atlas.rgba"
 
-static int timespec_elapsed_at_least(const struct timespec *now,
-                                     const struct timespec *last,
-                                     long seconds,
+static int timespec_elapsed_at_least(const struct timespec *now, const struct timespec *last, long seconds,
                                      long nanoseconds) {
     long ds;
     long dns;
@@ -70,22 +68,18 @@ static int timespec_elapsed_at_least(const struct timespec *now,
  * SLIDING_IN: commit next->current, slide 0->1
  * ================================================================ */
 
-typedef enum {
-    ENGINE_IDLE,
-    ENGINE_PUSHING,
-    ENGINE_SLIDING_IN
-} engine_phase_t;
+typedef enum { ENGINE_IDLE, ENGINE_PUSHING, ENGINE_SLIDING_IN } engine_phase_t;
 
 typedef struct {
     maneuver_state_t current;
     maneuver_state_t next;
     maneuver_state_t pending;
     cr_scene_t *current_scene, *next_scene;
-    int              has_current;   /* invariant: 1 after clear_maneuver() initializes FOLLOW_STREET */
-    int              has_next;
-    int              has_pending;   /* queued during PUSHING */
-    engine_phase_t   phase;
-    int              dirty;
+    int has_current;   /* invariant: 1 after clear_maneuver() initializes FOLLOW_STREET */
+    int has_next;
+    int has_pending;   /* queued during PUSHING */
+    engine_phase_t phase;
+    int dirty;
 } cr_engine_t;
 
 static cr_engine_t g_engine;
@@ -95,43 +89,53 @@ static cr_lane_decoder_t g_lane_decoder;
 static cr_lane_panel_t *g_lane_panel;
 
 static cr_scene_t *engine_scene(const maneuver_state_t *m) {
-    if(m==&g_engine.current)return g_engine.current_scene;
-    if(m==&g_engine.next)return g_engine.next_scene;
+    if (m == &g_engine.current) return g_engine.current_scene;
+    if (m == &g_engine.next) return g_engine.next_scene;
     return NULL;
 }
-static int scene_handles(void *ctx,const maneuver_state_t *m) {
-    cr_scene_t *s=engine_scene(m);(void)ctx;
+static int scene_handles(void *ctx, const maneuver_state_t *m) {
+    cr_scene_t *s = engine_scene(m);
+    (void)ctx;
     return s && cr_scene_route(s) && !cr_scene_is_native(s);
 }
-static void scene_route(void *ctx,const maneuver_state_t *m,route_path_t *out) {
-    const route_path_t *p=cr_scene_route(engine_scene(m));(void)ctx;
-    if(p)*out=*p;else memset(out,0,sizeof(*out));
+static void scene_route(void *ctx, const maneuver_state_t *m, route_path_t *out) {
+    const route_path_t *p = cr_scene_route(engine_scene(m));
+    (void)ctx;
+    if (p)
+        *out = *p;
+    else
+        memset(out, 0, sizeof(*out));
 }
-static float scene_elevation(void *ctx,const maneuver_state_t *m) {
-    const cr_scene_info_t *info=cr_scene_info(engine_scene(m));(void)ctx;
-    return info?info->route_elevation:0;
+static float scene_elevation(void *ctx, const maneuver_state_t *m) {
+    const cr_scene_info_t *info = cr_scene_info(engine_scene(m));
+    (void)ctx;
+    return info ? info->route_elevation : 0;
 }
-static void scene_paint(void *ctx,const maneuver_state_t *m,float x,float y,float c,float s) {
-    (void)ctx;cr_scene_paint(engine_scene(m),x,y,c,s);
+static void scene_paint(void *ctx, const maneuver_state_t *m, float x, float y, float c, float s) {
+    (void)ctx;
+    cr_scene_paint(engine_scene(m), x, y, c, s);
 }
-static void prepare_engine_scene(cr_scene_t *scene,const maneuver_state_t *m) {
-    if(!scene)return;
-    cr_scene_input_t in;cr_scene_view_t view;
-    memset(&in,0,sizeof(in));in.maneuver=*m;
+static void prepare_engine_scene(cr_scene_t *scene, const maneuver_state_t *m) {
+    if (!scene) return;
+    cr_scene_input_t in;
+    cr_scene_view_t view;
+    memset(&in, 0, sizeof(in));
+    in.maneuver = *m;
     /* The canonical small composition paints the entire source in both stages. */
-    view.compact=1;render_get_layout_matrix(view.projection);
-    unsigned before=cr_scene_info(scene)->builds;
-    if(!cr_scene_prepare(scene,&in,&view)) {
-        fprintf(stderr,"scene: invalid input; ordinary maneuver fallback\n");return;
+    view.compact = 1;
+    render_get_layout_matrix(view.projection);
+    unsigned before = cr_scene_info(scene)->builds;
+    if (!cr_scene_prepare(scene, &in, &view)) {
+        fprintf(stderr, "scene: invalid input; ordinary maneuver fallback\n");
+        return;
     }
-    const cr_scene_info_t *info=cr_scene_info(scene);
-    if(info->builds!=before)
-        fprintf(stderr,"scene: kind=%d fallback=%d commands=%u\n",
-            info->kind,info->fallback,info->command_count);
+    const cr_scene_info_t *info = cr_scene_info(scene);
+    if (info->builds != before)
+        fprintf(stderr, "scene: kind=%d fallback=%d commands=%u\n", info->kind, info->fallback, info->command_count);
 }
 static void prepare_engine_scenes(void) {
-    prepare_engine_scene(g_engine.current_scene,&g_engine.current);
-    if(g_engine.has_next)prepare_engine_scene(g_engine.next_scene,&g_engine.next);
+    prepare_engine_scene(g_engine.current_scene, &g_engine.current);
+    if (g_engine.has_next) prepare_engine_scene(g_engine.next_scene, &g_engine.next);
 }
 
 /* eglSwapBuffers on the old Adreno/WFD stack has no timeout. A wedged process
@@ -142,11 +146,23 @@ static void prepare_engine_scenes(void) {
 /* A breadcrumb is only read on timeout.  No per-frame logging or graphics
  * calls from the watchdog: a blocked EGL/Screen client may hold libc locks. */
 typedef enum {
-    WATCH_STARTUP, WATCH_POLL, WATCH_COMMANDS, WATCH_ENGINE, WATCH_LANE_UPDATE,
-    WATCH_LANE_FRAMING, WATCH_PREPARE, WATCH_BEGIN_FRAME,
-    WATCH_SCENE_DRAW, WATCH_LANE_DRAW, WATCH_END_FRAME,
-    WATCH_SCREENSHOT, WATCH_SWAP, WATCH_WINDOW_PROBE,
-    WATCH_HEARTBEAT, WATCH_SLEEP, WATCH_IDLE
+    WATCH_STARTUP,
+    WATCH_POLL,
+    WATCH_COMMANDS,
+    WATCH_ENGINE,
+    WATCH_LANE_UPDATE,
+    WATCH_LANE_FRAMING,
+    WATCH_PREPARE,
+    WATCH_BEGIN_FRAME,
+    WATCH_SCENE_DRAW,
+    WATCH_LANE_DRAW,
+    WATCH_END_FRAME,
+    WATCH_SCREENSHOT,
+    WATCH_SWAP,
+    WATCH_WINDOW_PROBE,
+    WATCH_HEARTBEAT,
+    WATCH_SLEEP,
+    WATCH_IDLE
 } renderer_watch_stage_t;
 static unsigned long g_loop_progress;
 static int g_watch_stage = WATCH_STARTUP;
@@ -185,8 +201,8 @@ static void *renderer_watchdog_main(void *unused) {
     int stalledSeconds = 0;
     (void)unused;
     while (g_renderer_running) {
-        struct timespec pause = { 1, 0 };
-        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) { }
+        struct timespec pause = {1, 0};
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
         if (!g_renderer_running) break;
         unsigned long progress = __sync_fetch_and_add(&g_loop_progress, 0);
         if (progress != last) {
@@ -208,18 +224,18 @@ static void *renderer_watchdog_main(void *unused) {
 /* Presentation alpha.  CLEAR keeps a deterministic FOLLOW_STREET frame prepared
  * underneath the compositor at alpha 0; the next real presentation fades it in. */
 static float g_fade_alpha = 1.0f;
-static int   g_fade_active = 0;
+static int g_fade_active = 0;
 static int g_anim_prev_rendered;
 #define FADE_SPEED 0.125f  /* per-frame step (~0.27s / 8 frames at 30fps) */
-static int   g_cleared = 1;
+static int g_cleared = 1;
 
 /* Progress is rendered directly on the route arrow. */
 static cr_arrow_progress_t g_arrow;
-static int g_pending_progress_level=16,g_pending_progress_state=CR_PROGRESS_OFF;
-static int   g_persp_deferred = 0;       /* pending perspective change after push */
-static int   g_persp_deferred_value = 1; /* 0=2D, 1=3D */
+static int g_pending_progress_level = 16, g_pending_progress_state = CR_PROGRESS_OFF;
+static int g_persp_deferred = 0;       /* pending perspective change after push */
+static int g_persp_deferred_value = 1; /* 0=2D, 1=3D */
 /* Apply a new maneuver to the engine */
-static void engine_apply_maneuver(const maneuver_state_t *state,double now) {
+static void engine_apply_maneuver(const maneuver_state_t *state, double now) {
     if (state->icon == ICON_NONE || g_engine.current.icon == ICON_NONE) {
         g_engine.current = *state;
 
@@ -237,9 +253,9 @@ static void engine_apply_maneuver(const maneuver_state_t *state,double now) {
         g_engine.pending = *state;
 
         g_engine.has_pending = 1;
-        g_pending_progress_level=16;g_pending_progress_state=CR_PROGRESS_OFF;
-        fprintf(stderr, "engine: queued icon=%d (phase=%d)\n",
-                state->icon, g_engine.phase);
+        g_pending_progress_level = 16;
+        g_pending_progress_state = CR_PROGRESS_OFF;
+        fprintf(stderr, "engine: queued icon=%d (phase=%d)\n", state->icon, g_engine.phase);
         return;
     }
 
@@ -247,7 +263,7 @@ static void engine_apply_maneuver(const maneuver_state_t *state,double now) {
     g_engine.next = *state;
 
     g_engine.has_next = 1;
-    cr_progress_begin_handoff(&g_arrow,now);
+    cr_progress_begin_handoff(&g_arrow, now);
     maneuver_start_push();
     g_engine.phase = ENGINE_PUSHING;
     render_invalidate_masks();
@@ -257,15 +273,19 @@ static void engine_apply_maneuver(const maneuver_state_t *state,double now) {
 
 /* A roads-only update belongs to the latest accepted command. During a push
  * that is next (or pending), never the outgoing current maneuver. */
-static void engine_refresh_maneuver(const maneuver_state_t *state,double now) {
+static void engine_refresh_maneuver(const maneuver_state_t *state, double now) {
     if (state->icon == ICON_NONE || g_engine.current.icon == ICON_NONE) {
-        engine_apply_maneuver(state,now);
+        engine_apply_maneuver(state, now);
         return;
     }
-    if (g_engine.has_pending) {g_engine.pending = *state;}
-    else {
-        if (g_engine.has_next) {g_engine.next = *state;}
-        else {g_engine.current = *state;}
+    if (g_engine.has_pending) {
+        g_engine.pending = *state;
+    } else {
+        if (g_engine.has_next) {
+            g_engine.next = *state;
+        } else {
+            g_engine.current = *state;
+        }
     }
     render_invalidate_masks();
     g_engine.dirty = 1;
@@ -273,21 +293,26 @@ static void engine_refresh_maneuver(const maneuver_state_t *state,double now) {
 
 /* TCP progress belongs to the latest accepted maneuver. A third queued
  * maneuver must not overwrite the target of the route currently entering. */
-static void engine_set_progress(int level,int state,double now) {
-    if(g_engine.has_pending) {
-        g_pending_progress_level=level;g_pending_progress_state=state;
-    } else cr_progress_set(&g_arrow,level,state,now);
-    g_engine.dirty=1;
+static void engine_set_progress(int level, int state, double now) {
+    if (g_engine.has_pending) {
+        g_pending_progress_level = level;
+        g_pending_progress_state = state;
+    } else
+        cr_progress_set(&g_arrow, level, state, now);
+    g_engine.dirty = 1;
 }
 
 static void engine_promote_pending(double now) {
-    g_engine.next=g_engine.pending;
-    g_engine.has_next=1;g_engine.has_pending=0;
-    cr_progress_begin_handoff(&g_arrow,now);
-    cr_progress_set(&g_arrow,g_pending_progress_level,g_pending_progress_state,now);
-    maneuver_start_push();g_engine.phase=ENGINE_PUSHING;
-    render_invalidate_masks();g_engine.dirty=1;
-    fprintf(stderr,"engine: promoting queued icon=%d\n",g_engine.next.icon);
+    g_engine.next = g_engine.pending;
+    g_engine.has_next = 1;
+    g_engine.has_pending = 0;
+    cr_progress_begin_handoff(&g_arrow, now);
+    cr_progress_set(&g_arrow, g_pending_progress_level, g_pending_progress_state, now);
+    maneuver_start_push();
+    g_engine.phase = ENGINE_PUSHING;
+    render_invalidate_masks();
+    g_engine.dirty = 1;
+    fprintf(stderr, "engine: promoting queued icon=%d\n", g_engine.next.icon);
 }
 
 static void engine_apply_presentation(void) {
@@ -310,18 +335,18 @@ static void clear_maneuver(void) {
     memset(&g_engine.current, 0, sizeof(g_engine.current));
     g_engine.current.icon = ICON_APPROACH;
     g_engine.has_current = 1;
-    g_engine.has_next    = 0;
+    g_engine.has_next = 0;
     g_engine.has_pending = 0;
-    g_engine.phase       = ENGINE_IDLE;
+    g_engine.phase = ENGINE_IDLE;
     maneuver_set_slide(1.0f);
     render_invalidate_masks();
     cr_progress_reset(&g_arrow);
     g_persp_deferred = 0;
-    g_fade_active    = 0;
-    g_fade_alpha     = 0.0f;
+    g_fade_active = 0;
+    g_fade_alpha = 0.0f;
     render_set_global_alpha(0.0f);
-    g_cleared        = 1;
-    g_engine.dirty   = 1;
+    g_cleared = 1;
+    g_engine.dirty = 1;
 }
 
 static void engine_tick(double now) {
@@ -331,12 +356,13 @@ static void engine_tick(double now) {
             /* Push complete -- commit next as current */
             if (g_engine.has_next) {
                 g_engine.current = g_engine.next;
-                cr_scene_t *old=g_engine.current_scene;
-                g_engine.current_scene=g_engine.next_scene;g_engine.next_scene=old;
+                cr_scene_t *old = g_engine.current_scene;
+                g_engine.current_scene = g_engine.next_scene;
+                g_engine.next_scene = old;
                 g_engine.has_next = 0;
             }
             maneuver_commit_pushed_state(&g_engine.current);
-            cr_progress_finish_handoff(&g_arrow,now);
+            cr_progress_finish_handoff(&g_arrow, now);
             render_invalidate_masks();
             g_engine.dirty = 1;
 
@@ -360,8 +386,7 @@ static void engine_tick(double now) {
             }
         }
         break;
-    case ENGINE_IDLE:
-        break;
+    case ENGINE_IDLE: break;
     }
     if (g_engine.phase == ENGINE_IDLE) engine_apply_presentation();
 }
@@ -381,7 +406,10 @@ static void save_screenshot(int fb_w, int fb_h, const char *label) {
     snprintf(path, sizeof(path), "snap_%03d_%s.ppm", g_snap_counter++, label);
 
     FILE *f = fopen(path, "wb");
-    if (!f) { free(pixels); return; }
+    if (!f) {
+        free(pixels);
+        return;
+    }
     fprintf(f, "P6\n%d %d\n255\n", fb_w, fb_h);
     int y, x;
     for (y = fb_h - 1; y >= 0; y--) {
@@ -400,16 +428,18 @@ static void save_screenshot(int fb_w, int fb_h, const char *label) {
  * ================================================================ */
 
 int main(int argc, char **argv) {
-    int port=CR_TCP_PORT, arg;
-    for(arg=1;arg<argc;arg++) {
-        if(!strncmp(argv[arg],"--port=",7)) {
-            char *end; long parsed=strtol(argv[arg]+7,&end,10);
-            if(end==argv[arg]+7 || *end || parsed<1 || parsed>65535) {
-                fprintf(stderr,"Invalid renderer port\n"); return 2;
+    int port = CR_TCP_PORT, arg;
+    for (arg = 1; arg < argc; arg++) {
+        if (!strncmp(argv[arg], "--port=", 7)) {
+            char *end;
+            long parsed = strtol(argv[arg] + 7, &end, 10);
+            if (end == argv[arg] + 7 || *end || parsed < 1 || parsed > 65535) {
+                fprintf(stderr, "Invalid renderer port\n");
+                return 2;
             }
-            port=(int)parsed;
+            port = (int)parsed;
         } else {
-            fprintf(stderr,"Usage: %s [--port=1..65535]\n",argv[0]);
+            fprintf(stderr, "Usage: %s [--port=1..65535]\n", argv[0]);
             return 2;
         }
     }
@@ -442,8 +472,7 @@ int main(int argc, char **argv) {
      * Failure (EPERM if not root) is non-fatal — we'll still run, just
      * with stalls. */
     if (setprio(0, 15) < 0) {
-        fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n",
-                strerror(errno));
+        fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n", strerror(errno));
     } else {
         fprintf(stderr, "maneuver_render: priority raised to 15\n");
     }
@@ -458,10 +487,13 @@ int main(int argc, char **argv) {
     platform_get_framebuffer_size(&fb_w, &fb_h);
     fprintf(stderr, "maneuver_render: framebuffer %dx%d\n", fb_w, fb_h);
 
-    maneuver_scene_provider_t provider={0};
-    provider.handles=scene_handles;provider.build_route=scene_route;
-    provider.paint_masks=scene_paint;provider.elevation=scene_elevation;
-    cr_scene_configure_provider(&provider);maneuver_set_scene_provider(&provider);
+    maneuver_scene_provider_t provider = {0};
+    provider.handles = scene_handles;
+    provider.build_route = scene_route;
+    provider.paint_masks = scene_paint;
+    provider.elevation = scene_elevation;
+    cr_scene_configure_provider(&provider);
+    maneuver_set_scene_provider(&provider);
     if (render_init(fb_w, fb_h) < 0) {
         fprintf(stderr, "maneuver_render: render init failed\n");
         platform_shutdown();
@@ -478,15 +510,21 @@ int main(int argc, char **argv) {
 #endif
     /* Engine always has a deterministic hidden FOLLOW_STREET frame. */
     memset(&g_engine, 0, sizeof(g_engine));
-    g_engine.current_scene=cr_scene_create();g_engine.next_scene=cr_scene_create();
-    g_lane_panel=cr_lane_panel_create();
-    if(!g_lane_panel)fprintf(stderr,"lanes: panel allocation failed\n");
-    if(!g_engine.current_scene || !g_engine.next_scene) {
-        fprintf(stderr,"scene: allocation failed; retaining ordinary renderer\n");
-        cr_scene_destroy(g_engine.current_scene);cr_scene_destroy(g_engine.next_scene);
-        g_engine.current_scene=g_engine.next_scene=NULL; maneuver_set_scene_provider(NULL);
+    g_engine.current_scene = cr_scene_create();
+    g_engine.next_scene = cr_scene_create();
+    g_lane_panel = cr_lane_panel_create();
+    if (!g_lane_panel) fprintf(stderr, "lanes: panel allocation failed\n");
+    if (!g_engine.current_scene || !g_engine.next_scene) {
+        fprintf(stderr, "scene: allocation failed; retaining ordinary renderer\n");
+        cr_scene_destroy(g_engine.current_scene);
+        cr_scene_destroy(g_engine.next_scene);
+        g_engine.current_scene = g_engine.next_scene = NULL;
+        maneuver_set_scene_provider(NULL);
     }
-    { extern float g_3d_offset_adjust;g_3d_offset_adjust=-.16f; }
+    {
+        extern float g_3d_offset_adjust;
+        g_3d_offset_adjust = -.16f;
+    }
     clear_maneuver();
 
     /* Connect to Java BAPBridge after EGL/GL init so display setup is never
@@ -557,9 +595,9 @@ int main(int argc, char **argv) {
         maneuver_state_t pending_maneuver;
         uint8_t pending_flags = 0;
         uint8_t pending_perspective = 1;
-        int got_progress=0, progress_level=0, progress_mode=0;
-        int progress_state=CR_PROGRESS_OFF;
-        double progress_now=(double)t_start.tv_sec+t_start.tv_nsec*1e-9;
+        int got_progress = 0, progress_level = 0, progress_mode = 0;
+        int progress_state = CR_PROGRESS_OFF;
+        double progress_now = (double)t_start.tv_sec + t_start.tv_nsec * 1e-9;
         /* Animations advance by elapsed time, not by frames: at 20 fps a per-frame step
          * made every slide 1.5x slower.  Iterations that render are paced by the swap, so
          * the gap since the previous rendering iteration is the frame time.  After idle
@@ -585,10 +623,10 @@ int main(int argc, char **argv) {
 #endif
             if (cmd.cmd == CMD_LANES_BEGIN || cmd.cmd == CMD_LANES_LANE || cmd.cmd == CMD_LANES_COMMIT) {
                 if (cr_lane_receive(&g_lane_decoder, &cmd, &g_lane_guidance)) {
-                    g_engine.dirty=1;
+                    g_engine.dirty = 1;
                     fprintf(stderr, "lanes: event=%d showing=%d count=%d complete=%d\n",
-                        (int)g_lane_guidance.event_index, g_lane_guidance.showing,
-                        g_lane_guidance.count, g_lane_guidance.complete);
+                            (int)g_lane_guidance.event_index, g_lane_guidance.showing, g_lane_guidance.count,
+                            g_lane_guidance.complete);
                 }
                 continue;
             }
@@ -597,10 +635,10 @@ int main(int argc, char **argv) {
                 cr_decode_maneuver(&cmd, &pending_maneuver);
                 pending_flags = cr_merge_maneuver_flags(got_maneuver, pending_flags, cmd.flags);
                 pending_perspective = cmd.payload[43];
-                got_progress=1;
-                progress_level=(cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[44] : 0;
-                progress_mode=(cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[45] : 0;
-                progress_state=cr_progress_decode(cmd.flags,cmd.payload[42],progress_mode);
+                got_progress = 1;
+                progress_level = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[44] : 0;
+                progress_mode = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[45] : 0;
+                progress_state = cr_progress_decode(cmd.flags, cmd.payload[42], progress_mode);
                 got_maneuver = 1;
                 break;
             }
@@ -611,10 +649,9 @@ int main(int argc, char **argv) {
                 break;
             }
             case CMD_VISIBLE_AREA:
-                if (render_set_visible_area((cmd.payload[0] << 8) | cmd.payload[1],
-                        (cmd.payload[2] << 8) | cmd.payload[3],
-                        (cmd.payload[4] << 8) | cmd.payload[5],
-                        (cmd.payload[6] << 8) | cmd.payload[7]))
+                if (render_set_visible_area(
+                        (cmd.payload[0] << 8) | cmd.payload[1], (cmd.payload[2] << 8) | cmd.payload[3],
+                        (cmd.payload[4] << 8) | cmd.payload[5], (cmd.payload[6] << 8) | cmd.payload[7]))
                     g_engine.dirty = 1;
                 break;
             case CMD_PERSPECTIVE: {
@@ -647,14 +684,15 @@ int main(int argc, char **argv) {
                 g_engine.dirty = 1;
                 break;
             case CMD_PROGRESS:
-                got_progress=1;
-                progress_level=cmd.payload[0]; progress_mode=cmd.payload[1];
-                progress_state=cr_progress_decode(cmd.flags,cmd.payload[2],progress_mode);
+                got_progress = 1;
+                progress_level = cmd.payload[0];
+                progress_mode = cmd.payload[1];
+                progress_state = cr_progress_decode(cmd.flags, cmd.payload[2], progress_mode);
                 break;
             case CMD_CLEAR:
                 /* CLEAR wins over an earlier MANEUVER drained in this same loop. */
                 got_maneuver = 0;
-                got_progress=0;
+                got_progress = 0;
                 clear_maneuver();
                 announced_first_frame = 0;
                 cr_server_clear_frame_ready();
@@ -685,8 +723,7 @@ int main(int argc, char **argv) {
             if (pending_flags & MAN_FLAG_SET_PERSP) {
                 g_persp_deferred = 1;
                 g_persp_deferred_value = pending_perspective ? 1 : 0;
-                fprintf(stderr, "engine: deferred perspective=%s\n",
-                        g_persp_deferred_value ? "3D" : "2D");
+                fprintf(stderr, "engine: deferred perspective=%s\n", g_persp_deferred_value ? "3D" : "2D");
             }
             if (reveal_from_clear) {
                 /* The hidden FOLLOW_STREET is only a deterministic backing
@@ -705,22 +742,21 @@ int main(int argc, char **argv) {
                  * fields.  Apply them here so the first real frame after CLEAR
                  * carries the requested perspective as well. */
                 engine_apply_presentation();
-                fprintf(stderr, "engine: reveal from clear icon=%d\n",
-                        pending_maneuver.icon);
+                fprintf(stderr, "engine: reveal from clear icon=%d\n", pending_maneuver.icon);
             } else if (pending_flags & MAN_FLAG_REFRESH) {
-                engine_refresh_maneuver(&pending_maneuver,progress_now);
+                engine_refresh_maneuver(&pending_maneuver, progress_now);
             } else {
-                engine_apply_maneuver(&pending_maneuver,progress_now);
+                engine_apply_maneuver(&pending_maneuver, progress_now);
             }
         }
 
-        if(got_progress) {
-            engine_set_progress(progress_level,progress_state,progress_now);
+        if (got_progress) {
+            engine_set_progress(progress_level, progress_state, progress_now);
             /* TCP order wins, including PROGRESS after MANEUVER in one drain.
              * Never let the maneuver's deferred snapshot rewind a newer tick. */
-            g_engine.dirty=1;
+            g_engine.dirty = 1;
         }
-        if(cr_progress_tick(&g_arrow,progress_now)) g_engine.dirty=1;
+        if (cr_progress_tick(&g_arrow, progress_now)) g_engine.dirty = 1;
 
         /* Tick engine state machine */
         prepare_engine_scenes();
@@ -750,22 +786,21 @@ int main(int argc, char **argv) {
 
         /* Render if needed */
         cr_rect_t panel_target;
-        render_get_visible_area(NULL,&panel_target);
+        render_get_visible_area(NULL, &panel_target);
         watch_stage(WATCH_LANE_UPDATE);
-        if(cr_lane_panel_update(g_lane_panel,&g_lane_guidance,panel_target.w,progress_now))
-            g_engine.dirty=1;
+        if (cr_lane_panel_update(g_lane_panel, &g_lane_guidance, panel_target.w, progress_now)) g_engine.dirty = 1;
         float content_frame[3];
         watch_stage(WATCH_LANE_FRAMING);
-        cr_lane_panel_framing(g_lane_panel,g_engine.current_scene,
-                             g_engine.has_next?g_engine.next_scene:NULL,content_frame);
-        render_set_content_framing(content_frame[0],content_frame[1],content_frame[2]);
+        cr_lane_panel_framing(g_lane_panel, g_engine.current_scene, g_engine.has_next ? g_engine.next_scene : NULL,
+                              content_frame);
+        render_set_content_framing(content_frame[0], content_frame[1], content_frame[2]);
         watch_stage(WATCH_IDLE);
-        if (g_engine.dirty || render_is_animating() || maneuver_needs_redraw() || got_screenshot
-            || cr_lane_panel_animating(g_lane_panel,progress_now)
+        if (g_engine.dirty || render_is_animating() || maneuver_needs_redraw() || got_screenshot ||
+            cr_lane_panel_animating(g_lane_panel, progress_now)
 #ifdef CR_DEBUG_GRID
             || 1  /* always render when grid is compiled in */
 #endif
-           )
+        )
             dirty = 1;
         g_engine.dirty = 0;
 
@@ -785,15 +820,15 @@ int main(int argc, char **argv) {
             clock_gettime(CLOCK_MONOTONIC, &t_after_prep);
 #endif
 
-            render_set_route_progress(g_arrow.fill,g_arrow.path_weight,g_arrow.glow);
+            render_set_route_progress(g_arrow.fill, g_arrow.path_weight, g_arrow.glow);
             watch_stage(WATCH_BEGIN_FRAME);
             render_begin_frame();
             watch_stage(WATCH_SCENE_DRAW);
             maneuver_draw(&g_engine.current, next_ptr);
             cr_rect_t panel_visible;
-            render_get_visible_area(&panel_visible,NULL);
+            render_get_visible_area(&panel_visible, NULL);
             watch_stage(WATCH_LANE_DRAW);
-            cr_lane_panel_draw(g_lane_panel,panel_visible,progress_now);
+            cr_lane_panel_draw(g_lane_panel, panel_visible, progress_now);
             watch_stage(WATCH_IDLE);
             render_debug_grid();
             watch_stage(WATCH_END_FRAME);
@@ -805,8 +840,7 @@ int main(int argc, char **argv) {
 #endif
 
             watch_stage(WATCH_SCREENSHOT);
-            if (got_screenshot)
-                save_screenshot(fb_w, fb_h, screenshot_label);
+            if (got_screenshot) save_screenshot(fb_w, fb_h, screenshot_label);
 
             watch_stage(WATCH_SWAP);
             int swap_ok = platform_swap();
@@ -839,14 +873,13 @@ int main(int argc, char **argv) {
 #ifdef CR_DIAG_FRAME_LOG
             struct timespec rt_end;
             clock_gettime(CLOCK_MONOTONIC, &rt_end);
-            long rt_us = (rt_end.tv_sec - rt_start.tv_sec) * 1000000L
-                       + (rt_end.tv_nsec - rt_start.tv_nsec) / 1000L;
-            long prep_us = (t_after_prep.tv_sec - rt_start.tv_sec) * 1000000L
-                         + (t_after_prep.tv_nsec - rt_start.tv_nsec) / 1000L;
-            long draw_us = (t_after_draw.tv_sec - t_after_prep.tv_sec) * 1000000L
-                         + (t_after_draw.tv_nsec - t_after_prep.tv_nsec) / 1000L;
-            long swap_us = (rt_end.tv_sec - t_after_draw.tv_sec) * 1000000L
-                         + (rt_end.tv_nsec - t_after_draw.tv_nsec) / 1000L;
+            long rt_us = (rt_end.tv_sec - rt_start.tv_sec) * 1000000L + (rt_end.tv_nsec - rt_start.tv_nsec) / 1000L;
+            long prep_us =
+                (t_after_prep.tv_sec - rt_start.tv_sec) * 1000000L + (t_after_prep.tv_nsec - rt_start.tv_nsec) / 1000L;
+            long draw_us = (t_after_draw.tv_sec - t_after_prep.tv_sec) * 1000000L +
+                           (t_after_draw.tv_nsec - t_after_prep.tv_nsec) / 1000L;
+            long swap_us =
+                (rt_end.tv_sec - t_after_draw.tv_sec) * 1000000L + (rt_end.tv_nsec - t_after_draw.tv_nsec) / 1000L;
             stat_frames_rendered++;
             stat_render_total_us += rt_us;
             if (rt_us > stat_render_max_us) stat_render_max_us = rt_us;
@@ -854,33 +887,27 @@ int main(int argc, char **argv) {
             static struct timespec last_frame_end = {0, 0};
             long delta_us = 0;
             if (last_frame_end.tv_sec > 0) {
-                delta_us = (rt_start.tv_sec - last_frame_end.tv_sec) * 1000000L
-                         + (rt_start.tv_nsec - last_frame_end.tv_nsec) / 1000L;
+                delta_us = (rt_start.tv_sec - last_frame_end.tv_sec) * 1000000L +
+                           (rt_start.tv_nsec - last_frame_end.tv_nsec) / 1000L;
             }
-            fprintf(stderr,
-                    "frame: gap=%ldus render=%ldus prep=%ldus draw=%ldus swap=%ldus icon=%d\n",
-                    delta_us, rt_us, prep_us, draw_us, swap_us,
-                    g_engine.has_current ? g_engine.current.icon : -1);
+            fprintf(stderr, "frame: gap=%ldus render=%ldus prep=%ldus draw=%ldus swap=%ldus icon=%d\n", delta_us, rt_us,
+                    prep_us, draw_us, swap_us, g_engine.has_current ? g_engine.current.icon : -1);
             if (delta_us > 100000L) {
-                long pp_us = (t_after_pp.tv_sec - last_frame_end.tv_sec) * 1000000L
-                           + (t_after_pp.tv_nsec - last_frame_end.tv_nsec) / 1000L;
-                long sp_us = (t_after_sp.tv_sec - last_frame_end.tv_sec) * 1000000L
-                           + (t_after_sp.tv_nsec - last_frame_end.tv_nsec) / 1000L;
-                long top_us = (t_start.tv_sec - last_frame_end.tv_sec) * 1000000L
-                            + (t_start.tv_nsec - last_frame_end.tv_nsec) / 1000L;
+                long pp_us = (t_after_pp.tv_sec - last_frame_end.tv_sec) * 1000000L +
+                             (t_after_pp.tv_nsec - last_frame_end.tv_nsec) / 1000L;
+                long sp_us = (t_after_sp.tv_sec - last_frame_end.tv_sec) * 1000000L +
+                             (t_after_sp.tv_nsec - last_frame_end.tv_nsec) / 1000L;
+                long top_us = (t_start.tv_sec - last_frame_end.tv_sec) * 1000000L +
+                              (t_start.tv_nsec - last_frame_end.tv_nsec) / 1000L;
                 fprintf(stderr,
                         "STALL breakdown: post_swap_to_top=%ldus top_to_pp=%ldus pp_to_sp=%ldus sp_to_render=%ldus\n",
-                        top_us,
-                        pp_us - top_us,
-                        sp_us - pp_us,
-                        delta_us - sp_us);
+                        top_us, pp_us - top_us, sp_us - pp_us, delta_us - sp_us);
             }
             last_frame_end = rt_end;
 #endif /* CR_DIAG_FRAME_LOG */
 
-            dirty = render_is_animating() || maneuver_needs_redraw() || g_fade_active
-                 || cr_lane_panel_animating(g_lane_panel,progress_now)
-                 || g_arrow.active || g_arrow.tint_active;
+            dirty = render_is_animating() || maneuver_needs_redraw() || g_fade_active ||
+                    cr_lane_panel_animating(g_lane_panel, progress_now) || g_arrow.active || g_arrow.tint_active;
         }
 
         /* dmdt focus watchdog: spawn one-shot detached thread to run
@@ -890,9 +917,8 @@ int main(int argc, char **argv) {
          * the detached thread perturbing a frame in flight. */
         {
             static struct timespec focus_last = {0, 0};
-            if (g_engine.phase == ENGINE_IDLE
-                    && !render_is_animating()
-                    && timespec_elapsed_at_least(&t_start, &focus_last, 30, 0)) {
+            if (g_engine.phase == ENGINE_IDLE && !render_is_animating() &&
+                timespec_elapsed_at_least(&t_start, &focus_last, 30, 0)) {
                 focus_last = t_start;
                 platform_ensure_focus();
             }
@@ -961,10 +987,10 @@ int main(int argc, char **argv) {
             idle_frames = 0;
         } else {
             if (idle_frames < 10000) idle_frames++;
-            long idle_ns = (idle_frames < TARGET_FPS)     ? FRAME_TIME_NS     /* <1 s: 30 Hz */
-                         : (idle_frames < TARGET_FPS * 5) ? 100L * 1000000L  /* 1–5 s: 10 Hz */
-                         :                                  333L * 1000000L; /* >5 s: 3 Hz  */
-            struct timespec ts = { idle_ns / 1000000000L, idle_ns % 1000000000L };
+            long idle_ns = (idle_frames < TARGET_FPS)       ? FRAME_TIME_NS     /* <1 s: 30 Hz */
+                           : (idle_frames < TARGET_FPS * 5) ? 100L * 1000000L  /* 1–5 s: 10 Hz */
+                                                            : 333L * 1000000L; /* >5 s: 3 Hz  */
+            struct timespec ts = {idle_ns / 1000000000L, idle_ns % 1000000000L};
             watch_stage(WATCH_SLEEP);
             nanosleep(&ts, NULL);
             watch_stage(WATCH_IDLE);
@@ -976,11 +1002,10 @@ int main(int argc, char **argv) {
         if (rendered_this_frame) {
             struct timespec t_end;
             clock_gettime(CLOCK_MONOTONIC, &t_end);
-            long elapsed_ns = (t_end.tv_sec - t_start.tv_sec) * 1000000000L
-                            + (t_end.tv_nsec - t_start.tv_nsec);
+            long elapsed_ns = (t_end.tv_sec - t_start.tv_sec) * 1000000000L + (t_end.tv_nsec - t_start.tv_nsec);
             long sleep_ns = FRAME_TIME_NS - elapsed_ns;
             if (sleep_ns > 0) {
-                struct timespec ts = { sleep_ns / 1000000000L, sleep_ns % 1000000000L };
+                struct timespec ts = {sleep_ns / 1000000000L, sleep_ns % 1000000000L};
                 watch_stage(WATCH_SLEEP);
                 nanosleep(&ts, NULL);
                 watch_stage(WATCH_IDLE);
@@ -998,18 +1023,15 @@ int main(int argc, char **argv) {
             struct timespec stat_now;
             clock_gettime(CLOCK_MONOTONIC, &stat_now);
             if (stat_last.tv_sec == 0) stat_last = stat_now;
-            long el_ms = (stat_now.tv_sec - stat_last.tv_sec) * 1000L
-                       + (stat_now.tv_nsec - stat_last.tv_nsec) / 1000000L;
+            long el_ms =
+                (stat_now.tv_sec - stat_last.tv_sec) * 1000L + (stat_now.tv_nsec - stat_last.tv_nsec) / 1000000L;
             if (el_ms >= 1000) {
-                long avg_us = stat_frames_rendered > 0
-                            ? stat_render_total_us / stat_frames_rendered : 0;
+                long avg_us = stat_frames_rendered > 0 ? stat_render_total_us / stat_frames_rendered : 0;
                 int icon = g_engine.has_current ? g_engine.current.icon : -1;
                 fprintf(stderr,
                         "stats: iters=%d frames=%d cmds=%d render_us=%ld/%ld(avg/max) icon=%d redraw=%d anim=%d\n",
-                        stat_loop_iters, stat_frames_rendered, stat_cmds_received,
-                        avg_us, stat_render_max_us, icon,
-                        maneuver_needs_redraw() ? 1 : 0,
-                        render_is_animating() ? 1 : 0);
+                        stat_loop_iters, stat_frames_rendered, stat_cmds_received, avg_us, stat_render_max_us, icon,
+                        maneuver_needs_redraw() ? 1 : 0, render_is_animating() ? 1 : 0);
                 stat_loop_iters = 0;
                 stat_frames_rendered = 0;
                 stat_cmds_received = 0;
@@ -1024,7 +1046,8 @@ int main(int argc, char **argv) {
 
     cr_server_shutdown();
     maneuver_set_scene_provider(NULL);
-    cr_scene_destroy(g_engine.current_scene);cr_scene_destroy(g_engine.next_scene);
+    cr_scene_destroy(g_engine.current_scene);
+    cr_scene_destroy(g_engine.next_scene);
     cr_lane_panel_destroy(g_lane_panel);
     render_shutdown();
     platform_shutdown();

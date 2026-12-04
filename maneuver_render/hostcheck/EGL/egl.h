@@ -3,13 +3,13 @@
 /* Minimal EGL stub — offline syntax-check of platform_qnx.c ONLY (real EGL is
  * BSP-only).  Types are opaque; constants are placeholders. */
 
-typedef void        *EGLDisplay;
-typedef void        *EGLSurface;
-typedef void        *EGLContext;
-typedef void        *EGLConfig;
-typedef void        *EGLNativeWindowType;
-typedef void        *EGLNativeDisplayType;
-typedef int          EGLint;
+typedef void *EGLDisplay;
+typedef void *EGLSurface;
+typedef void *EGLContext;
+typedef void *EGLConfig;
+typedef void *EGLNativeWindowType;
+typedef void *EGLNativeDisplayType;
+typedef int EGLint;
 typedef unsigned int EGLBoolean;
 
 #define EGL_NO_DISPLAY             ((EGLDisplay)0)
@@ -43,7 +43,7 @@ EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
 EGLBoolean eglSwapInterval(EGLDisplay, EGLint);
 EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface);
 EGLBoolean eglDestroyContext(EGLDisplay, EGLContext);
-EGLint     eglGetError(void);
+EGLint eglGetError(void);
 EGLBoolean eglBindAPI(EGLint);
 const char *eglQueryString(EGLDisplay, EGLint);
 

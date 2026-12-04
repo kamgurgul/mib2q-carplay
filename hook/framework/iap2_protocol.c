@@ -125,8 +125,7 @@ size_t iap2_find_tlv_offset(const uint8_t* payload, size_t len, uint16_t tlv_id,
     return 0;
 }
 
-size_t iap2_build_frame(uint8_t* out, size_t out_max, uint16_t msgid,
-                        const uint8_t* payload, size_t payload_len) {
+size_t iap2_build_frame(uint8_t* out, size_t out_max, uint16_t msgid, const uint8_t* payload, size_t payload_len) {
     size_t frame_len = 6 + payload_len;
     if (!out || out_max < frame_len) return 0;
 
@@ -135,24 +134,19 @@ size_t iap2_build_frame(uint8_t* out, size_t out_max, uint16_t msgid,
     write_be16(out + 2, (uint16_t)frame_len);
     write_be16(out + 4, msgid);
 
-    if (payload && payload_len > 0) {
-        memcpy(out + 6, payload, payload_len);
-    }
+    if (payload && payload_len > 0) { memcpy(out + 6, payload, payload_len); }
 
     return frame_len;
 }
 
-size_t iap2_build_tlv(uint8_t* out, size_t out_max, uint16_t tlv_id,
-                      const uint8_t* value, size_t value_len) {
+size_t iap2_build_tlv(uint8_t* out, size_t out_max, uint16_t tlv_id, const uint8_t* value, size_t value_len) {
     size_t tlv_len = 4 + value_len;
     if (!out || out_max < tlv_len) return 0;
 
     write_be16(out, (uint16_t)tlv_len);
     write_be16(out + 2, tlv_id);
 
-    if (value && value_len > 0) {
-        memcpy(out + 4, value, value_len);
-    }
+    if (value && value_len > 0) { memcpy(out + 4, value, value_len); }
 
     return tlv_len;
 }
@@ -192,10 +186,8 @@ size_t iap2_build_tlv_str(uint8_t* out, size_t out_max, uint16_t tlv_id, const c
 }
 
 size_t iap2_build_now_playing_start(uint8_t* out, size_t out_max) {
-    static const uint16_t media_attributes[] = {
-        0x00, 0x01, 0x04, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0c,
-        0x10, 0x12, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b
-    };
+    static const uint16_t media_attributes[] = {0x00, 0x01, 0x04, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0c,
+                                                0x10, 0x12, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b};
     const size_t group_size = 4u + 17u * 4u;
     size_t offset = 0;
     size_t i;
@@ -232,9 +224,7 @@ size_t iap2_build_now_playing_start(uint8_t* out, size_t out_max) {
 uint8_t iap2_cksum_neg(const uint8_t* buf, size_t len) {
     uint8_t sum = 0;
     if (!buf) return 0;
-    for (size_t i = 0; i < len; i++) {
-        sum += buf[i];
-    }
+    for (size_t i = 0; i < len; i++) { sum += buf[i]; }
     return (uint8_t)(0u - (unsigned)sum);
 }
 

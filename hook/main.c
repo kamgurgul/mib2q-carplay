@@ -19,13 +19,8 @@
 #include "mapsprofile/maps_profile.h"
 
 const hook_module_def_t* const hook_module_table[] = {
-    &rgd_module_def,
-    &coverart_module_def,
-    &altzoom_module_def,
-    &tel_module_def,
-    &vehicle_module_def,
-    &maps_profile_module_def,
+    &rgd_module_def, &coverart_module_def, &altzoom_module_def,
+    &tel_module_def, &vehicle_module_def,  &maps_profile_module_def,
 };
 
-const size_t hook_module_table_count =
-    sizeof(hook_module_table) / sizeof(hook_module_table[0]);
+const size_t hook_module_table_count = sizeof(hook_module_table) / sizeof(hook_module_table[0]);

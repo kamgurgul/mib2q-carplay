@@ -10,14 +10,22 @@ static int link_ok = 1, driver_accepts = 1, loaded = 0;
 const unsigned char *glGetString(GLenum n) {
     return (const unsigned char *)(n == GL_EXTENSIONS ? "GL_OES_get_program_binary" : "Adreno 320");
 }
-GLenum glGetError(void) { return GL_NO_ERROR; }
+GLenum glGetError(void) {
+    return GL_NO_ERROR;
+}
 void glGetProgramiv(GLuint p, GLenum n, GLint *v) {
     (void)p;
-    if (n == GL_LINK_STATUS) *v = link_ok;
-    else if (n == GLPC_PROGRAM_BINARY_LENGTH) *v = (GLint)sizeof(BIN);
+    if (n == GL_LINK_STATUS)
+        *v = link_ok;
+    else if (n == GLPC_PROGRAM_BINARY_LENGTH)
+        *v = (GLint)sizeof(BIN);
 }
 static void GL_APIENTRY get_bin(GLuint p, GLsizei n, GLsizei *len, GLenum *fmt, void *out) {
-    (void)p; (void)n; memcpy(out, BIN, sizeof(BIN)); *len = sizeof(BIN); *fmt = 0x8fc4;
+    (void)p;
+    (void)n;
+    memcpy(out, BIN, sizeof(BIN));
+    *len = sizeof(BIN);
+    *fmt = 0x8fc4;
 }
 static void GL_APIENTRY put_bin(GLuint p, GLenum fmt, const void *d, GLint len) {
     (void)p;
@@ -44,9 +52,13 @@ int main(void) {
     assert(!glpc_load(1, "t2", "vs", "fs"));           /* other bindings: miss */
     driver_accepts = 0;                                /* driver update rejects it */
     assert(!glpc_load(1, "t", "vs", "fs") && access(path, F_OK) != 0);
-    driver_accepts = 1; link_ok = 1;
+    driver_accepts = 1;
+    link_ok = 1;
     glpc_store(1, "t", "vs", "fs");
-    f = fopen(path, "r+b"); assert(f); fputs("junk", f); fclose(f);  /* corrupt header */
+    f = fopen(path, "r+b");
+    assert(f);
+    fputs("junk", f);
+    fclose(f);  /* corrupt header */
     assert(!glpc_load(1, "t", "vs", "fs") && access(path, F_OK) != 0);
     link_ok = 0;
     glpc_store(1, "t", "vs", "fs");                    /* failed link is never saved */

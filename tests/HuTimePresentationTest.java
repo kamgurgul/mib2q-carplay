@@ -3,10 +3,12 @@ import com.luka.carplay.core.FrameworkRef;
 import com.luka.carplay.framework.HuTime;
 import com.luka.carplay.rgd.BAPBridge;
 import com.luka.carplay.telephony.GatedPhoneService;
+
 import de.audi.app.terminalmode.IContext;
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPCallStackEntry;
 import de.audi.atip.metrics.DateMetric;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -23,8 +25,7 @@ public final class HuTimePresentationTest {
 
     private static void equal(String label, Object expected, Object actual) {
         checks++;
-        if (!expected.equals(actual))
-            throw new AssertionError(label + ": expected " + expected + ", got " + actual);
+        if (!expected.equals(actual)) throw new AssertionError(label + ": expected " + expected + ", got " + actual);
     }
 
     private static CombiBAPCallStackEntry recent(long timestamp) throws Exception {
@@ -32,8 +33,17 @@ public final class HuTimePresentationTest {
     }
 
     private static String date(CombiBAPCallStackEntry entry) {
-        return entry.getYear() + "/" + entry.getMonth() + "/" + entry.getDay() + " "
-            + entry.getHour() + ":" + entry.getMinute() + ":" + entry.getSecond();
+        return entry.getYear()
+                + "/"
+                + entry.getMonth()
+                + "/"
+                + entry.getDay()
+                + " "
+                + entry.getHour()
+                + ":"
+                + entry.getMinute()
+                + ":"
+                + entry.getSecond();
     }
 
     private static void presentation(String expectedDate, String expectedTime) throws Exception {
@@ -48,8 +58,9 @@ public final class HuTimePresentationTest {
         Field framework = CarPlayApp.class.getDeclaredField("fwRef");
         framework.setAccessible(true);
         Object originalFramework = framework.get(null);
-        recent = GatedPhoneService.class.getDeclaredMethod("recent",
-            int.class, String.class, String.class, int.class, long.class);
+        recent =
+                GatedPhoneService.class.getDeclaredMethod(
+                        "recent", int.class, String.class, String.class, int.class, long.class);
         recent.setAccessible(true);
         arrival = BAPBridge.class.getDeclaredMethod("formatArrivalForText", long.class);
         arrival.setAccessible(true);
@@ -57,21 +68,27 @@ public final class HuTimePresentationTest {
             // The HU's JVM uses UTC; its selected local offset comes from the framework.
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
             DateMetric.timeFormat = 10;
-            IFrameworkAccess clock = (IFrameworkAccess) Proxy.newProxyInstance(
-                HuTimePresentationTest.class.getClassLoader(), new Class[] {IFrameworkAccess.class},
-                (proxy, method, values) -> {
-                    if (!method.getName().equals("convertUTCTimeToLocalTime"))
-                        throw new AssertionError("Unexpected framework call: " + method);
-                    calls++;
-                    if (failConversion) throw new IllegalStateException("Clock unavailable");
-                    return ((Long) values[0]).longValue() + offsetMs;
-                });
-            IContext context = (IContext) Proxy.newProxyInstance(
-                HuTimePresentationTest.class.getClassLoader(), new Class[] {IContext.class},
-                (proxy, method, values) -> {
-                    if (method.getName().equals("getFramework")) return clock;
-                    throw new AssertionError("Unexpected context call: " + method);
-                });
+            IFrameworkAccess clock =
+                    (IFrameworkAccess)
+                            Proxy.newProxyInstance(
+                                    HuTimePresentationTest.class.getClassLoader(),
+                                    new Class[] {IFrameworkAccess.class},
+                                    (proxy, method, values) -> {
+                                        if (!method.getName().equals("convertUTCTimeToLocalTime"))
+                                            throw new AssertionError("Unexpected framework call: " + method);
+                                        calls++;
+                                        if (failConversion) throw new IllegalStateException("Clock unavailable");
+                                        return ((Long) values[0]).longValue() + offsetMs;
+                                    });
+            IContext context =
+                    (IContext)
+                            Proxy.newProxyInstance(
+                                    HuTimePresentationTest.class.getClassLoader(),
+                                    new Class[] {IContext.class},
+                                    (proxy, method, values) -> {
+                                        if (method.getName().equals("getFramework")) return clock;
+                                        throw new AssertionError("Unexpected context call: " + method);
+                                    });
             framework.set(null, new FrameworkRef(context));
 
             offsetMs = 2 * 3600000L;

@@ -26,24 +26,27 @@ final class RgdModule implements Module {
      * marker: read at every CarPlay session start, so creating/removing it takes
      * effect on the next phone reconnect — no reboot. Persistent marker survives a
      * reboot; the /tmp one does not. */
-    private static final String[] DISABLE_MARKERS = {
-        "/mnt/app/carplay_rgd.disabled", "/tmp/carplay_rgd.disabled"
-    };
+    private static final String[] DISABLE_MARKERS = {"/mnt/app/carplay_rgd.disabled", "/tmp/carplay_rgd.disabled"};
     private RouteGuidance rg;
     private FrameworkRef.ServiceHandle naviHandle;
 
     private static boolean routeGuidanceDisabled() {
         for (int i = 0; i < DISABLE_MARKERS.length; i++) {
-            try { if (new File(DISABLE_MARKERS[i]).exists()) return true; }
-            catch (Throwable t) { /* never let a marker probe break startup */ }
+            try {
+                if (new File(DISABLE_MARKERS[i]).exists()) return true;
+            } catch (Throwable t) {
+                /* never let a marker probe break startup */
+            }
         }
         return false;
     }
 
-    public String name() { return "rgd"; }
+    public String name() {
+        return "rgd";
+    }
 
     public boolean start(FrameworkRef fw) {
-        if (fw == null || !fw.isReady()) return false;             /* framework not up → retry */
+        if (fw == null || !fw.isReady()) return false; /* framework not up → retry */
         if (!ScreenModule.isPlatformSupported(fw)) {
             Log.w(TAG, "disabled on unsupported G24 cluster");
             return true;
@@ -52,7 +55,11 @@ final class RgdModule implements Module {
             /* Report started so CarPlayApp stops retrying; do NOT engage the BAP
              * takeover, so stock route guidance is left alone and the cluster is
              * free for CarPlay video. If a session was already running, stop it. */
-            if (rg != null) { rg.stop(); rg.disengageTakeover(); rg = null; }
+            if (rg != null) {
+                rg.stop();
+                rg.disengageTakeover();
+                rg = null;
+            }
             Log.w(TAG, "route guidance disabled by marker; skipping BAP takeover");
             return true;
         }
@@ -68,7 +75,8 @@ final class RgdModule implements Module {
          * idempotent (returns early if already running). */
         if (rg == null) {
             RouteGuidance r = new RouteGuidance();
-            if (!r.init(navi)) {                                  /* BAPBridge init (ClusterService) not ready */
+            if (!r.init(navi)) {
+                /* BAPBridge init (ClusterService) not ready */
                 return false;
             }
             rg = r;
@@ -82,12 +90,19 @@ final class RgdModule implements Module {
         if (CarPlayApp.sessionOwner() == CarPlayApp.OWNER_CARPLAY && !rg.engageTakeover()) {
             return false;
         }
-        if (!rg.isRunning()) rg.start();                           /* subscribe only after gate is shut */
+        if (!rg.isRunning()) rg.start(); /* subscribe only after gate is shut */
         return true;
     }
 
     public void stop() {
-        if (rg != null) { rg.stop(); rg.disengageTakeover(); rg = null; }
-        if (naviHandle != null) { naviHandle.release(); naviHandle = null; }
+        if (rg != null) {
+            rg.stop();
+            rg.disengageTakeover();
+            rg = null;
+        }
+        if (naviHandle != null) {
+            naviHandle.release();
+            naviHandle = null;
+        }
     }
 }

@@ -1,14 +1,16 @@
 package com.luka.carplay.core;
 
 import com.luka.carplay.framework.Log;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
-/** Driver's map choice, shared by CarPlay and Android Auto and retained across boots.
- * Only explicit selections write flash; session and video-liveness changes do not.
- * Java 1.4 / Foundation 1.1. */
+/**
+ * Driver's map choice, shared by CarPlay and Android Auto and retained across boots. Only explicit selections write
+ * flash; session and video-liveness changes do not. Java 1.4 / Foundation 1.1.
+ */
 class ClusterMapPreference {
     private static final String TAG = "ClusterMap";
     private final File file;
@@ -42,18 +44,32 @@ class ClusterMapPreference {
         };
     }
 
-    boolean isStockMap() { return stockMap; }
+    boolean isStockMap() {
+        return stockMap;
+    }
 
-    /** Apply immediately, serialize disk writes and coalesce any intervening selections.
-     *  Compared with what flash holds (not the in-memory choice), so a failed save or a
-     *  writer that could not start is retried by the next selection that differs from disk. */
+    /**
+     * Apply immediately, serialize disk writes and coalesce any intervening selections. Compared with what flash holds
+     * (not the in-memory choice), so a failed save or a writer that could not start is retried by the next selection
+     * that differs from disk.
+     */
     synchronized void select(boolean stock) {
         stockMap = stock;
         int want = stock ? 1 : 0;
-        if (worker == null && want == committed) { pending = -1; return; }
+        if (worker == null && want == committed) {
+            pending = -1;
+            return;
+        }
         pending = want;
         if (worker != null) return;
-        Thread t = new Thread(new Runnable() { public void run() { savePending(); } }, "carplay-map-choice");
+        Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                savePending();
+                            }
+                        },
+                        "carplay-map-choice");
         t.setDaemon(true);
         try {
             t.start();
@@ -64,21 +80,30 @@ class ClusterMapPreference {
     }
 
     private void savePending() {
-        for (;;) {
+        for (; ; ) {
             int value;
             synchronized (this) {
-                if (pending < 0) { worker = null; return; }
+                if (pending < 0) {
+                    worker = null;
+                    return;
+                }
                 value = pending;
                 pending = -1;
             }
             try {
                 write(value == 1);
-                synchronized (this) { committed = value; }
+                synchronized (this) {
+                    committed = value;
+                }
                 Log.i(TAG, "saved " + (value == 1 ? "Audi" : "phone") + " map");
             } catch (Throwable failure) {
                 // A storage failure must not stop the current map switch or later saves.
-                Log.w(TAG, "Could not save " + (value == 1 ? "Audi" : "phone")
-                    + " map; the previous choice returns after a restart: " + failure);
+                Log.w(
+                        TAG,
+                        "Could not save "
+                                + (value == 1 ? "Audi" : "phone")
+                                + " map; the previous choice returns after a restart: "
+                                + failure);
             }
         }
     }
@@ -91,10 +116,15 @@ class ClusterMapPreference {
             out = new FileOutputStream(tmp);
             out.write((stock ? "audi\n" : "phone\n").getBytes("UTF-8"));
             out.getFD().sync();
-            out.close(); out = null;
+            out.close();
+            out = null;
             if (!tmp.renameTo(file)) throw new IOException("Cannot replace " + file);
         } finally {
-            if (out != null) try { out.close(); } catch (IOException e) { }
+            if (out != null)
+                try {
+                    out.close();
+                } catch (IOException e) {
+                }
             tmp.delete();
         }
     }
@@ -102,7 +132,7 @@ class ClusterMapPreference {
     private int readCommitted() {
         FileInputStream in = null;
         try {
-            if (!file.exists()) return 0;           // Existing installs still default to the phone.
+            if (!file.exists()) return 0; // Existing installs still default to the phone.
             in = new FileInputStream(file);
             byte[] bytes = new byte[32];
             int count = in.read(bytes);
@@ -113,13 +143,17 @@ class ClusterMapPreference {
         } catch (Exception failure) {
             Log.w(TAG, "Could not read map choice; using phone: " + failure);
         } finally {
-            if (in != null) try { in.close(); } catch (IOException e) { }
+            if (in != null)
+                try {
+                    in.close();
+                } catch (IOException e) {
+                }
         }
         return -1;
     }
 
     private static void run(String command) throws Exception {
-        Process p = Runtime.getRuntime().exec(new String[] { "/bin/sh", "-c", command });
+        Process p = Runtime.getRuntime().exec(new String[] {"/bin/sh", "-c", command});
         try {
             if (p.waitFor() != 0) throw new IOException("Map preference command failed: " + command);
         } finally {

@@ -78,9 +78,7 @@ static inline char* cp_strcasestr(const char* haystack, const char* needle) {
     if (!*needle) return (char*)haystack;
     size_t needle_len = strlen(needle);
     for (; *haystack; haystack++) {
-        if (strncasecmp(haystack, needle, needle_len) == 0) {
-            return (char*)haystack;
-        }
+        if (strncasecmp(haystack, needle, needle_len) == 0) { return (char*)haystack; }
     }
     return NULL;
 }
@@ -91,8 +89,7 @@ static inline uint16_t read_be16(const uint8_t* p) {
 }
 
 static inline uint32_t read_be32(const uint8_t* p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static inline uint64_t read_be64(const uint8_t* p) {

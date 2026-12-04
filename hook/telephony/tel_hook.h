@@ -17,16 +17,15 @@
 extern const hook_module_def_t tel_module_def;
 
 /* Exposed for tests: builders and the ListUpdate parser are pure. */
-size_t tel_build_start_list_updates(uint8_t* out, size_t out_max,
-                                    uint16_t recents_max, uint16_t favorites_max);
+size_t tel_build_start_list_updates(uint8_t* out, size_t out_max, uint16_t recents_max, uint16_t favorites_max);
 /* HoldStatusUpdate / MuteStatusUpdate body: one bool status param. */
 size_t tel_build_status(uint8_t* out, size_t out_max, bool on);
 /* InitiateCall 0x415A body for a contact: Type 0 (destination), Service (omitted when 0) and
  * AddressBookID.  For favorites that carry no RemoteID. */
 size_t tel_build_initiate_call(uint8_t* out, size_t out_max, uint8_t service, const char* address_book_id);
 
-#define TEL_LIST_MAX      20
-#define TEL_TEXT_MAX      64
+#define TEL_LIST_MAX 20
+#define TEL_TEXT_MAX 64
 
 typedef struct {
     uint16_t index;

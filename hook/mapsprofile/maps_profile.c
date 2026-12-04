@@ -13,8 +13,8 @@
 
 DEFINE_LOG_MODULE(MAPS30);
 
-#define MAPS_PARAM_PPID     34u
-#define MAPS_IDENTIFY_MAX   8192u
+#define MAPS_PARAM_PPID   34u
+#define MAPS_IDENTIFY_MAX 8192u
 
 #ifndef MAPS_PROFILE_OFF_PATH
 #define MAPS_PROFILE_OFF_PATH MAPS_PROFILE_OFF_MARKER
@@ -28,11 +28,10 @@ size_t maps_profile_identify(hook_context_t* ctx, uint8_t* buf, size_t len, size
     if (access(MAPS_PROFILE_OFF_PATH, F_OK) == 0) return len;
     /* Check the whole top-level parameter list before changing a byte. A nested
      * component parameter numbered 34 is not the accessory PPID. */
-    if (!buf || len < IAP2_MIN_FRAME || len > max_len || len > MAPS_IDENTIFY_MAX ||
-        buf[0] != IAP2_SYNC1 || buf[1] != IAP2_SYNC2 || read_be16(buf + 2) != len ||
-        read_be16(buf + 4) != IAP2_MSG_IDENTIFY)
+    if (!buf || len < IAP2_MIN_FRAME || len > max_len || len > MAPS_IDENTIFY_MAX || buf[0] != IAP2_SYNC1 ||
+        buf[1] != IAP2_SYNC2 || read_be16(buf + 2) != len || read_be16(buf + 4) != IAP2_MSG_IDENTIFY)
         return len;
-    for (offset = IAP2_MIN_FRAME; offset < len; ) {
+    for (offset = IAP2_MIN_FRAME; offset < len;) {
         uint16_t size;
         if (len - offset < 4u) {
             LOG_WARN(LOG_MODULE, "Identify: truncated parameter; Maps30 PPID skipped");

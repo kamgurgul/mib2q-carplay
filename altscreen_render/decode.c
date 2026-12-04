@@ -15,29 +15,34 @@
 #include <libavutil/imgutils.h>
 
 struct altr_decoder {
-    const AVCodec   *codec;
-    AVCodecContext  *ctx;
+    const AVCodec *codec;
+    AVCodecContext *ctx;
     AVCodecParserContext *parser;
-    AVPacket        *pkt;
-    AVFrame         *frame;
-    altr_frame_cb    cb;
-    void            *user;
-    uint64_t         frames;
-    uint64_t         errors;
+    AVPacket *pkt;
+    AVFrame *frame;
+    altr_frame_cb cb;
+    void *user;
+    uint64_t frames;
+    uint64_t errors;
 };
 
 static void emit(altr_decoder_t *d);
 
 /* Copy the parser's AU and send it. On EAGAIN, drain output and resend once. */
-static int send_au(altr_decoder_t *d)
-{
+static int send_au(altr_decoder_t *d) {
     AVPacket *owned;
     int r;
     int attempt;
 
-    if (!d->parser) { d->errors++; return -1; }
+    if (!d->parser) {
+        d->errors++;
+        return -1;
+    }
     owned = av_packet_alloc();
-    if (!owned) { d->errors++; return -1; }
+    if (!owned) {
+        d->errors++;
+        return -1;
+    }
     if (av_new_packet(owned, d->pkt->size) < 0) {
         av_packet_free(&owned);
         d->errors++;
@@ -58,16 +63,18 @@ static int send_au(altr_decoder_t *d)
     return 0;
 }
 
-static void emit(altr_decoder_t *d)
-{
+static void emit(altr_decoder_t *d) {
     while (1) {
         int r = avcodec_receive_frame(d->ctx, d->frame);
         if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return;
-        if (r < 0) { d->errors++; return; }
+        if (r < 0) {
+            d->errors++;
+            return;
+        }
 
         altr_frame_t f;
         memset(&f, 0, sizeof(f));
-        f.width  = d->frame->width;
+        f.width = d->frame->width;
         f.height = d->frame->height;
         f.y = d->frame->data[0];
         f.u = d->frame->data[1];
@@ -80,8 +87,9 @@ static void emit(altr_decoder_t *d)
         f.chroma_shift_h = 1;
         /* VUI colour description, when the phone signals one. */
         f.colorspace = d->frame->colorspace == AVCOL_SPC_BT709 ? ALTR_CS_BT709
-            : (d->frame->colorspace == AVCOL_SPC_BT470BG || d->frame->colorspace == AVCOL_SPC_SMPTE170M)
-              ? ALTR_CS_BT601 : ALTR_CS_UNSPECIFIED;
+                       : (d->frame->colorspace == AVCOL_SPC_BT470BG || d->frame->colorspace == AVCOL_SPC_SMPTE170M)
+                           ? ALTR_CS_BT601
+                           : ALTR_CS_UNSPECIFIED;
         f.full_range = d->frame->color_range == AVCOL_RANGE_JPEG;
         if (f.width > 0 && f.height > 0 && f.y && f.u && f.v) {
             d->frames++;
@@ -93,26 +101,30 @@ static void emit(altr_decoder_t *d)
     }
 }
 
-altr_decoder_t *altr_decode_create(altr_frame_cb cb, void *user)
-{
+altr_decoder_t *altr_decode_create(altr_frame_cb cb, void *user) {
     return altr_decode_create_threads(cb, user, 1);
 }
 
-altr_decoder_t *altr_decode_create_threads(altr_frame_cb cb, void *user, int threads)
-{
+altr_decoder_t *altr_decode_create_threads(altr_frame_cb cb, void *user, int threads) {
     return altr_decode_create_opts(cb, user, threads, 0);
 }
 
-altr_decoder_t *altr_decode_create_opts(altr_frame_cb cb, void *user, int threads, int fast)
-{
+altr_decoder_t *altr_decode_create_opts(altr_frame_cb cb, void *user, int threads, int fast) {
     altr_decoder_t *d = (altr_decoder_t *)calloc(1, sizeof(*d));
     if (!d) return NULL;
-    d->cb = cb; d->user = user;
+    d->cb = cb;
+    d->user = user;
 
     d->codec = avcodec_find_decoder(AV_CODEC_ID_H264);
-    if (!d->codec) { fprintf(stderr, "decode: no H264 decoder\n"); goto fail; }
+    if (!d->codec) {
+        fprintf(stderr, "decode: no H264 decoder\n");
+        goto fail;
+    }
     d->parser = av_parser_init(d->codec->id);
-    if (!d->parser) { fprintf(stderr, "decode: parser init failed\n"); goto fail; }
+    if (!d->parser) {
+        fprintf(stderr, "decode: parser init failed\n");
+        goto fail;
+    }
     d->ctx = avcodec_alloc_context3(d->codec);
     if (!d->ctx) goto fail;
     if (threads > 1) {
@@ -132,7 +144,8 @@ altr_decoder_t *altr_decode_create_opts(altr_frame_cb cb, void *user, int thread
         d->ctx->flags2 |= AV_CODEC_FLAG2_FAST;
     }
     if (avcodec_open2(d->ctx, d->codec, NULL) < 0) {
-        fprintf(stderr, "decode: avcodec_open2 failed\n"); goto fail;
+        fprintf(stderr, "decode: avcodec_open2 failed\n");
+        goto fail;
     }
     d->pkt = av_packet_alloc();
     d->frame = av_frame_alloc();
@@ -144,23 +157,22 @@ fail:
     return NULL;
 }
 
-int altr_decode_feed(altr_decoder_t *d, const uint8_t *data, size_t len)
-{
+int altr_decode_feed(altr_decoder_t *d, const uint8_t *data, size_t len) {
     if (!d || !d->parser) return -1;
     while (len > 0) {
-        int used = av_parser_parse2(d->parser, d->ctx,
-                                    &d->pkt->data, &d->pkt->size,
-                                    data, (int)len,
-                                    AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
-        if (used < 0) { d->errors++; return -1; }
+        int used = av_parser_parse2(d->parser, d->ctx, &d->pkt->data, &d->pkt->size, data, (int)len, AV_NOPTS_VALUE,
+                                    AV_NOPTS_VALUE, 0);
+        if (used < 0) {
+            d->errors++;
+            return -1;
+        }
         data += used;
-        len  -= (size_t)used;
+        len -= (size_t)used;
         if (d->pkt->size > 0) {
             /* Parser output is only valid until the next av_parser_parse2, and
              * EAGAIN means this AU was not accepted. Own a copy so the retry
              * after emit() still has the bytes. */
-            if (send_au(d) != 0) {
-                /* Non-fatal: skip this access unit, keep the stream going. */
+            if (send_au(d) != 0) { /* Non-fatal: skip this access unit, keep the stream going. */
             }
             emit(d);
         }
@@ -168,8 +180,7 @@ int altr_decode_feed(altr_decoder_t *d, const uint8_t *data, size_t len)
     return 0;
 }
 
-void altr_decode_flush(altr_decoder_t *d)
-{
+void altr_decode_flush(altr_decoder_t *d) {
     if (!d || !d->ctx) return;
     avcodec_send_packet(d->ctx, NULL); /* enter drain mode */
     emit(d);
@@ -179,21 +190,22 @@ void altr_decode_flush(altr_decoder_t *d)
         av_parser_close(d->parser);
         d->parser = NULL;
     }
-    if (d->codec)
-        d->parser = av_parser_init(d->codec->id);
-    if (!d->parser)
-        fprintf(stderr, "decode: parser re-init failed\n");
+    if (d->codec) d->parser = av_parser_init(d->codec->id);
+    if (!d->parser) fprintf(stderr, "decode: parser re-init failed\n");
 }
 
-void altr_decode_destroy(altr_decoder_t *d)
-{
+void altr_decode_destroy(altr_decoder_t *d) {
     if (!d) return;
-    if (d->frame)  av_frame_free(&d->frame);
-    if (d->pkt)    av_packet_free(&d->pkt);
+    if (d->frame) av_frame_free(&d->frame);
+    if (d->pkt) av_packet_free(&d->pkt);
     if (d->parser) av_parser_close(d->parser);
-    if (d->ctx)    avcodec_free_context(&d->ctx);
+    if (d->ctx) avcodec_free_context(&d->ctx);
     free(d);
 }
 
-uint64_t altr_decode_frame_count(const altr_decoder_t *d){ return d ? d->frames : 0; }
-uint64_t altr_decode_error_count(const altr_decoder_t *d){ return d ? d->errors : 0; }
+uint64_t altr_decode_frame_count(const altr_decoder_t *d) {
+    return d ? d->frames : 0;
+}
+uint64_t altr_decode_error_count(const altr_decoder_t *d) {
+    return d ? d->errors : 0;
+}

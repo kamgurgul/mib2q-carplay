@@ -14,13 +14,13 @@ typedef void *screen_window_t;
 typedef void *screen_buffer_t;
 typedef void *screen_display_t;
 typedef void *screen_pixmap_t;
-#define SCREEN_FORMAT_RGBA8888 8
-#define SCREEN_USAGE_READ      (1 << 1)
-#define SCREEN_USAGE_WRITE     (1 << 2)
-#define SCREEN_USAGE_NATIVE    (1 << 3)
+#define SCREEN_FORMAT_RGBA8888  8
+#define SCREEN_USAGE_READ       (1 << 1)
+#define SCREEN_USAGE_WRITE      (1 << 2)
+#define SCREEN_USAGE_NATIVE     (1 << 3)
 #define SCREEN_USAGE_OPENGL_ES2 (1 << 5)
-#define SCREEN_USAGE_VIDEO     (1 << 7)
-#define SCREEN_WAIT_IDLE       (1 << 0)
+#define SCREEN_USAGE_VIDEO      (1 << 7)
+#define SCREEN_WAIT_IDLE        (1 << 0)
 
 enum {
     SCREEN_APPLICATION_CONTEXT,

@@ -3,8 +3,10 @@ package com.luka.carplay.rgd;
 import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.core.ScreenModule;
 import com.luka.carplay.framework.Log;
+
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
 import de.audi.atip.interapp.combi.bap.navi.data.CombiBAPNaviManeuverDescriptor;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -14,8 +16,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** PR #32's six-field permutation concept, through the current listener and real bridge.
- * Distances stay inside the 1.5 km city prepare zone: beyond it FctID 23 is FOLLOW_STREET. */
+/**
+ * PR #32's six-field permutation concept, through the current listener and real bridge. Distances stay inside the 1.5
+ * km city prepare zone: beyond it FctID 23 is FOLLOW_STREET.
+ */
 public final class ManeuverFieldArrivalTest {
     private static final String[] DELTAS = {
         "maneuver_count:n:1\n", "maneuver_list:s:0\n", "m0_type:n:2\n",
@@ -23,19 +27,27 @@ public final class ManeuverFieldArrivalTest {
     };
     private static long checks;
     private static int cases;
+
     private static void check(boolean ok, String why) {
-        checks++; if (!ok) throw new AssertionError(why);
+        checks++;
+        if (!ok) throw new AssertionError(why);
     }
+
     private static Field field(Class<?> owner, String name) throws Exception {
-        Field f = owner.getDeclaredField(name); f.setAccessible(true); return f;
+        Field f = owner.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
     }
+
     private static void set(Object target, Class<?> owner, String name, Object value) throws Exception {
         field(owner, name).set(target, value);
     }
+
     private static final class HUD implements InvocationHandler {
         int main, direction, descriptors, distance, bar, distanceFailures, maneuverStateFailures;
         boolean barOn;
         byte[] streets;
+
         public Object invoke(Object proxy, Method method, Object[] args) {
             if (method.getName().equals("updateManeuverState") && maneuverStateFailures > 0) {
                 maneuverStateFailures--;
@@ -43,7 +55,9 @@ public final class ManeuverFieldArrivalTest {
             }
             if (method.getName().equals("updateManeuverDescriptor")) {
                 CombiBAPNaviManeuverDescriptor[] data = (CombiBAPNaviManeuverDescriptor[]) args[0];
-                main = data[0].mainElement; direction = data[0].direction; descriptors++;
+                main = data[0].mainElement;
+                direction = data[0].direction;
+                descriptors++;
                 streets = data[0].sideStreets;
             }
             if (method.getName().equals("updateDistanceToNextManeuver")) {
@@ -58,47 +72,104 @@ public final class ManeuverFieldArrivalTest {
             return null;
         }
     }
+
     private static final class Renderer extends RendererServer {
         int icon = -1, direction, angle, writes, failures, progressLevel, progressMode, progressState;
         int progressOnFollow;
         int[] junctionAngles;
         boolean snapToRoad;
-        public boolean isReady() { return true; }
-        public boolean isFrameReady() { return true; }
-        public boolean isConnected() { return true; }
-        public boolean everConnected() { return true; }
-        public boolean sendVisibleArea(int x, int y, int w, int h) { return true; }
-        boolean sendLaneGuidance(LaneGuidanceSnapshot lanes) { return true; }
+
+        public boolean isReady() {
+            return true;
+        }
+
+        public boolean isFrameReady() {
+            return true;
+        }
+
+        public boolean isConnected() {
+            return true;
+        }
+
+        public boolean everConnected() {
+            return true;
+        }
+
+        public boolean sendVisibleArea(int x, int y, int w, int h) {
+            return true;
+        }
+
+        boolean sendLaneGuidance(LaneGuidanceSnapshot lanes) {
+            return true;
+        }
+
         public boolean sendProgress(int level, int mode, int state) {
             if (icon == RendererMapper.ICON_APPROACH && mode != 0) progressOnFollow++;
-            progressLevel = level; progressMode = mode; progressState = state; return true;
+            progressLevel = level;
+            progressMode = mode;
+            progressState = state;
+            return true;
         }
-        public boolean sendBapProgressManeuver(int nextIcon, int nextDirection, int nextAngle,
-                int side, int[] roads, int level, int mode, int perspective,
-                boolean refresh, boolean snap, int progress) {
-            if (failures > 0) { failures--; return false; }
-            progressLevel = level; progressMode = mode; progressState = progress;
-            junctionAngles = roads; snapToRoad = snap;
-            icon = nextIcon; direction = nextDirection; angle = nextAngle; writes++; return true;
+
+        public boolean sendBapProgressManeuver(
+                int nextIcon,
+                int nextDirection,
+                int nextAngle,
+                int side,
+                int[] roads,
+                int level,
+                int mode,
+                int perspective,
+                boolean refresh,
+                boolean snap,
+                int progress) {
+            if (failures > 0) {
+                failures--;
+                return false;
+            }
+            progressLevel = level;
+            progressMode = mode;
+            progressState = progress;
+            junctionAngles = roads;
+            snapToRoad = snap;
+            icon = nextIcon;
+            direction = nextDirection;
+            angle = nextAngle;
+            writes++;
+            return true;
         }
     }
+
     private static final class Bridge extends BAPBridge {
-        public boolean preparePresentation() { return true; }
-        public boolean isPresentationReady() { return true; }
+        public boolean preparePresentation() {
+            return true;
+        }
+
+        public boolean isPresentationReady() {
+            return true;
+        }
     }
+
     private static final class Fixture {
         final RouteGuidance rg = new RouteGuidance();
         final Bridge bridge = new Bridge();
         final HUD hud = new HUD();
         final Renderer renderer = new Renderer();
         final RouteGuidance.State state;
+
         Fixture() throws Exception {
             set(bridge, BAPBridge.class, "initialized", Boolean.TRUE);
             set(bridge, BAPBridge.class, "bapSessionStarted", Boolean.TRUE);
             set(bridge, BAPBridge.class, "customRendererStarted", Boolean.TRUE);
             set(bridge, BAPBridge.class, "rendererClient", renderer);
-            set(bridge, BAPBridge.class, "appConnectorNavi", Proxy.newProxyInstance(
-                ManeuverFieldArrivalTest.class.getClassLoader(), new Class[]{CombiBAPServiceNavi.class}, hud));
+            set(
+                    bridge,
+                    BAPBridge.class,
+                    "appConnectorNavi",
+                    Proxy.newProxyInstance(
+                            ManeuverFieldArrivalTest.class.getClassLoader(),
+                            new Class[] {CombiBAPServiceNavi.class},
+                            hud));
             set(rg, RouteGuidance.class, "bap", bridge);
             set(rg, RouteGuidance.class, "running", Boolean.TRUE);
             set(rg, RouteGuidance.class, "rgActive", Boolean.TRUE);
@@ -109,14 +180,18 @@ public final class ManeuverFieldArrivalTest {
             set(null, ScreenModule.class, "altScreenActive", Boolean.FALSE);
             ScreenModule.setNavActive(true);
         }
+
         void feed(String text) throws Exception {
             byte[] bytes = text.getBytes("UTF-8");
             rg.onFrame(CarplayBus.EVT_RGD_UPDATE, 0, bytes, bytes.length);
         }
+
         void replay() throws Exception {
             Method m = RouteGuidance.class.getDeclaredMethod("driveCachedPresentation");
-            m.setAccessible(true); m.invoke(rg);
+            m.setAccessible(true);
+            m.invoke(rg);
         }
+
         void close() throws Exception {
             set(rg, RouteGuidance.class, "running", Boolean.FALSE);
             Thread blink = (Thread) field(BAPBridge.class, "actionBlinkThread").get(bridge);
@@ -125,91 +200,158 @@ public final class ManeuverFieldArrivalTest {
             ScreenModule.setNavActive(false);
         }
     }
+
     private static String snapshot(RouteGuidance.State state) throws Exception {
         StringBuilder out = new StringBuilder();
         for (Field f : RouteGuidance.State.class.getFields())
             if (!Modifier.isStatic(f.getModifiers()))
-                out.append(f.getName()).append(Arrays.deepToString(new Object[]{f.get(state)}));
+                out.append(f.getName()).append(Arrays.deepToString(new Object[] {f.get(state)}));
         return out.toString();
     }
+
     private static void verifyPrefix(Fixture f, boolean[] seen, int mode, String label) throws Exception {
         check(f.state.routeGeneration == 101 && f.state.routeState == 1, label + ": route authority");
         check(f.state.maneuverCount == (seen[0] ? 1 : 0), label + ": count");
-        check(seen[1] ? Arrays.equals(f.state.maneuverOrder, new int[]{0}) : f.state.maneuverOrder == null, label + ": list");
+        check(
+                seen[1] ? Arrays.equals(f.state.maneuverOrder, new int[] {0}) : f.state.maneuverOrder == null,
+                label + ": list");
         check(f.state.mType[0] == (seen[2] ? 2 : -1), label + ": type");
-        check(f.state.mTurnAnglePresent[0] == seen[3]
-            && f.state.mTurnAngle[0] == (seen[3] ? 67 : -1)
-            && f.state.mExitAngle[0] == (seen[3] ? 67 : 1000), label + ": separate angle delta");
+        check(
+                f.state.mTurnAnglePresent[0] == seen[3]
+                        && f.state.mTurnAngle[0] == (seen[3] ? 67 : -1)
+                        && f.state.mExitAngle[0] == (seen[3] ? 67 : 1000),
+                label + ": separate angle delta");
         check(f.state.mJunctionType[0] == (seen[4] ? 0 : -1), label + ": separate junction delta");
         check(f.state.distManeuverM == (seen[5] ? (mode == 2 ? 1400 : 1000) : -1), label + ": distance");
         if (f.hud.descriptors > 0)
-            check(f.hud.direction != ManeuverMapper.DIR_LEFT, label + ": HUD substituted the prefetched secondary turn");
+            check(
+                    f.hud.direction != ManeuverMapper.DIR_LEFT,
+                    label + ": HUD substituted the prefetched secondary turn");
         if (f.renderer.writes > 0)
-            check(f.renderer.icon != 2 || f.renderer.angle >= 0, label + ": renderer substituted the prefetched secondary turn");
+            check(
+                    f.renderer.icon != 2 || f.renderer.angle >= 0,
+                    label + ": renderer substituted the prefetched secondary turn");
         if (mode != 2 && seen[0] && seen[1] && seen[2]) {
-            check(f.renderer.writes > 0 && f.renderer.icon == 2 && f.renderer.direction == 0
-                && f.renderer.angle == (seen[3] ? 134 : 180), label + ": renderer did not apply latest geometry "
-                    + "seen=" + Arrays.toString(seen) + " writes=" + f.renderer.writes + " icon=" + f.renderer.icon
-                    + " direction=" + f.renderer.direction + " angle=" + f.renderer.angle);
+            check(
+                    f.renderer.writes > 0
+                            && f.renderer.icon == 2
+                            && f.renderer.direction == 0
+                            && f.renderer.angle == (seen[3] ? 134 : 180),
+                    label
+                            + ": renderer did not apply latest geometry "
+                            + "seen="
+                            + Arrays.toString(seen)
+                            + " writes="
+                            + f.renderer.writes
+                            + " icon="
+                            + f.renderer.icon
+                            + " direction="
+                            + f.renderer.direction
+                            + " angle="
+                            + f.renderer.angle);
         }
-        check(ScreenModule.isNavActive()
-            && field(ScreenModule.class, "desiredCtx").getInt(null) == 80, label + ": partial/distant delta withdrew route context");
+        check(
+                ScreenModule.isNavActive() && field(ScreenModule.class, "desiredCtx").getInt(null) == 80,
+                label + ": partial/distant delta withdrew route context");
     }
+
     private static void run(int[] order, int mode) throws Exception {
         Fixture f = new Fixture();
         String label = "mode=" + mode + " order=" + Arrays.toString(order);
         try {
             if (mode == 1) {
-                f.feed("route_generation:n:100\nsource_supports_rg:n:1\nroute_state:n:1\nmaneuver_count:n:1\n"
-                    + "maneuver_list:s:0\nm0_ver:n:7\nm0_type:n:1\nm0_turn_angle:n:-90\nm0_junction_type:n:0\n"
-                    + "m0_name:s:Old route\ndist_maneuver_m:n:1000\n");
+                f.feed(
+                        "route_generation:n:100\n"
+                                + "source_supports_rg:n:1\n"
+                                + "route_state:n:1\n"
+                                + "maneuver_count:n:1\n"
+                                + "maneuver_list:s:0\n"
+                                + "m0_ver:n:7\n"
+                                + "m0_type:n:1\n"
+                                + "m0_turn_angle:n:-90\n"
+                                + "m0_junction_type:n:0\n"
+                                + "m0_name:s:Old route\n"
+                                + "dist_maneuver_m:n:1000\n");
                 check(f.renderer.angle == -180, label + ": old-route fixture");
             }
             f.feed("route_generation:n:101\nsource_supports_rg:n:1\nroute_state:n:1\nm0_ver:n:7\n");
             check(f.state.mName[0] == null, label + ": reused slot version inherited old text");
             // Look-ahead is cached, but must never replace the incomplete primary slot.
             f.feed("m1_type:n:1\nm1_turn_angle:n:-90\nm1_name:s:Look-ahead\n");
-            f.hud.descriptors = 0; f.renderer.writes = 0;
+            f.hud.descriptors = 0;
+            f.renderer.writes = 0;
             f.renderer.failures = mode == 2 ? 1 : 0;
             boolean[] seen = new boolean[DELTAS.length];
             for (int index : order) {
-                f.feed(mode == 2 && index == 5 ? "dist_maneuver_m:n:1400\n" : DELTAS[index]); seen[index] = true;
+                f.feed(mode == 2 && index == 5 ? "dist_maneuver_m:n:1400\n" : DELTAS[index]);
+                seen[index] = true;
                 verifyPrefix(f, seen, mode, label);
                 if (mode != 2) {
-                    String before = snapshot(f.state); int writes = f.renderer.writes, descriptors = f.hud.descriptors;
-                    f.feed("route_generation:n:100\nroute_state:n:0\nsource_supports_rg:n:0\ndisconnect_reason:s:old peer\n"
-                        + "m0_type:n:1\nm0_turn_angle:n:-90\ndist_maneuver_m:n:1\n");
-                    check(before.equals(snapshot(f.state)) && writes == f.renderer.writes && descriptors == f.hud.descriptors,
-                        label + ": stale frame changed state or emitted output");
+                    String before = snapshot(f.state);
+                    int writes = f.renderer.writes, descriptors = f.hud.descriptors;
+                    f.feed(
+                            "route_generation:n:100\n"
+                                    + "route_state:n:0\n"
+                                    + "source_supports_rg:n:0\n"
+                                    + "disconnect_reason:s:old peer\n"
+                                    + "m0_type:n:1\n"
+                                    + "m0_turn_angle:n:-90\n"
+                                    + "dist_maneuver_m:n:1\n");
+                    check(
+                            before.equals(snapshot(f.state))
+                                    && writes == f.renderer.writes
+                                    && descriptors == f.hud.descriptors,
+                            label + ": stale frame changed state or emitted output");
                 }
             }
             f.replay();
             check(f.hud.direction == ManeuverMapper.DIR_RIGHT, label + ": HUD final direction");
-            check(f.renderer.writes > 0 && f.renderer.icon == 2 && f.renderer.direction == 0 && f.renderer.angle == 134,
-                label + ": final renderer geometry");
-            check(f.state.dirtyMask == 0 && !field(BAPBridge.class, "rendererManeuverPending").getBoolean(f.bridge),
-                label + ": final delta/retry remained pending");
+            check(
+                    f.renderer.writes > 0
+                            && f.renderer.icon == 2
+                            && f.renderer.direction == 0
+                            && f.renderer.angle == 134,
+                    label + ": final renderer geometry");
+            check(
+                    f.state.dirtyMask == 0 && !field(BAPBridge.class, "rendererManeuverPending").getBoolean(f.bridge),
+                    label + ": final delta/retry remained pending");
             int writes = f.renderer.writes;
             f.replay();
             check(f.renderer.writes == writes, label + ": clean replay duplicated maneuver transition");
             cases++;
         } catch (Throwable e) {
-            System.err.println("ManeuverFieldArrivalTest FAIL " + label); throw e;
-        } finally { f.close(); }
-    }
-    private static void permute(int[] order, int index, List<int[]> permutations) {
-        if (index == order.length) { permutations.add(order.clone()); return; }
-        for (int i = index; i < order.length; i++) {
-            int value = order[index]; order[index] = order[i]; order[i] = value;
-            permute(order, index + 1, permutations);
-            value = order[index]; order[index] = order[i]; order[i] = value;
+            System.err.println("ManeuverFieldArrivalTest FAIL " + label);
+            throw e;
+        } finally {
+            f.close();
         }
     }
-    private static void neutral(Fixture f, String why) {
-        check(f.hud.main == ManeuverMapper.FOLLOW_STREET
-            && f.hud.direction == ManeuverMapper.DIR_STRAIGHT
-            && f.renderer.icon == RendererMapper.ICON_APPROACH && f.renderer.angle == 0, why);
+
+    private static void permute(int[] order, int index, List<int[]> permutations) {
+        if (index == order.length) {
+            permutations.add(order.clone());
+            return;
+        }
+        for (int i = index; i < order.length; i++) {
+            int value = order[index];
+            order[index] = order[i];
+            order[i] = value;
+            permute(order, index + 1, permutations);
+            value = order[index];
+            order[index] = order[i];
+            order[i] = value;
+        }
     }
+
+    private static void neutral(Fixture f, String why) {
+        check(
+                f.hud.main == ManeuverMapper.FOLLOW_STREET
+                        && f.hud.direction == ManeuverMapper.DIR_STRAIGHT
+                        && f.renderer.icon == RendererMapper.ICON_APPROACH
+                        && f.renderer.angle == 0,
+                why);
+    }
+
     private static void distanceOwnership() throws Exception {
         String[] replacements = {
             "maneuver_list:s:1\nm1_ver:n:2\n", // current payload has not arrived
@@ -217,59 +359,78 @@ public final class ManeuverFieldArrivalTest {
             "maneuver_list:s:1\nm1_ver:n:2\nm1_type:n:1\nm1_junction_type:n:0\n",
             "m0_ver:n:2\nm0_type:n:1\nm0_junction_type:n:0\n",
             "route_generation:n:302\nroute_state:n:1\nmaneuver_count:n:2\n"
-                + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:1\nm0_junction_type:n:0\n"
+                    + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:1\nm0_junction_type:n:0\n"
         };
-        for (int i = 0; i < replacements.length; i++) for (int failure = 0; failure < 3; failure++) {
-            Fixture f = new Fixture();
-            String label = "distance ownership case=" + i + " failure=" + failure;
-            try {
-                f.feed("route_generation:n:301\nroute_state:n:1\nmaneuver_count:n:2\n"
-                    + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:2\nm0_junction_type:n:0\n"
-                    + "dist_maneuver_m:n:100\n");
-                check(f.hud.distance > 0 && f.hud.barOn && f.hud.bar > 0
-                    && f.renderer.progressMode == 1, label + ": initial progress missing");
-                int distance = f.hud.distance, bar = f.hud.bar;
-                f.feed("dist_maneuver_m:n:0\n");
-                check(f.hud.distance == distance && f.hud.barOn && f.hud.bar == bar,
-                    label + ": transient distance gap within the same maneuver lost HUD cache");
-                check(f.renderer.progressMode == 1 && f.renderer.progressLevel == bar * 16 / 100
-                    && f.renderer.progressState == RendererServer.PROGRESS_FILL,
-                    label + ": transient distance gap lost shared renderer progress");
-                // Geometry refresh and cached reconnect replay must use that same HUD phase.
-                f.feed("m0_junction_angles:s:-90,0,90\n");
-                check(f.renderer.progressMode == 1 && f.renderer.progressLevel == bar * 16 / 100,
-                    label + ": geometry packet replaced cached progress with OFF");
-                f.replay();
-                check(f.renderer.progressMode == 1 && f.renderer.progressLevel == bar * 16 / 100,
-                    label + ": cached replay replaced HUD progress");
-                f.hud.distanceFailures = failure == 1 ? 1 : 0;
-                f.renderer.failures = failure == 2 ? 1 : 0;
-                f.feed(replacements[i] + "dist_maneuver_m:n:0\n");
-                if (failure != 0) {
-                    check(f.state.dirtyMask != 0, label + ": failed delivery lost retry");
+        for (int i = 0; i < replacements.length; i++)
+            for (int failure = 0; failure < 3; failure++) {
+                Fixture f = new Fixture();
+                String label = "distance ownership case=" + i + " failure=" + failure;
+                try {
+                    f.feed(
+                            "route_generation:n:301\nroute_state:n:1\nmaneuver_count:n:2\n"
+                                    + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:2\nm0_junction_type:n:0\n"
+                                    + "dist_maneuver_m:n:100\n");
+                    check(
+                            f.hud.distance > 0 && f.hud.barOn && f.hud.bar > 0 && f.renderer.progressMode == 1,
+                            label + ": initial progress missing");
+                    int distance = f.hud.distance, bar = f.hud.bar;
+                    f.feed("dist_maneuver_m:n:0\n");
+                    check(
+                            f.hud.distance == distance && f.hud.barOn && f.hud.bar == bar,
+                            label + ": transient distance gap within the same maneuver lost HUD cache");
+                    check(
+                            f.renderer.progressMode == 1
+                                    && f.renderer.progressLevel == bar * 16 / 100
+                                    && f.renderer.progressState == RendererServer.PROGRESS_FILL,
+                            label + ": transient distance gap lost shared renderer progress");
+                    // Geometry refresh and cached reconnect replay must use that same HUD phase.
+                    f.feed("m0_junction_angles:s:-90,0,90\n");
+                    check(
+                            f.renderer.progressMode == 1 && f.renderer.progressLevel == bar * 16 / 100,
+                            label + ": geometry packet replaced cached progress with OFF");
                     f.replay();
+                    check(
+                            f.renderer.progressMode == 1 && f.renderer.progressLevel == bar * 16 / 100,
+                            label + ": cached replay replaced HUD progress");
+                    f.hud.distanceFailures = failure == 1 ? 1 : 0;
+                    f.renderer.failures = failure == 2 ? 1 : 0;
+                    f.feed(replacements[i] + "dist_maneuver_m:n:0\n");
+                    if (failure != 0) {
+                        check(f.state.dirtyMask != 0, label + ": failed delivery lost retry");
+                        f.replay();
+                    }
+                    if (i < 2) neutral(f, label + ": unavailable maneuver must be neutral");
+                    else
+                        check(
+                                f.hud.main == ManeuverMapper.TURN && f.renderer.icon == RendererMapper.ICON_TURN,
+                                label + ": known replacement lost its turn");
+                    check(
+                            f.hud.distance <= 0 && !f.hud.barOn && f.hud.bar == 0,
+                            label + ": HUD inherited previous maneuver distance/progress");
+                    check(
+                            f.renderer.progressMode == 0
+                                    && f.renderer.progressLevel == 0
+                                    && f.renderer.progressState == RendererServer.PROGRESS_OFF,
+                            label + ": renderer retained previous maneuver progress");
+                    check(f.state.dirtyMask == 0, label + ": retry did not converge");
+                    if (i == 0) {
+                        f.feed("dist_maneuver_m:n:100\n");
+                        check(
+                                f.hud.distance == distance && !f.hud.barOn && f.renderer.progressMode == 0,
+                                label + ": neutral guidance must retain a fresh distance without progress");
+                        f.feed("m1_type:n:1\nm1_junction_type:n:0\n");
+                        check(
+                                f.hud.barOn
+                                        && f.renderer.progressMode == 1
+                                        && f.renderer.progressLevel == f.hud.bar * 16 / 100,
+                                label + ": late maneuver data did not restore shared progress");
+                    }
+                } finally {
+                    f.close();
                 }
-                if (i < 2) neutral(f, label + ": unavailable maneuver must be neutral");
-                else check(f.hud.main == ManeuverMapper.TURN && f.renderer.icon == RendererMapper.ICON_TURN,
-                    label + ": known replacement lost its turn");
-                check(f.hud.distance <= 0 && !f.hud.barOn && f.hud.bar == 0,
-                    label + ": HUD inherited previous maneuver distance/progress");
-                check(f.renderer.progressMode == 0 && f.renderer.progressLevel == 0
-                    && f.renderer.progressState == RendererServer.PROGRESS_OFF,
-                    label + ": renderer retained previous maneuver progress");
-                check(f.state.dirtyMask == 0, label + ": retry did not converge");
-                if (i == 0) {
-                    f.feed("dist_maneuver_m:n:100\n");
-                    check(f.hud.distance == distance && !f.hud.barOn && f.renderer.progressMode == 0,
-                        label + ": neutral guidance must retain a fresh distance without progress");
-                    f.feed("m1_type:n:1\nm1_junction_type:n:0\n");
-                    check(f.hud.barOn && f.renderer.progressMode == 1
-                        && f.renderer.progressLevel == f.hud.bar * 16 / 100,
-                        label + ": late maneuver data did not restore shared progress");
-                }
-            } finally { f.close(); }
-        }
+            }
     }
+
     private static void presentationLifecycle() throws Exception {
         Fixture f = new Fixture();
         try {
@@ -277,47 +438,59 @@ public final class ManeuverFieldArrivalTest {
             neutral(f, "active route without maneuver data must be neutral");
             f.feed("m1_type:n:1\nm1_turn_angle:n:-90\nm1_junction_type:n:0\nmaneuver_list:s:0,1\n");
             neutral(f, "missing current maneuver must not borrow the prefetched left turn");
-            for (int type : new int[]{54,255}) {
+            for (int type : new int[] {54, 255}) {
                 f.feed("m0_type:n:" + type + "\n");
                 neutral(f, "unknown received type must remain neutral");
                 check(f.state.mType[0] == type, "presentation overwrote raw unknown type");
             }
             f.feed("m0_type:n:2\n");
-            check(f.hud.main == ManeuverMapper.TURN && f.hud.direction == ManeuverMapper.DIR_RIGHT
-                && f.renderer.icon == RendererMapper.ICON_TURN && f.renderer.angle == 180,
-                "known right turn must not wait for junction metadata");
+            check(
+                    f.hud.main == ManeuverMapper.TURN
+                            && f.hud.direction == ManeuverMapper.DIR_RIGHT
+                            && f.renderer.icon == RendererMapper.ICON_TURN
+                            && f.renderer.angle == 180,
+                    "known right turn must not wait for junction metadata");
             f.feed("m0_junction_type:n:1\n");
             /* No junction gate in this fork (MIBSI parity, issue #9). */
-            check(f.hud.main == ManeuverMapper.TURN && f.renderer.icon == RendererMapper.ICON_TURN,
-                "junction type must not hide a known turn");
+            check(
+                    f.hud.main == ManeuverMapper.TURN && f.renderer.icon == RendererMapper.ICON_TURN,
+                    "junction type must not hide a known turn");
             f.feed("m0_junction_type:n:0\nm0_turn_angle:n:90\n");
-            check(f.state.maneuverCount == 0 && f.hud.main == ManeuverMapper.TURN
-                && f.renderer.icon == RendererMapper.ICON_TURN && f.renderer.angle == 180,
-                "usable current maneuver must not wait for total count");
+            check(
+                    f.state.maneuverCount == 0
+                            && f.hud.main == ManeuverMapper.TURN
+                            && f.renderer.icon == RendererMapper.ICON_TURN
+                            && f.renderer.angle == 180,
+                    "usable current maneuver must not wait for total count");
             f.renderer.failures = 1;
             f.feed("m0_ver:n:2\nm0_type:n:54\n");
-            check(f.state.dirtyMask != 0 && f.renderer.icon == RendererMapper.ICON_TURN,
-                "failed neutral send must retain pending publication");
+            check(
+                    f.state.dirtyMask != 0 && f.renderer.icon == RendererMapper.ICON_TURN,
+                    "failed neutral send must retain pending publication");
             f.replay();
             neutral(f, "unknown replacement must withdraw old turn");
             check(f.state.dirtyMask == 0, "neutral retry did not converge");
             f.feed("route_generation:n:202\nroute_state:n:5\n");
             neutral(f, "rerouting without new data must not retain old turn");
             f.feed("maneuver_list:s:0\nm0_type:n:28\nm0_junction_type:n:0\n");
-            check(f.renderer.icon == RendererMapper.ICON_ROUNDABOUT,
-                "roundabout exit maps from its type alone");
+            check(f.renderer.icon == RendererMapper.ICON_ROUNDABOUT, "roundabout exit maps from its type alone");
             f.feed("m0_junction_type:n:1\nm0_turn_angle:n:90\n");
-            check(f.renderer.icon == RendererMapper.ICON_ROUNDABOUT,
-                "late junction geometry must restore actual roundabout");
+            check(
+                    f.renderer.icon == RendererMapper.ICON_ROUNDABOUT,
+                    "late junction geometry must restore actual roundabout");
             f.feed("route_state:n:0\n");
-            check(f.hud.main == ManeuverMapper.NO_SYMBOL
-                && !field(BAPBridge.class,"bapSessionStarted").getBoolean(f.bridge),
-                "route end must clear guidance instead of emitting neutral arrow");
+            check(
+                    f.hud.main == ManeuverMapper.NO_SYMBOL
+                            && !field(BAPBridge.class, "bapSessionStarted").getBoolean(f.bridge),
+                    "route end must clear guidance instead of emitting neutral arrow");
             int writes = f.renderer.writes;
             f.feed("current_road:s:After route\n");
             check(f.renderer.writes == writes, "inactive metadata resurrected guidance");
-        } finally { f.close(); }
+        } finally {
+            f.close();
+        }
     }
+
     private static void blinkGapPhases() throws Exception {
         Method tick = BAPBridge.class.getDeclaredMethod("sendActionBlinkTick", Integer.TYPE);
         tick.setAccessible(true);
@@ -327,90 +500,118 @@ public final class ManeuverFieldArrivalTest {
                 // Hold the same lock as the blink worker so each tested phase
                 // is deterministic, without sleeping or racing its 600 ms tick.
                 synchronized (f.bridge) {
-                    f.feed("route_generation:n:401\nroute_state:n:1\nmaneuver_count:n:1\n"
-                        + "maneuver_list:s:0\nm0_type:n:2\nm0_junction_type:n:0\ndist_maneuver_m:n:10\n");
+                    f.feed(
+                            "route_generation:n:401\nroute_state:n:1\nmaneuver_count:n:1\n"
+                                    + "maneuver_list:s:0\nm0_type:n:2\nm0_junction_type:n:0\ndist_maneuver_m:n:10\n");
                     int generation = field(BAPBridge.class, "actionBlinkGeneration").getInt(f.bridge);
                     for (int i = 0; i < ticks; i++) tick.invoke(f.bridge, Integer.valueOf(generation));
                     int phase = ticks == 1 ? RendererServer.PROGRESS_BLINK_HIGH : RendererServer.PROGRESS_BLINK_LOW;
                     int bar = f.hud.bar;
-                    check(f.hud.barOn && bar == (ticks == 1 ? 100 : 0)
-                        && f.renderer.progressState == phase, "blink fixture phase missing");
+                    check(
+                            f.hud.barOn && bar == (ticks == 1 ? 100 : 0) && f.renderer.progressState == phase,
+                            "blink fixture phase missing");
                     f.feed("dist_maneuver_m:n:0\n");
                     f.renderer.failures = 1;
                     f.feed("m0_junction_angles:s:-90,0,90\n");
                     check(f.state.dirtyMask != 0, "blink geometry enqueue failure lost retry");
                     f.replay();
-                    check(f.hud.barOn && f.hud.bar == bar && f.renderer.progressMode == 1
-                        && f.renderer.progressLevel == bar * 16 / 100 && f.renderer.progressState == phase,
-                        "distance gap/geometry retry changed the HUD blink phase");
+                    check(
+                            f.hud.barOn
+                                    && f.hud.bar == bar
+                                    && f.renderer.progressMode == 1
+                                    && f.renderer.progressLevel == bar * 16 / 100
+                                    && f.renderer.progressState == phase,
+                            "distance gap/geometry retry changed the HUD blink phase");
                     check(f.state.dirtyMask == 0, "blink geometry retry did not converge");
                 }
-            } finally { f.close(); }
+            } finally {
+                f.close();
+            }
         }
     }
+
     private static void missingJunction() throws Exception {
         Fixture f = new Fixture();
         try {
             f.feed("route_generation:n:501\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n");
-            for (int type : new int[]{1,2}) {
+            for (int type : new int[] {1, 2}) {
                 int direction = type == 1 ? ManeuverMapper.DIR_LEFT : ManeuverMapper.DIR_RIGHT;
                 int angle = type == 1 ? -180 : 180;
-                f.feed("m0_full:n:1\nm0_ver:n:" + type + "\nm0_type:n:" + type
-                    + "\ndist_maneuver_m:n:100\n");
-                check(f.state.mJunctionType[0] == -1 && !f.state.mTurnAnglePresent[0],
-                    "mapping must preserve absent junction and angle in source state");
-                check(f.hud.main == ManeuverMapper.TURN && f.hud.direction == direction
-                    && f.renderer.icon == RendererMapper.ICON_TURN && f.renderer.angle == angle,
-                    "type-only maneuver must reach both HUD and renderer");
-                check(f.hud.barOn && f.hud.bar > 0 && f.renderer.progressMode == 1
-                    && f.renderer.progressLevel == f.hud.bar * 16 / 100,
-                    "type-only maneuver must retain shared approach progress");
+                f.feed("m0_full:n:1\nm0_ver:n:" + type + "\nm0_type:n:" + type + "\ndist_maneuver_m:n:100\n");
+                check(
+                        f.state.mJunctionType[0] == -1 && !f.state.mTurnAnglePresent[0],
+                        "mapping must preserve absent junction and angle in source state");
+                check(
+                        f.hud.main == ManeuverMapper.TURN
+                                && f.hud.direction == direction
+                                && f.renderer.icon == RendererMapper.ICON_TURN
+                                && f.renderer.angle == angle,
+                        "type-only maneuver must reach both HUD and renderer");
+                check(
+                        f.hud.barOn
+                                && f.hud.bar > 0
+                                && f.renderer.progressMode == 1
+                                && f.renderer.progressLevel == f.hud.bar * 16 / 100,
+                        "type-only maneuver must retain shared approach progress");
                 /* This fork maps the icon from type, angle and side only (MIBSI parity,
                  * issue #9): an explicit junction type does not hide the turn. */
-                for (int junction : new int[]{1,2,255}) {
+                for (int junction : new int[] {1, 2, 255}) {
                     f.feed("m0_junction_type:n:" + junction + "\n");
-                    check(f.hud.main == ManeuverMapper.TURN && f.hud.direction == direction
-                        && f.renderer.icon == RendererMapper.ICON_TURN && f.renderer.angle == angle,
-                        "explicit junction type must keep the turn (no junction gate)");
+                    check(
+                            f.hud.main == ManeuverMapper.TURN
+                                    && f.hud.direction == direction
+                                    && f.renderer.icon == RendererMapper.ICON_TURN
+                                    && f.renderer.angle == angle,
+                            "explicit junction type must keep the turn (no junction gate)");
                 }
                 f.feed("m0_junction_type:n:0\n");
-                check(f.hud.main == ManeuverMapper.TURN && f.hud.direction == direction
-                    && f.renderer.angle == angle, "late ordinary junction must restore the same turn");
+                check(
+                        f.hud.main == ManeuverMapper.TURN && f.hud.direction == direction && f.renderer.angle == angle,
+                        "late ordinary junction must restore the same turn");
             }
-            for (int type : new int[]{-1,54,255}) {
+            for (int type : new int[] {-1, 54, 255}) {
                 f.feed("m0_full:n:1\nm0_type:n:" + type + "\n");
                 neutral(f, "missing junction must not make an unknown maneuver concrete");
             }
-            for (int type : new int[]{7,28,46}) {
+            for (int type : new int[] {7, 28, 46}) {
                 /* Roundabout family comes from the type alone in this fork. */
-                check(ManeuverMapper.map(type,90,-1,0,true)[0] == ManeuverMapper.map(type,90,1,0,true)[0]
-                    && ManeuverMapper.map(type,90,1,0,true)[0] != ManeuverMapper.NO_INFO,
-                    "roundabout exit must map the same with or without junction metadata");
+                check(
+                        ManeuverMapper.map(type, 90, -1, 0, true)[0] == ManeuverMapper.map(type, 90, 1, 0, true)[0]
+                                && ManeuverMapper.map(type, 90, 1, 0, true)[0] != ManeuverMapper.NO_INFO,
+                        "roundabout exit must map the same with or without junction metadata");
             }
-        } finally { f.close(); }
-    }
-    private static void presentationMatrix() {
-        RouteGuidance.State s = new RouteGuidance.State();
-        s.maneuverOrder = new int[]{0,1}; s.mType[1] = ManeuverMapper.MT_LEFT_TURN;
-        for (int type = -1; type <= 255; type++) for (int junction : new int[]{-1,0,1,2,255}) {
-            s.mType[0] = type; s.mJunctionType[0] = junction;
-            s.mTurnAngle[0] = 90; s.mTurnAnglePresent[0] = true;
-            int[] raw = ManeuverMapper.map(type,90,junction,0,true);
-            ManeuverPresentation p = ManeuverPresentation.resolve(s,true);
-            check(p != ManeuverPresentation.NONE, "active instruction must not be blank");
-            check(ManeuverPresentation.resolve(s,false) == ManeuverPresentation.NONE,
-                "inactive stale maneuver must not resurrect guidance");
-            if (ManeuverMapper.isValidType(type) && raw[0] != ManeuverMapper.NO_INFO
-                    && raw[0] != ManeuverMapper.NO_SYMBOL) {
-                check(p.slot == 0 && p.main == raw[0] && p.direction == raw[1],
-                    "supported mapping changed");
-            } else {
-                check(p == ManeuverPresentation.FOLLOW, "unavailable instruction must be neutral");
-            }
-            check(s.mType[0] == type && s.mJunctionType[0] == junction,
-                "selection overwrote source metadata");
+        } finally {
+            f.close();
         }
     }
+
+    private static void presentationMatrix() {
+        RouteGuidance.State s = new RouteGuidance.State();
+        s.maneuverOrder = new int[] {0, 1};
+        s.mType[1] = ManeuverMapper.MT_LEFT_TURN;
+        for (int type = -1; type <= 255; type++)
+            for (int junction : new int[] {-1, 0, 1, 2, 255}) {
+                s.mType[0] = type;
+                s.mJunctionType[0] = junction;
+                s.mTurnAngle[0] = 90;
+                s.mTurnAnglePresent[0] = true;
+                int[] raw = ManeuverMapper.map(type, 90, junction, 0, true);
+                ManeuverPresentation p = ManeuverPresentation.resolve(s, true);
+                check(p != ManeuverPresentation.NONE, "active instruction must not be blank");
+                check(
+                        ManeuverPresentation.resolve(s, false) == ManeuverPresentation.NONE,
+                        "inactive stale maneuver must not resurrect guidance");
+                if (ManeuverMapper.isValidType(type)
+                        && raw[0] != ManeuverMapper.NO_INFO
+                        && raw[0] != ManeuverMapper.NO_SYMBOL) {
+                    check(p.slot == 0 && p.main == raw[0] && p.direction == raw[1], "supported mapping changed");
+                } else {
+                    check(p == ManeuverPresentation.FOLLOW, "unavailable instruction must be neutral");
+                }
+                check(s.mType[0] == type && s.mJunctionType[0] == junction, "selection overwrote source metadata");
+            }
+    }
+
     private static void farStraightTransition() throws Exception {
         /* This fork: follow road beyond the prepare zone is the default preview
          * (no /mnt/app/carplay_rgd.next_maneuver marker); set it explicitly. */
@@ -419,137 +620,195 @@ public final class ManeuverFieldArrivalTest {
                 Fixture f = new Fixture();
                 set(f.bridge, BAPBridge.class, "followWhenFar", Boolean.TRUE);
                 try {
-                    f.feed("route_generation:n:401\nroute_state:n:1\nmaneuver_count:n:1\n"
-                        + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:2\nm0_junction_type:n:0\n"
-                        + "dist_maneuver_m:n:5000\n");
-                    check(f.renderer.icon == RendererMapper.ICON_APPROACH && f.renderer.progressMode == 0,
-                        "far-straight fixture must start with an unfilled follow icon");
+                    f.feed(
+                            "route_generation:n:401\nroute_state:n:1\nmaneuver_count:n:1\n"
+                                    + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:2\nm0_junction_type:n:0\n"
+                                    + "dist_maneuver_m:n:5000\n");
+                    check(
+                            f.renderer.icon == RendererMapper.ICON_APPROACH && f.renderer.progressMode == 0,
+                            "far-straight fixture must start with an unfilled follow icon");
                     f.hud.maneuverStateFailures = failure;
                     f.feed("dist_maneuver_m:n:100\n");
-                    check(f.renderer.progressOnFollow == 0,
-                        "approach progress reached the old follow icon before maneuver geometry");
+                    check(
+                            f.renderer.progressOnFollow == 0,
+                            "approach progress reached the old follow icon before maneuver geometry");
                     if (failure != 0) {
-                        check(f.renderer.icon == RendererMapper.ICON_APPROACH && f.renderer.progressMode == 0,
-                            "failed HUD update changed the old renderer's progress");
-                        check((f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
-                            "synthetic approach icon refresh was lost on failure");
+                        check(
+                                f.renderer.icon == RendererMapper.ICON_APPROACH && f.renderer.progressMode == 0,
+                                "failed HUD update changed the old renderer's progress");
+                        check(
+                                (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
+                                "synthetic approach icon refresh was lost on failure");
                         f.feed("dist_maneuver_m:n:90\n");
                     }
-                    check(f.renderer.icon == 2 && f.renderer.progressMode == 1,
-                        "approach update/retry did not converge to the turn with progress");
-                    check(f.state.dirtyMask == 0 && !field(BAPBridge.class, "rendererManeuverPending").getBoolean(f.bridge),
-                        "successful approach geometry remained pending");
+                    check(
+                            f.renderer.icon == 2 && f.renderer.progressMode == 1,
+                            "approach update/retry did not converge to the turn with progress");
+                    check(
+                            f.state.dirtyMask == 0
+                                    && !field(BAPBridge.class, "rendererManeuverPending").getBoolean(f.bridge),
+                            "successful approach geometry remained pending");
                     int writes = f.renderer.writes;
                     f.replay();
                     check(f.renderer.writes == writes, "accepted approach geometry restarted on replay");
-                } finally { f.close(); }
+                } finally {
+                    f.close();
+                }
             }
         }
     }
+
     private static void sourceStacks() throws Exception {
         Fixture f = new Fixture();
         try {
-            f.feed("route_generation:n:501\nroute_state:n:1\nmaneuver_count:n:1\n"
-                + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:31\ndist_maneuver_m:n:100\n");
+            f.feed(
+                    "route_generation:n:501\nroute_state:n:1\nmaneuver_count:n:1\n"
+                            + "maneuver_list:s:0\nm0_ver:n:1\nm0_type:n:31\ndist_maneuver_m:n:100\n");
             // Upstream gates roundabout types on junction=1 (FOLLOW here). This branch maps the
             // icon from the type alone (MIBSI parity, #9): default = plain mapper, no compensation.
-            int[] plainHud = ManeuverMapper.map(31, 1000, ManeuverMapper.JUNCTION_NOT_SET,
-                ManeuverMapper.DRIVING_SIDE_RIGHT, false);
+            int[] plainHud =
+                    ManeuverMapper.map(
+                            31, 1000, ManeuverMapper.JUNCTION_NOT_SET, ManeuverMapper.DRIVING_SIDE_RIGHT, false);
             ManeuverSemantics plainSem = ManeuverPresentation.resolve(f.state, true).semantics;
-            check(f.hud.main == plainHud[0] && f.hud.direction == plainHud[1]
-                && (plainSem == null || (!plainSem.junctionInferred && !plainSem.hasAngle()
-                    && plainSem.exitNumber == 0)), "unknown source uses default");
+            check(
+                    f.hud.main == plainHud[0]
+                            && f.hud.direction == plainHud[1]
+                            && (plainSem == null
+                                    || (!plainSem.junctionInferred
+                                            && !plainSem.hasAngle()
+                                            && plainSem.exitNumber == 0)),
+                    "unknown source uses default");
             f.renderer.failures = 1;
             f.feed("source_name:s:百度地图\n");
-            check(f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT && f.hud.direction == ManeuverMapper.DIR_LEFT,
-                "late Baidu source did not reach HUD");
-            check((f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
-                "late source lost failed renderer refresh");
+            check(
+                    f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT && f.hud.direction == ManeuverMapper.DIR_LEFT,
+                    "late Baidu source did not reach HUD");
+            check(
+                    (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
+                    "late source lost failed renderer refresh");
             f.feed("dist_maneuver_m:n:90\n");
-            check(f.renderer.icon == RendererMapper.ICON_ROUNDABOUT && f.renderer.angle == -180,
-                "renderer retry did not use Baidu semantic direction");
+            check(
+                    f.renderer.icon == RendererMapper.ICON_ROUNDABOUT && f.renderer.angle == -180,
+                    "renderer retry did not use Baidu semantic direction");
             int writes = f.renderer.writes;
-            f.feed("source_name:s:百度地图\n"); f.replay();
+            f.feed("source_name:s:百度地图\n");
+            f.replay();
             check(f.renderer.writes == writes, "same source restarted animation");
-            f.feed("source_name:s:Amap\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
-                + "m0_ver:n:1\nm0_type:n:28\nm0_junction_type:n:0\ndist_maneuver_m:n:100\n");
-            check(f.hud.direction == ManeuverMapper.DIR_LEFT && f.renderer.angle == -180
-                && f.state.mJunctionType[0] == 0, "AMap CP28 did not use separate left-circle compensation");
+            f.feed(
+                    "source_name:s:Amap\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
+                            + "m0_ver:n:1\nm0_type:n:28\nm0_junction_type:n:0\ndist_maneuver_m:n:100\n");
+            check(
+                    f.hud.direction == ManeuverMapper.DIR_LEFT
+                            && f.renderer.angle == -180
+                            && f.state.mJunctionType[0] == 0,
+                    "AMap CP28 did not use separate left-circle compensation");
             f.renderer.failures = 1;
             f.feed("m0_type:n:29\n");
-            check(f.hud.main == ManeuverMapper.EXIT_ROUNDABOUT_TRS_RIGHT
-                && (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
-                "AMap departure HUD/send failure not retained");
+            check(
+                    f.hud.main == ManeuverMapper.EXIT_ROUNDABOUT_TRS_RIGHT
+                            && (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
+                    "AMap departure HUD/send failure not retained");
             f.feed("dist_maneuver_m:n:90\n");
-            check(f.renderer.icon == RendererMapper.ICON_ROUNDABOUT_EXIT,
-                "AMap departure retry collapsed to straight-circle fallback");
-            writes = f.renderer.writes; f.replay();
+            check(
+                    f.renderer.icon == RendererMapper.ICON_ROUNDABOUT_EXIT,
+                    "AMap departure retry collapsed to straight-circle fallback");
+            writes = f.renderer.writes;
+            f.replay();
             check(f.renderer.writes == writes, "AMap departure replay restarted transition");
             f.feed("m0_type:n:30\n");
-            check(f.hud.direction == ManeuverMapper.DIR_RIGHT && f.renderer.angle == 180,
-                "AMap CP30 inherited Baidu's forward-left direction");
+            check(
+                    f.hud.direction == ManeuverMapper.DIR_RIGHT && f.renderer.angle == 180,
+                    "AMap CP30 inherited Baidu's forward-left direction");
             // Same slot/version/generation, different provider; clear stale phase and geometry.
             // Real Yandex packets omit TLV 0x08 (m0_driving_side), so schematic activates immediately.
-            f.feed("source_name:s:Yandex Navi\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
-                + "m0_ver:n:1\nm0_type:n:31\nm0_junction_type:n:1\n");
-            check(f.state.distManeuverM == -1 && f.state.mDrivingSide[0] == -1
-                && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT && f.renderer.angle == -135
-                && f.renderer.progressMode == 0 && !f.hud.barOn,
-                "Yandex absent drivingSide must clear Baidu progress and render fourth-exit schematic");
-            check(ManeuverPresentation.resolve(f.state, true).semantics.exitNumber == 4,
-                "bridge path lost Yandex ordinal");
+            f.feed(
+                    "source_name:s:Yandex Navi\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
+                            + "m0_ver:n:1\nm0_type:n:31\nm0_junction_type:n:1\n");
+            check(
+                    f.state.distManeuverM == -1
+                            && f.state.mDrivingSide[0] == -1
+                            && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT
+                            && f.renderer.angle == -135
+                            && f.renderer.progressMode == 0
+                            && !f.hud.barOn,
+                    "Yandex absent drivingSide must clear Baidu progress and render fourth-exit schematic");
+            check(
+                    ManeuverPresentation.resolve(f.state, true).semantics.exitNumber == 4,
+                    "bridge path lost Yandex ordinal");
             f.feed("m0_driving_side:n:1\n");
-            check(f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_LEFT && f.renderer.angle == 135,
-                "late explicit LHT circulation side must mirror schematic");
+            check(
+                    f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_LEFT && f.renderer.angle == 135,
+                    "late explicit LHT circulation side must mirror schematic");
             f.feed("m0_driving_side:n:0\n");
-            check(f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT && f.renderer.angle == -135,
-                "late explicit RHT circulation side must restore schematic");
+            check(
+                    f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT && f.renderer.angle == -135,
+                    "late explicit RHT circulation side must restore schematic");
             f.renderer.failures = 1;
             f.feed("m0_type:n:33\n");
-            check(f.hud.direction == ManeuverMapper.DIR_LEFT
-                && (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
-                "sixth-exit schematic HUD / failed renderer retry");
+            check(
+                    f.hud.direction == ManeuverMapper.DIR_LEFT
+                            && (f.state.dirtyMask & RouteGuidance.State.DIRTY_MANEUVER_ICON) != 0,
+                    "sixth-exit schematic HUD / failed renderer retry");
             f.feed("dist_maneuver_m:n:90\n");
             check(f.renderer.angle == -180, "schematic retry lost selected sixth exit");
-            check(Arrays.equals(f.hud.streets, new byte[]{(byte)160, (byte)192, (byte)224, 0, 32, 96})
-                && Arrays.equals(f.renderer.junctionAngles, new int[]{270, 180, 90, 0, -90, -180, -270})
-                && !f.renderer.snapToRoad, "actual outputs must retain five before and one after");
-            writes = f.renderer.writes; f.replay();
+            check(
+                    Arrays.equals(f.hud.streets, new byte[] {(byte) 160, (byte) 192, (byte) 224, 0, 32, 96})
+                            && Arrays.equals(f.renderer.junctionAngles, new int[] {270, 180, 90, 0, -90, -180, -270})
+                            && !f.renderer.snapToRoad,
+                    "actual outputs must retain five before and one after");
+            writes = f.renderer.writes;
+            f.replay();
             check(f.renderer.writes == writes, "schematic replay restarted animation");
             f.feed("m0_turn_angle:n:0\n");
-            check(f.hud.direction == ManeuverMapper.DIR_STRAIGHT && f.renderer.angle == 0
-                && ManeuverPresentation.resolve(f.state, true).schematic == null
-                && f.hud.streets.length == 0 && f.renderer.junctionAngles.length == 0,
-                "late actual angle must replace both schematic outputs");
+            check(
+                    f.hud.direction == ManeuverMapper.DIR_STRAIGHT
+                            && f.renderer.angle == 0
+                            && ManeuverPresentation.resolve(f.state, true).schematic == null
+                            && f.hud.streets.length == 0
+                            && f.renderer.junctionAngles.length == 0,
+                    "late actual angle must replace both schematic outputs");
             // Live #92 Yandex Maps mN_full=1 frames (type=29 exit 2, type=30 exit 3, no TLV 0x08).
-            f.feed("source_name:s:Яндекс\u00a0Карты\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
-                + "m0_full:n:1\nm0_ver:n:2\nm0_type:n:29\nm0_turn_angle:n:1000\nm0_exit_angle:n:1000\n"
-                + "m0_junction_type:n:1\nm0_name:s:ул. Кирова\ndist_maneuver_m:n:300\n");
-            check(f.state.mDrivingSide[0] == -1
-                && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT
-                && f.hud.direction == ManeuverMapper.DIR_STRAIGHT
-                && Arrays.equals(f.hud.streets, new byte[]{(byte)192, 64})
-                && f.renderer.icon == RendererMapper.ICON_ROUNDABOUT && f.renderer.angle == 0
-                && Arrays.equals(f.renderer.junctionAngles, new int[]{180, 0, -180})
-                && !f.renderer.snapToRoad,
-                "live Yandex Maps exit 2 without TLV 0x08 must emit side streets +90/-90");
-            f.feed("m0_full:n:1\nm0_ver:n:3\nm0_type:n:30\nm0_turn_angle:n:1000\nm0_exit_angle:n:1000\n"
-                + "m0_junction_type:n:1\nm0_name:s:ул. Кирова\ndist_maneuver_m:n:200\n");
-            check(f.state.mDrivingSide[0] == -1
-                && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT
-                && f.hud.direction == ManeuverMapper.DIR_SLIGHT_LEFT
-                && f.hud.streets.length == 3
-                && f.renderer.icon == RendererMapper.ICON_ROUNDABOUT && f.renderer.angle == -90
-                && Arrays.equals(f.renderer.junctionAngles, new int[]{225, 90, -90, -225})
-                && !f.renderer.snapToRoad,
-                "live Yandex Maps exit 3 without TLV 0x08 must point -45 deg with 3 side roads");
-            f.feed("source_name:s:Google Maps\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
-                + "m0_ver:n:1\nm0_type:n:2\ndist_maneuver_m:n:100\n");
-            check(f.hud.main == ManeuverMapper.TURN && f.hud.direction == ManeuverMapper.DIR_RIGHT
-                && f.renderer.icon == RendererMapper.ICON_TURN && f.renderer.angle == 180,
-                "default stack did not resume normal mapping");
-        } finally { f.close(); }
+            f.feed(
+                    "source_name:s:Яндекс\u00a0Карты\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
+                            + "m0_full:n:1\nm0_ver:n:2\nm0_type:n:29\nm0_turn_angle:n:1000\nm0_exit_angle:n:1000\n"
+                            + "m0_junction_type:n:1\nm0_name:s:ул. Кирова\ndist_maneuver_m:n:300\n");
+            check(
+                    f.state.mDrivingSide[0] == -1
+                            && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT
+                            && f.hud.direction == ManeuverMapper.DIR_STRAIGHT
+                            && Arrays.equals(f.hud.streets, new byte[] {(byte) 192, 64})
+                            && f.renderer.icon == RendererMapper.ICON_ROUNDABOUT
+                            && f.renderer.angle == 0
+                            && Arrays.equals(f.renderer.junctionAngles, new int[] {180, 0, -180})
+                            && !f.renderer.snapToRoad,
+                    "live Yandex Maps exit 2 without TLV 0x08 must emit side streets +90/-90");
+            f.feed(
+                    "m0_full:n:1\nm0_ver:n:3\nm0_type:n:30\nm0_turn_angle:n:1000\nm0_exit_angle:n:1000\n"
+                            + "m0_junction_type:n:1\nm0_name:s:ул. Кирова\ndist_maneuver_m:n:200\n");
+            check(
+                    f.state.mDrivingSide[0] == -1
+                            && f.hud.main == ManeuverMapper.ROUNDABOUT_TRS_RIGHT
+                            && f.hud.direction == ManeuverMapper.DIR_SLIGHT_LEFT
+                            && f.hud.streets.length == 3
+                            && f.renderer.icon == RendererMapper.ICON_ROUNDABOUT
+                            && f.renderer.angle == -90
+                            && Arrays.equals(f.renderer.junctionAngles, new int[] {225, 90, -90, -225})
+                            && !f.renderer.snapToRoad,
+                    "live Yandex Maps exit 3 without TLV 0x08 must point -45 deg with 3 side roads");
+            f.feed(
+                    "source_name:s:Google Maps\nroute_state:n:1\nmaneuver_count:n:1\nmaneuver_list:s:0\n"
+                            + "m0_ver:n:1\nm0_type:n:2\ndist_maneuver_m:n:100\n");
+            check(
+                    f.hud.main == ManeuverMapper.TURN
+                            && f.hud.direction == ManeuverMapper.DIR_RIGHT
+                            && f.renderer.icon == RendererMapper.ICON_TURN
+                            && f.renderer.angle == 180,
+                    "default stack did not resume normal mapping");
+        } finally {
+            f.close();
+        }
     }
+
     public static void main(String[] args) throws Exception {
         Log.setLevel(-1);
         sourceStacks();
@@ -560,10 +819,15 @@ public final class ManeuverFieldArrivalTest {
         presentationMatrix();
         presentationLifecycle();
         List<int[]> permutations = new ArrayList<int[]>();
-        permute(new int[]{0, 1, 2, 3, 4, 5}, 0, permutations);
+        permute(new int[] {0, 1, 2, 3, 4, 5}, 0, permutations);
         check(permutations.size() == 720, "six distinct fields must have 720 arrival orders");
         for (int mode = 0; mode < 3; mode++) for (int[] order : permutations) run(order, mode);
-        System.out.println("ManeuverFieldArrivalTest: PASS (720 orders x 3 modes = " + cases + " cases, " + checks
-            + " checks; initial route, reused-slot reroute, failed enqueue/replay, stale deltas and look-ahead)");
+        System.out.println(
+                "ManeuverFieldArrivalTest: PASS (720 orders x 3 modes = "
+                        + cases
+                        + " cases, "
+                        + checks
+                        + " checks; initial route, reused-slot reroute, failed enqueue/replay, stale deltas and"
+                        + " look-ahead)");
     }
 }

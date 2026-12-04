@@ -7,7 +7,7 @@
 #define AA_TRIP_PATH "/tmp/aa_trip"
 #endif
 #define AA_TRIP_RECORD_SIZE 320
-#define AA_TRIP_DEST_SIZE 256
+#define AA_TRIP_DEST_SIZE   256
 
 typedef struct {
     char destination[AA_TRIP_DEST_SIZE];

@@ -61,13 +61,13 @@ typedef struct {
 } hook_airplay_seams_t;
 
 /* State Events */
-#define HOOK_EVENT_INIT             1
-#define HOOK_EVENT_SHUTDOWN         2
-#define HOOK_EVENT_DISCONNECT       3
-#define HOOK_EVENT_IDENTIFY_START   5
-#define HOOK_EVENT_IDENTIFY_OK      6
-#define HOOK_EVENT_IDENTIFY_END     7
-#define HOOK_EVENT_AUTH_DONE        8
+#define HOOK_EVENT_INIT           1
+#define HOOK_EVENT_SHUTDOWN       2
+#define HOOK_EVENT_DISCONNECT     3
+#define HOOK_EVENT_IDENTIFY_START 5
+#define HOOK_EVENT_IDENTIFY_OK    6
+#define HOOK_EVENT_IDENTIFY_END   7
+#define HOOK_EVENT_AUTH_DONE      8
 
 /* Hook Module Definition.
  *

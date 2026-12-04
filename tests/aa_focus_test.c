@@ -21,52 +21,60 @@
 
 static char pause_path[512], refocus_off_path[512], hidden_path[512];
 #define AA_MARKER_PAUSE_HIDDEN pause_path
-#define AA_MARKER_REFOCUS_OFF refocus_off_path
-#define AA_HIDDEN_PATH hidden_path
-#define FOCUS_CHECK_MS 20u
-#define REFOCUS_GAP_MS 300u
-#define REFOCUS_BACK_MS 40u
-#define WANT_QUIET_MS 150u
+#define AA_MARKER_REFOCUS_OFF  refocus_off_path
+#define AA_HIDDEN_PATH         hidden_path
+#define FOCUS_CHECK_MS         20u
+#define REFOCUS_GAP_MS         300u
+#define REFOCUS_BACK_MS        40u
+#define WANT_QUIET_MS          150u
 #include "../aa_hook/aa_focus.c"
 
 static int wait_logs;
-void aa_log(const char *fmt, ...) { if (!strncmp(fmt, "focus.keyframe_wanted", 21)) wait_logs++; }
-int aa_marker(const char *path) { return access(path, F_OK) == 0; }
+void aa_log(const char *fmt, ...) {
+    if (!strncmp(fmt, "focus.keyframe_wanted", 21)) wait_logs++;
+}
+int aa_marker(const char *path) {
+    return access(path, F_OK) == 0;
+}
 static int wanted;                      /* the tee's level: the renderer still needs a key frame */
-int aa_tee_keyframe_wanted(void) { return wanted; }
+int aa_tee_keyframe_wanted(void) {
+    return wanted;
+}
 
 static int calls, last_mode;
-static void fake_focus(void *sink, int mode, int unsolicited)
-{
+static void fake_focus(void *sink, int mode, int unsolicited) {
     (void)sink;
     assert(unsolicited == 1);
     calls++;
     last_mode = mode;
 }
 
-static void put(const char *path, const char *text)
-{
+static void put(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
     assert(f && fputs(text, f) >= 0 && fclose(f) == 0);
 }
 
 /* Tick for ms milliseconds, every 5 ms, as the receiver thread would. */
-static void run(void *sink, unsigned ms)
-{
+static void run(void *sink, unsigned ms) {
     unsigned t;
-    for (t = 0; t < ms; t += 5) { aa_focus_tick(sink, fake_focus); usleep(5000); }
+    for (t = 0; t < ms; t += 5) {
+        aa_focus_tick(sink, fake_focus);
+        usleep(5000);
+    }
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     unsigned char sink[32] = {0}, sink2[32] = {0};
     int i;
     assert(argc == 2);
     snprintf(pause_path, sizeof(pause_path), "%s/pause", argv[1]);
     snprintf(refocus_off_path, sizeof(refocus_off_path), "%s/refocus_off", argv[1]);
     snprintf(hidden_path, sizeof(hidden_path), "%s/hidden", argv[1]);
-    unlink(pause_path); unlink(refocus_off_path); unlink(hidden_path);
-    sink[4] = 1; sink2[4] = 1;          /* channel open */
+    unlink(pause_path);
+    unlink(refocus_off_path);
+    unlink(hidden_path);
+    sink[4] = 1;
+    sink2[4] = 1;          /* channel open */
 
     /* Refocus opted out, no pause marker: hidden map and key-frame requests change nothing. */
     put(refocus_off_path, "");
@@ -84,7 +92,12 @@ int main(int argc, char **argv)
     wanted = 1;
     run(sink, 250);
     assert(calls == 0 && wait_logs == 2);
-    for (i = 0; i < 8; i++) { wanted = 0; usleep(300000); wanted = 1; run(sink, 30); }
+    for (i = 0; i < 8; i++) {
+        wanted = 0;
+        usleep(300000);
+        wanted = 1;
+        run(sink, 30);
+    }
     assert(calls == 0 && wait_logs == 10);
 
     /* Pause marker: hidden -> NATIVE, shown -> PROJECTED, once each. */
@@ -147,7 +160,9 @@ int main(int argc, char **argv)
     run(sink2, 40);
     assert(calls == 2);                     /* closed channel: nothing sent */
 
-    unlink(pause_path); unlink(refocus_off_path); unlink(hidden_path);
+    unlink(pause_path);
+    unlink(refocus_off_path);
+    unlink(hidden_path);
     printf("aa_focus_test: opted out = nothing sent, one log line per key-frame wait, pause while "
            "hidden, refocus bounce by default, an answered request not served again (#79), a standing one "
            "asked again after the gap, no refocus while paused or on a resume, nothing before "

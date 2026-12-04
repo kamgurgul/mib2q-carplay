@@ -17,14 +17,14 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
 /**
- * Issue #69: the "Your iPhone is in Apple CarPlay mode" popup is skipped whenever its phone
- * state is entered, also when the phone app's deep history brings it back with no guard.
- * Runs the real stock PhoneSMM tables (stock/base.jar) under CarPlayPhoneSMM.
+ * Issue #69: the "Your iPhone is in Apple CarPlay mode" popup is skipped whenever its phone state is entered, also when
+ * the phone app's deep history brings it back with no guard. Runs the real stock PhoneSMM tables (stock/base.jar) under
+ * CarPlayPhoneSMM.
  */
 public final class CarPlayDisclaimerSkipTest {
     private static final int DISCLAIMER_P5152 = 300553;
-    private static final int OTHER_STATE = 300003;          /* telCenter child, no stock enter action */
-    private static final int GUARDED_ENTRY = 300002;        /* telCenter ENTER, branch 0 = popup */
+    private static final int OTHER_STATE = 300003; /* telCenter child, no stock enter action */
+    private static final int GUARDED_ENTRY = 300002; /* telCenter ENTER, branch 0 = popup */
     private static int failures;
 
     /* The live value of SHOW_CAR_PLAY_DISCLAIMER_CHOICE (301049) the stock guard reads. */
@@ -36,11 +36,16 @@ public final class CarPlayDisclaimerSkipTest {
     public static void main(String[] args) throws Exception {
         final LogChannel silent = silentLog();
         /* Stock models log through the model bank; give it a silent channel first. */
-        AbstractModelBank.initLogging((LogChannelFactory) Proxy.newProxyInstance(
-            LogChannelFactory.class.getClassLoader(), new Class[] { LogChannelFactory.class },
-            new InvocationHandler() {
-                public Object invoke(Object p, Method m, Object[] a) { return silent; }
-            }));
+        AbstractModelBank.initLogging(
+                (LogChannelFactory)
+                        Proxy.newProxyInstance(
+                                LogChannelFactory.class.getClassLoader(),
+                                new Class[] {LogChannelFactory.class},
+                                new InvocationHandler() {
+                                    public Object invoke(Object p, Method m, Object[] a) {
+                                        return silent;
+                                    }
+                                }));
         showDisclaimer = new ChoiceModel(CarPlayPhoneSMM.SHOW_CAR_PLAY_DISCLAIMER_CHOICE);
         switchToCarPlay = new ChoiceModel(4095);
 
@@ -50,8 +55,9 @@ public final class CarPlayDisclaimerSkipTest {
         setField(AbstractSMM.class, smm, "hmiService", hmiService());
         SMServices services = services();
 
-        check(getInt(smm, "disclaimerState") == DISCLAIMER_P5152,
-              "popup state resolved from the stock label table: " + getInt(smm, "disclaimerState"));
+        check(
+                getInt(smm, "disclaimerState") == DISCLAIMER_P5152,
+                "popup state resolved from the stock label table: " + getInt(smm, "disclaimerState"));
         check(smm.getState(DISCLAIMER_P5152).hasEnterAction(), "popup state has an enter action");
 
         /* MENU -> Telephone after a skip: history re-enters the popup, no guard runs. */
@@ -100,14 +106,18 @@ public final class CarPlayDisclaimerSkipTest {
     }
 
     private static void stateForLabel() {
-        String[] labels = { "telIntellicall", CarPlayPhoneSMM.DISCLAIMER_LABEL, "telCenter" };
-        int[] ids = { 300067, 300553, 300004 };
-        check(CarPlayDisclaimerSkip.stateForLabel(labels, ids, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 300553,
-              "label lookup finds the popup");
+        String[] labels = {"telIntellicall", CarPlayPhoneSMM.DISCLAIMER_LABEL, "telCenter"};
+        int[] ids = {300067, 300553, 300004};
+        check(
+                CarPlayDisclaimerSkip.stateForLabel(labels, ids, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 300553,
+                "label lookup finds the popup");
         check(CarPlayDisclaimerSkip.stateForLabel(labels, ids, "missing") == 0, "unknown label -> 0");
-        check(CarPlayDisclaimerSkip.stateForLabel(labels, new int[] { 1 }, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 0,
-              "short ID list -> 0, no exception");
-        check(CarPlayDisclaimerSkip.stateForLabel(null, ids, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 0, "null labels -> 0");
+        check(
+                CarPlayDisclaimerSkip.stateForLabel(labels, new int[] {1}, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 0,
+                "short ID list -> 0, no exception");
+        check(
+                CarPlayDisclaimerSkip.stateForLabel(null, ids, CarPlayPhoneSMM.DISCLAIMER_LABEL) == 0,
+                "null labels -> 0");
     }
 
     private static LogChannel silentLog() throws Exception {
@@ -118,49 +128,58 @@ public final class CarPlayDisclaimerSkipTest {
 
     private static IFrameworkAccess framework() throws Exception {
         final LogChannel silent = silentLog();
-        final IHMIServiceApp app = (IHMIServiceApp) Proxy.newProxyInstance(
-            IHMIServiceApp.class.getClassLoader(), new Class[] { IHMIServiceApp.class },
-            new InvocationHandler() {
-                public Object invoke(Object p, Method m, Object[] a) {
-                    if (m.getName().equals("getChoiceModel") && ((Integer) a[0]).intValue() == 4095)
-                        return switchToCarPlay;
-                    return defaultValue(m);
-                }
-            });
-        return (IFrameworkAccess) Proxy.newProxyInstance(
-            IFrameworkAccess.class.getClassLoader(), new Class[] { IFrameworkAccess.class },
-            new InvocationHandler() {
-                public Object invoke(Object p, Method m, Object[] a) {
-                    if (m.getName().equals("getLogChannel")) return silent;
-                    if (m.getName().equals("getHmiServiceApp")) return app;
-                    return defaultValue(m);
-                }
-            });
+        final IHMIServiceApp app =
+                (IHMIServiceApp)
+                        Proxy.newProxyInstance(
+                                IHMIServiceApp.class.getClassLoader(),
+                                new Class[] {IHMIServiceApp.class},
+                                new InvocationHandler() {
+                                    public Object invoke(Object p, Method m, Object[] a) {
+                                        if (m.getName().equals("getChoiceModel") && ((Integer) a[0]).intValue() == 4095)
+                                            return switchToCarPlay;
+                                        return defaultValue(m);
+                                    }
+                                });
+        return (IFrameworkAccess)
+                Proxy.newProxyInstance(
+                        IFrameworkAccess.class.getClassLoader(),
+                        new Class[] {IFrameworkAccess.class},
+                        new InvocationHandler() {
+                            public Object invoke(Object p, Method m, Object[] a) {
+                                if (m.getName().equals("getLogChannel")) return silent;
+                                if (m.getName().equals("getHmiServiceApp")) return app;
+                                return defaultValue(m);
+                            }
+                        });
     }
 
     private static HMIService hmiService() {
-        return (HMIService) Proxy.newProxyInstance(
-            HMIService.class.getClassLoader(), new Class[] { HMIService.class },
-            new InvocationHandler() {
-                public Object invoke(Object p, Method m, Object[] a) {
-                    if (m.getName().equals("getModel")) {
-                        int id = ((Integer) a[a.length - 1]).intValue();
-                        if (id == CarPlayPhoneSMM.SHOW_CAR_PLAY_DISCLAIMER_CHOICE) return showDisclaimer;
-                    }
-                    return defaultValue(m);
-                }
-            });
+        return (HMIService)
+                Proxy.newProxyInstance(
+                        HMIService.class.getClassLoader(),
+                        new Class[] {HMIService.class},
+                        new InvocationHandler() {
+                            public Object invoke(Object p, Method m, Object[] a) {
+                                if (m.getName().equals("getModel")) {
+                                    int id = ((Integer) a[a.length - 1]).intValue();
+                                    if (id == CarPlayPhoneSMM.SHOW_CAR_PLAY_DISCLAIMER_CHOICE) return showDisclaimer;
+                                }
+                                return defaultValue(m);
+                            }
+                        });
     }
 
     private static SMServices services() {
-        return (SMServices) Proxy.newProxyInstance(
-            SMServices.class.getClassLoader(), new Class[] { SMServices.class },
-            new InvocationHandler() {
-                public Object invoke(Object p, Method m, Object[] a) {
-                    if (m.getName().equals("pushDrawerIDs")) drawerPushes++;
-                    return defaultValue(m);
-                }
-            });
+        return (SMServices)
+                Proxy.newProxyInstance(
+                        SMServices.class.getClassLoader(),
+                        new Class[] {SMServices.class},
+                        new InvocationHandler() {
+                            public Object invoke(Object p, Method m, Object[] a) {
+                                if (m.getName().equals("pushDrawerIDs")) drawerPushes++;
+                                return defaultValue(m);
+                            }
+                        });
     }
 
     private static Object defaultValue(Method m) {

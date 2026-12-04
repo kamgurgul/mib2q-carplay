@@ -55,33 +55,33 @@
 /* ============================================================
  * Transport
  * ============================================================ */
-#define BUS_TCP_HOST            "127.0.0.1"
-#define BUS_TCP_PORT            19810
-#define BUS_MAGIC               0x43504842u  /* 'CPHB' */
-#define BUS_HEADER_SIZE         16
-#define BUS_MAX_PAYLOAD         (128 * 1024)
+#define BUS_TCP_HOST    "127.0.0.1"
+#define BUS_TCP_PORT    19810
+#define BUS_MAGIC       0x43504842u  /* 'CPHB' */
+#define BUS_HEADER_SIZE 16
+#define BUS_MAX_PAYLOAD (128 * 1024)
 
 /* ============================================================
  * Flags
  * ============================================================ */
-#define BUS_FLAG_STICKY         0x01  /* server caches, replays on sync     */
-#define BUS_FLAG_BINARY         0x02  /* payload is binary, not text k:t:v  */
-#define BUS_FLAG_REPLAY         0x04  /* set by server during snapshot replay */
+#define BUS_FLAG_STICKY 0x01  /* server caches, replays on sync     */
+#define BUS_FLAG_BINARY 0x02  /* payload is binary, not text k:t:v  */
+#define BUS_FLAG_REPLAY 0x04  /* set by server during snapshot replay */
 
 /* ============================================================
  * Event types (Hook -> Java)   range 0x0000 .. 0x00FF
  * ============================================================ */
-#define EVT_HELLO               0x0001  /* server greet on connect, payload: text version info */
-#define EVT_SYNC_BEGIN          0x0002  /* snapshot replay starts            */
-#define EVT_SYNC_END            0x0003  /* snapshot replay finished          */
-#define EVT_PONG                0x0004  /* reply to CMD_PING                 */
+#define EVT_HELLO      0x0001  /* server greet on connect, payload: text version info */
+#define EVT_SYNC_BEGIN 0x0002  /* snapshot replay starts            */
+#define EVT_SYNC_END   0x0003  /* snapshot replay finished          */
+#define EVT_PONG       0x0004  /* reply to CMD_PING                 */
 
-#define EVT_COVERART            0x0010  /* text: crc:n:<u32> path:s:<path>   */
-#define EVT_RGD_UPDATE          0x0020  /* text: route_state + all fields    */
-#define EVT_DEVICE_STATE        0x0030  /* reserved                          */
-#define EVT_TEL_LISTS           0x0040  /* sticky text: r.n / r.<i>.a|b|type|ts|occ, */
+#define EVT_COVERART     0x0010  /* text: crc:n:<u32> path:s:<path>   */
+#define EVT_RGD_UPDATE   0x0020  /* text: route_state + all fields    */
+#define EVT_DEVICE_STATE 0x0030  /* reserved                          */
+#define EVT_TEL_LISTS    0x0040  /* sticky text: r.n / r.<i>.a|b|type|ts|occ, */
                                         /* f.n / f.<i>.a|b (iAP2 ListUpdate)  */
-#define EVT_TEL_COMM            0x0041  /* sticky text: signal, registration,  */
+#define EVT_TEL_COMM     0x0041  /* sticky text: signal, registration,  */
                                         /* airplane, carrier (iAP2 0x4158);   */
                                         /* battery (0-100, -1 unknown) and    */
                                         /* charging (0 off/1 charging/2 full, */
@@ -92,35 +92,35 @@
  *   0x0100 .. 0x01FF : meta / control
  *   0x0200 ..        : reserved
  * ============================================================ */
-#define CMD_SYNC_REQ            0x0100  /* request sticky-state snapshot     */
-#define CMD_PING                0x0101  /* echo test                         */
+#define CMD_SYNC_REQ 0x0100  /* request sticky-state snapshot     */
+#define CMD_PING     0x0101  /* echo test                         */
 
 /* AltScreen commands — Java→hook (bidirectional bus).  BINARY payloads.       */
-#define CMD_ALT_ZOOM            0x0110  /* binary [int8 signed MapScale step]  */
+#define CMD_ALT_ZOOM       0x0110  /* binary [int8 signed MapScale step]  */
                                         /* hook emits UUID-addressed           */
                                         /* changeMapZoomLevel (0=in, 1=out)    */
-#define CMD_ALT_ZONE            0x0111  /* [u8 0=full/1=sport/2=classic][u16 LE durationMs] */
+#define CMD_ALT_ZONE       0x0111  /* [u8 0=full/1=sport/2=classic][u16 LE durationMs] */
                                         /* hook maps each mode to the matching */
                                         /* primary+adjacent viewAreas          */
-#define CMD_ALT_ZONE_ACK        0x0112  /* hook→Java confirmation for a switch */
+#define CMD_ALT_ZONE_ACK   0x0112  /* hook→Java confirmation for a switch */
                                         /* binary [u8 mode][i32 LE status]     */
                                         /* status 0 = phone applied it, else   */
                                         /* OSStatus/send error                 */
 /* More MHI3-ported session commands (Java→hook), all via AirPlayReceiverSessionSendCommand. */
 /* 0x0113 remains reserved (zoom uses the deployed 0x0110 ABI). */
-#define CMD_ALT_APPEARANCE      0x0114  /* binary [u8 target][u8 mode][u8 set] */
+#define CMD_ALT_APPEARANCE 0x0114  /* binary [u8 target][u8 mode][u8 set] */
                                         /* target 0=ui 1=map; day/night sync   */
-#define CMD_ALT_UICTX           0x0115  /* payload = UTF-8 url string — deep-  */
+#define CMD_ALT_UICTX      0x0115  /* payload = UTF-8 url string — deep-  */
                                         /* link cluster UI context             */
-#define CMD_ALT_RGI             0x0116  /* binary [u8 0=off 1=on] — Java's     */
+#define CMD_ALT_RGI        0x0116  /* binary [u8 0=off 1=on] — Java's     */
                                         /* confirmed RGI presentation; hook    */
                                         /* picks the Maps cluster URL (showUI) */
-#define CMD_TEL                 0x0117  /* binary [u8 action][u8 on]: 1 = mute */
+#define CMD_TEL            0x0117  /* binary [u8 action][u8 on]: 1 = mute */
                                         /* (0x4160), 2 = hold (0x415F), 3 =    */
                                         /* accept (0x415B), 4 = end (0x415C),  */
                                         /* 5 = swap (0x415D), 6 = InitiateCall */
                                         /* 0x415A [6][u8 service][AddressBookID] */
-#define CMD_VEHICLE             0x0118  /* binary, Java->hook, little-endian:  */
+#define CMD_VEHICLE        0x0118  /* binary, Java->hook, little-endian:  */
                                         /* [u8 version=1][u8 valid bits: b0    */
                                         /* speed, b1 gear, b2 range, b3 outside */
                                         /* temp, b4 range warning][u16 speed   */
@@ -131,7 +131,7 @@
                                         /* Speed at most 10 Hz, slow fields on */
                                         /* change. Hook: $PASCD (0xFFFB) and   */
                                         /* VehicleStatusUpdate (0xA101).       */
-#define CMD_ALT_HIDDEN          0x0119  /* binary [u8 0=shown 1=hidden]: the    */
+#define CMD_ALT_HIDDEN     0x0119  /* binary [u8 0=shown 1=hidden]: the    */
                                         /* cockpit does not show the phone's   */
                                         /* map (another VC tab, or the Audi    */
                                         /* map by long press). The AltScreen   */
@@ -143,7 +143,7 @@
 /* ============================================================
  * Classification helpers (header range checks, optional)
  * ============================================================ */
-#define BUS_TYPE_IS_EVENT(t)    (((t) & 0xFF00u) == 0x0000)
-#define BUS_TYPE_IS_COMMAND(t)  (((t) & 0xF000u) == 0x0000 && ((t) & 0xFF00u) >= 0x0100)
+#define BUS_TYPE_IS_EVENT(t)   (((t) & 0xFF00u) == 0x0000)
+#define BUS_TYPE_IS_COMMAND(t) (((t) & 0xF000u) == 0x0000 && ((t) & 0xFF00u) >= 0x0100)
 
 #endif /* CARPLAY_BUS_PROTOCOL_H */

@@ -28,6 +28,7 @@
 package com.luka.carplay.rgd;
 
 import com.luka.carplay.framework.Log;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,8 +42,15 @@ public class RendererServer {
     private static final String HOST = "127.0.0.1";
     private static final int PORT = 19800;
     private final int port;
-    public RendererServer() { this(PORT); }
-    RendererServer(int port) { this.port = port; }
+
+    public RendererServer() {
+        this(PORT);
+    }
+
+    RendererServer(int port) {
+        this.port = port;
+    }
+
     private static final int PKT_SIZE = 48;
     private static final int WRITE_QUEUE_CAPACITY = 32;
 
@@ -51,16 +59,16 @@ public class RendererServer {
      * read throws SocketTimeoutException and we drop the dead client.
      * Catches force-killed renderer whose TCP state lingers. */
     private static final int SOCKET_READ_TIMEOUT_MS = 5000;
-    private static final byte EVT_HEARTBEAT   = (byte) 0x80;
-    private static final byte EVT_READY       = (byte) 0x81;
+    private static final byte EVT_HEARTBEAT = (byte) 0x80;
+    private static final byte EVT_READY = (byte) 0x81;
     private static final byte EVT_FRAME_READY = (byte) 0x82;
     private static final byte EVT_FRAME_CLEARED = (byte) 0x83;
 
     /* Command IDs used by this always-on client protocol. */
-    private static final byte CMD_MANEUVER    = 0x01;
-    private static final byte CMD_PROGRESS    = 0x06;
+    private static final byte CMD_MANEUVER = 0x01;
+    private static final byte CMD_PROGRESS = 0x06;
     private static final byte CMD_VISIBLE_AREA = 0x08;
-    private static final byte CMD_CLEAR       = 0x07;
+    private static final byte CMD_CLEAR = 0x07;
     private static final byte CMD_LANES_BEGIN = 0x0c;
     private static final byte CMD_LANES_LANE = 0x0d;
     private static final byte CMD_LANES_COMMIT = 0x0e;
@@ -68,7 +76,7 @@ public class RendererServer {
 
     /* CMD_MANEUVER flags */
     private static final byte MAN_FLAG_SET_PERSP = 0x01;
-    private static final byte MAN_FLAG_PROGRESS  = 0x02;
+    private static final byte MAN_FLAG_PROGRESS = 0x02;
     private static final byte MAN_FLAG_BAP_GEOMETRY = 0x04;
     private static final byte MAN_FLAG_REFRESH = 0x08;
     private static final byte MAN_FLAG_SNAP_TO_ROAD = 0x10;
@@ -76,8 +84,8 @@ public class RendererServer {
     private final Object lock = new Object();
     private final Object writeLock = new Object();
     private ServerSocket server;
-    private Socket sock;             /* protected by lock */
-    private OutputStream out;        /* protected by lock */
+    private Socket sock; /* protected by lock */
+    private OutputStream out; /* protected by lock */
     private Thread acceptThread;
     private Thread writerThread;
     private volatile boolean running;
@@ -123,9 +131,8 @@ public class RendererServer {
     }
 
     /**
-     * Open the listen socket and start the background accept thread.
-     * Non-blocking — returns immediately whether the renderer is up
-     * or not.  Method name kept for BAPBridge call-site compatibility.
+     * Open the listen socket and start the background accept thread. Non-blocking — returns immediately whether the
+     * renderer is up or not. Method name kept for BAPBridge call-site compatibility.
      */
     public boolean connect() {
         synchronized (lock) {
@@ -139,35 +146,50 @@ public class RendererServer {
                 running = true;
                 Log.i(TAG, "listening on " + HOST + ":" + port);
             } catch (IOException e) {
-                if (ss != null) try { ss.close(); } catch (IOException closeError) { }
+                if (ss != null)
+                    try {
+                        ss.close();
+                    } catch (IOException closeError) {
+                    }
                 logBindFailure(e);
                 return false;
             }
 
             final int lifecycle = ++lifecycleGeneration;
             final ServerSocket ownedServer = server;
-            acceptThread = new Thread(new Runnable() {
-                public void run() { acceptLoop(ownedServer, lifecycle); }
-            }, "RendererServer-Accept");
+            acceptThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    acceptLoop(ownedServer, lifecycle);
+                                }
+                            },
+                            "RendererServer-Accept");
             acceptThread.setDaemon(true);
             acceptThread.start();
 
-            writerThread = new Thread(new Runnable() {
-                public void run() { writerLoop(lifecycle); }
-            }, "RendererServer-Write");
+            writerThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    writerLoop(lifecycle);
+                                }
+                            },
+                            "RendererServer-Write");
             writerThread.setDaemon(true);
             writerThread.start();
         }
         return true;
     }
 
-    /** Presentation recovery may call connect every 500 ms while another owner has :19800.
-     * Close every failed socket above and emit at most one warning per 10 seconds. */
+    /**
+     * Presentation recovery may call connect every 500 ms while another owner has :19800. Close every failed socket
+     * above and emit at most one warning per 10 seconds.
+     */
     private void logBindFailure(IOException e) {
         long now = System.currentTimeMillis();
         if (lastBindFailureLogMs == 0 || now - lastBindFailureLogMs >= 10000L) {
-            String suffix = suppressedBindFailures > 0
-                ? " (" + suppressedBindFailures + " repeats suppressed)" : "";
+            String suffix = suppressedBindFailures > 0 ? " (" + suppressedBindFailures + " repeats suppressed)" : "";
             Log.w(TAG, "bind failed: " + e.getMessage() + suffix);
             lastBindFailureLogMs = now;
             suppressedBindFailures = 0;
@@ -177,9 +199,8 @@ public class RendererServer {
     }
 
     /**
-     * Accept loop running on a dedicated thread.  Each accept replaces
-     * any current socket, so renderer respawn -> new accept -> we
-     * automatically pick up the new connection.
+     * Accept loop running on a dedicated thread. Each accept replaces any current socket, so renderer respawn -> new
+     * accept -> we automatically pick up the new connection.
      */
     private boolean isCurrentRun(int lifecycle) {
         return running && lifecycleGeneration == lifecycle;
@@ -188,7 +209,7 @@ public class RendererServer {
     private void acceptLoop(ServerSocket ss, int lifecycle) {
         while (isCurrentRun(lifecycle) && ss != null && !ss.isClosed()) {
             try {
-                final Socket s = ss.accept();    /* blocks until renderer connects */
+                final Socket s = ss.accept(); /* blocks until renderer connects */
                 try {
                     s.setTcpNoDelay(true);
                     /* SO_TIMEOUT on the read side — heartbeat dead-detection.
@@ -201,11 +222,15 @@ public class RendererServer {
 
                     synchronized (lock) {
                         if (!isCurrentRun(lifecycle) || server != ss) {
-                            s.close(); break;
+                            s.close();
+                            break;
                         }
                         /* Drop any stale socket from a previous renderer instance. */
                         if (sock != null) {
-                            try { sock.close(); } catch (Exception e) {}
+                            try {
+                                sock.close();
+                            } catch (Exception e) {
+                            }
                         }
                         sock = s;
                         out = o;
@@ -226,19 +251,26 @@ public class RendererServer {
                      * renderer died.  When it exits, we close the dead
                      * socket and the next accept() loops back to wait for
                      * the respawned renderer. */
-                    Thread reader = new Thread(new Runnable() {
-                        public void run() { readerLoop(s, i); }
-                    }, "RendererServer-Read");
+                    Thread reader =
+                            new Thread(
+                                    new Runnable() {
+                                        public void run() {
+                                            readerLoop(s, i);
+                                        }
+                                    },
+                                    "RendererServer-Read");
                     reader.setDaemon(true);
                     reader.start();
                 } catch (IOException setupEx) {
                     /* accept() succeeded but post-accept setup failed — close the
                      * orphan socket so its FD isn't leaked, then keep accepting. */
-                    try { s.close(); } catch (Exception e2) {}
+                    try {
+                        s.close();
+                    } catch (Exception e2) {
+                    }
                 }
             } catch (IOException e) {
-                if (running) {
-                }
+                if (running) {}
                 /* If the listen socket was closed (dispose()), exit. */
                 synchronized (lock) {
                     if (server == null || server.isClosed()) break;
@@ -248,14 +280,19 @@ public class RendererServer {
         Log.i(TAG, "accept thread exiting");
     }
 
-    /** The only thread allowed to perform the potentially blocking Java socket
-     * write. BAP/HMI callers merely enqueue one fixed packet and return. */
+    /**
+     * The only thread allowed to perform the potentially blocking Java socket write. BAP/HMI callers merely enqueue one
+     * fixed packet and return.
+     */
     private void writerLoop(int lifecycle) {
         while (true) {
             PendingWrite pending;
             synchronized (writeLock) {
                 while (isCurrentRun(lifecycle) && writeCount == 0) {
-                    try { writeLock.wait(); } catch (InterruptedException e) { }
+                    try {
+                        writeLock.wait();
+                    } catch (InterruptedException e) {
+                    }
                 }
                 if (!isCurrentRun(lifecycle)) break;
                 pending = writeQueue[writeHead];
@@ -266,8 +303,10 @@ public class RendererServer {
 
             OutputStream ownedOut;
             synchronized (lock) {
-                if (!isCurrentRun(lifecycle) || out == null || pending == null ||
-                        pending.generation != connectionGeneration) {
+                if (!isCurrentRun(lifecycle)
+                        || out == null
+                        || pending == null
+                        || pending.generation != connectionGeneration) {
                     continue;
                 }
                 ownedOut = out;
@@ -305,8 +344,7 @@ public class RendererServer {
     }
 
     /**
-     * Per-connection reader.  Drains heartbeat frames, exits on
-     * EOF / SO_TIMEOUT / any IO error.  On exit closes the
+     * Per-connection reader. Drains heartbeat frames, exits on EOF / SO_TIMEOUT / any IO error. On exit closes the
      * client socket if it's still ours.
      */
     private void readerLoop(Socket owned, InputStream is) {
@@ -323,8 +361,11 @@ public class RendererServer {
             }
         } catch (IOException e) {
             if (running) {
-                Log.i(TAG, "reader exit: " + e.getClass().getName()
-                        + (e.getMessage() == null ? "" : " " + e.getMessage()));
+                Log.i(
+                        TAG,
+                        "reader exit: "
+                                + e.getClass().getName()
+                                + (e.getMessage() == null ? "" : " " + e.getMessage()));
             }
         } finally {
             boolean lostCurrent = false;
@@ -383,9 +424,9 @@ public class RendererServer {
     }
 
     /**
-     * Lightweight teardown: drop the accepted client socket, keeping the server listen socket
-     * open. Does NOT shut down the renderer; its CarPlay supervisor owns that lifecycle. The
-     * renderer sees the peer close, blanks itself and reconnects. Call on route stop/link loss.
+     * Lightweight teardown: drop the accepted client socket, keeping the server listen socket open. Does NOT shut down
+     * the renderer; its CarPlay supervisor owns that lifecycle. The renderer sees the peer close, blanks itself and
+     * reconnects. Call on route stop/link loss.
      */
     public void disconnectClient() {
         boolean changed;
@@ -400,11 +441,9 @@ public class RendererServer {
     }
 
     /**
-     * Full teardown: close everything (client + server + accept thread).
-     * Call on CarPlay deactivate / HMI shutdown.
+     * Full teardown: close everything (client + server + accept thread). Call on CarPlay deactivate / HMI shutdown.
      *
-     * After dispose() the instance is unusable.  Call connect() again
-     * (or build a new instance) to reopen.
+     * <p>After dispose() the instance is unusable. Call connect() again (or build a new instance) to reopen.
      */
     public void dispose() {
         /* Do NOT send CMD_SHUTDOWN. The CarPlay supervisor owns the renderer and may preserve it
@@ -416,29 +455,48 @@ public class RendererServer {
             everConnected = false;
             closeClientLocked();
             if (server != null) {
-                try { server.close(); } catch (Exception e) {}
+                try {
+                    server.close();
+                } catch (Exception e) {
+                }
                 server = null;
             }
             clearWriteQueue();
-            accept = acceptThread; acceptThread = null;
-            writer = writerThread; writerThread = null;
+            accept = acceptThread;
+            acceptThread = null;
+            writer = writerThread;
+            writerThread = null;
         }
         if (accept != null && accept != Thread.currentThread()) {
-            try { accept.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try {
+                accept.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         if (writer != null && writer != Thread.currentThread()) {
-            try { writer.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try {
+                writer.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         notifyStateChanged("disposed");
     }
 
     private void closeClientLocked() {
         if (out != null) {
-            try { out.close(); } catch (Exception e) {}
+            try {
+                out.close();
+            } catch (Exception e) {
+            }
             out = null;
         }
         if (sock != null) {
-            try { sock.close(); } catch (Exception e) {}
+            try {
+                sock.close();
+            } catch (Exception e) {
+            }
             sock = null;
         }
         connectionGeneration++;
@@ -465,16 +523,14 @@ public class RendererServer {
     /** True only for the currently connected renderer after it has acknowledged a real swap. */
     public boolean isFrameReady() {
         synchronized (lock) {
-            return sock != null && !sock.isClosed() && out != null
-                && frameReady && !clearPending;
+            return sock != null && !sock.isClosed() && out != null && frameReady && !clearPending;
         }
     }
 
     /**
-     * True once the renderer has successfully connected at least once
-     * during the current connect()/disconnect() lifecycle.  Caller uses
-     * this to distinguish "still starting up" (sends fail naturally)
-     * from "had a connection that died" (drop the view, wait for reconnect).
+     * True once the renderer has successfully connected at least once during the current connect()/disconnect()
+     * lifecycle. Caller uses this to distinguish "still starting up" (sends fail naturally) from "had a connection that
+     * died" (drop the view, wait for reconnect).
      */
     public boolean everConnected() {
         return everConnected;
@@ -483,33 +539,68 @@ public class RendererServer {
     /**
      * Send CMD_MANEUVER — push a new maneuver with transition.
      *
-     * @param icon           ICON_* constant (0-9)
-     * @param direction      -1=left, 0=center, +1=right
-     * @param exitAngle      signed degrees
-     * @param drivingSide    0=RHT, 1=LHT
+     * @param icon ICON_* constant (0-9)
+     * @param direction -1=left, 0=center, +1=right
+     * @param exitAngle signed degrees
+     * @param drivingSide 0=RHT, 1=LHT
      * @param junctionAngles signed degree array (may be null)
-     * @param remainingLevel  remaining segments 0-16 (16=far, 0=at maneuver)
-     * @param progressMode   legacy progress mode; blink phases use sendBapProgressManeuver
-     * @param perspective    0=2D, 1=3D after transition (-1=don't change)
+     * @param remainingLevel remaining segments 0-16 (16=far, 0=at maneuver)
+     * @param progressMode legacy progress mode; blink phases use sendBapProgressManeuver
+     * @param perspective 0=2D, 1=3D after transition (-1=don't change)
      */
-    public boolean sendManeuver(int icon, int direction, int exitAngle,
-                                int drivingSide, int[] junctionAngles,
-                                int remainingLevel, int progressMode,
-                                int perspective) {
-        return sendManeuverPacket(icon, direction, exitAngle, drivingSide, junctionAngles,
-            remainingLevel, progressMode, perspective, false, false, false, -1);
+    public boolean sendManeuver(
+            int icon,
+            int direction,
+            int exitAngle,
+            int drivingSide,
+            int[] junctionAngles,
+            int remainingLevel,
+            int progressMode,
+            int perspective) {
+        return sendManeuverPacket(
+                icon,
+                direction,
+                exitAngle,
+                drivingSide,
+                junctionAngles,
+                remainingLevel,
+                progressMode,
+                perspective,
+                false,
+                false,
+                false,
+                -1);
     }
 
-    public static final int PROGRESS_OFF=0, PROGRESS_FILL=1,
-        PROGRESS_BLINK_LOW=2, PROGRESS_BLINK_HIGH=3;
-    private static final int PROGRESS_FLAG=0x20;
+    public static final int PROGRESS_OFF = 0, PROGRESS_FILL = 1, PROGRESS_BLINK_LOW = 2, PROGRESS_BLINK_HIGH = 3;
+    private static final int PROGRESS_FLAG = 0x20;
 
     /** Same legacy packet, with an explicit progress snapshot in unused byte 42. */
-    public boolean sendBapProgressManeuver(int icon, int direction, int exitAngle,
-            int drivingSide, int[] junctionAngles, int level, int mode, int perspective,
-            boolean refresh, boolean snapToRoad, int progressState) {
-        return sendManeuverPacket(icon,direction,exitAngle,drivingSide,junctionAngles,
-            level,mode,perspective,true,refresh,snapToRoad,progressState);
+    public boolean sendBapProgressManeuver(
+            int icon,
+            int direction,
+            int exitAngle,
+            int drivingSide,
+            int[] junctionAngles,
+            int level,
+            int mode,
+            int perspective,
+            boolean refresh,
+            boolean snapToRoad,
+            int progressState) {
+        return sendManeuverPacket(
+                icon,
+                direction,
+                exitAngle,
+                drivingSide,
+                junctionAngles,
+                level,
+                mode,
+                perspective,
+                true,
+                refresh,
+                snapToRoad,
+                progressState);
     }
 
     /** Raw lane guidance is an independent snapshot, never maneuver geometry. */
@@ -519,33 +610,57 @@ public class RendererServer {
             return sendPacket(lanePacket(lanes, laneToken));
         }
     }
+
     static byte[] lanePacket(LaneGuidanceSnapshot lanes, int token) {
         byte[] batch = new byte[(lanes.count + 2) * PKT_SIZE];
-        batch[0] = CMD_LANES_BEGIN; putLaneInt(batch, 2, token);
-        batch[6] = (byte)lanes.count; batch[7] = (byte)(lanes.complete ? 1 : 0);
-        batch[8] = (byte)(lanes.showing ? 1 : 0); putLaneInt(batch, 10, lanes.eventIndex);
+        batch[0] = CMD_LANES_BEGIN;
+        putLaneInt(batch, 2, token);
+        batch[6] = (byte) lanes.count;
+        batch[7] = (byte) (lanes.complete ? 1 : 0);
+        batch[8] = (byte) (lanes.showing ? 1 : 0);
+        putLaneInt(batch, 10, lanes.eventIndex);
         for (int i = 0; i < lanes.count; ++i) {
             int p = (i + 1) * PKT_SIZE;
-            batch[p] = CMD_LANES_LANE; putLaneInt(batch, p + 2, token);
-            batch[p + 6] = (byte)i; putLaneShort(batch, p + 7, lanes.positions[i]);
-            batch[p + 9] = (byte)lanes.status[i]; batch[p + 10] = (byte)lanes.angles[i].length;
+            batch[p] = CMD_LANES_LANE;
+            putLaneInt(batch, p + 2, token);
+            batch[p + 6] = (byte) i;
+            putLaneShort(batch, p + 7, lanes.positions[i]);
+            batch[p + 9] = (byte) lanes.status[i];
+            batch[p + 10] = (byte) lanes.angles[i].length;
             putLaneShort(batch, p + 11, lanes.primary[i]);
-            for (int j = 0; j < lanes.angles[i].length; ++j)
-                putLaneShort(batch, p + 13 + j * 2, lanes.angles[i][j]);
+            for (int j = 0; j < lanes.angles[i].length; ++j) putLaneShort(batch, p + 13 + j * 2, lanes.angles[i][j]);
         }
         int end = (lanes.count + 1) * PKT_SIZE;
-        batch[end] = CMD_LANES_COMMIT; putLaneInt(batch, end + 2, token);
+        batch[end] = CMD_LANES_COMMIT;
+        putLaneInt(batch, end + 2, token);
         return batch; // One writer queue entry: records cannot interleave.
     }
-    private static void putLaneInt(byte[] b, int p, int v) {
-        b[p]=(byte)(v>>>24); b[p+1]=(byte)(v>>>16); b[p+2]=(byte)(v>>>8); b[p+3]=(byte)v;
-    }
-    private static void putLaneShort(byte[] b, int p, int v) { b[p]=(byte)(v>>>8); b[p+1]=(byte)v; }
 
-    private boolean sendManeuverPacket(int icon, int direction, int exitAngle,
-                                      int drivingSide, int[] junctionAngles,
-                                      int remainingLevel, int progressMode,
-                                      int perspective, boolean bapGeometry, boolean refresh, boolean snapToRoad, int progressState) {
+    private static void putLaneInt(byte[] b, int p, int v) {
+        b[p] = (byte) (v >>> 24);
+        b[p + 1] = (byte) (v >>> 16);
+        b[p + 2] = (byte) (v >>> 8);
+        b[p + 3] = (byte) v;
+    }
+
+    private static void putLaneShort(byte[] b, int p, int v) {
+        b[p] = (byte) (v >>> 8);
+        b[p + 1] = (byte) v;
+    }
+
+    private boolean sendManeuverPacket(
+            int icon,
+            int direction,
+            int exitAngle,
+            int drivingSide,
+            int[] junctionAngles,
+            int remainingLevel,
+            int progressMode,
+            int perspective,
+            boolean bapGeometry,
+            boolean refresh,
+            boolean snapToRoad,
+            int progressState) {
         byte[] pkt = new byte[PKT_SIZE];
         pkt[0] = CMD_MANEUVER;
         byte flags = 0;
@@ -555,9 +670,9 @@ public class RendererServer {
         if (progressMode > 0 || progressState >= 0) flags |= MAN_FLAG_PROGRESS;
         if (progressState >= 0) {
             flags |= PROGRESS_FLAG;
-            pkt[44]=(byte)progressState;
+            pkt[44] = (byte) progressState;
         }
-        if (perspective >= 0)  flags |= MAN_FLAG_SET_PERSP;
+        if (perspective >= 0) flags |= MAN_FLAG_SET_PERSP;
         pkt[1] = flags;
 
         /* payload[0]: icon */
@@ -573,14 +688,14 @@ public class RendererServer {
         int jCount = 0;
         if (junctionAngles != null) {
             jCount = junctionAngles.length;
-            if (jCount > 18) jCount = 18;  /* max 18: payload[6..41], keeps [42..45] for phase/perspective/progress */
+            if (jCount > 18) jCount = 18; /* max 18: payload[6..41], keeps [42..45] for phase/perspective/progress */
         }
         pkt[7] = (byte) (jCount & 0xFF);
         /* payload[6..41]: junction_angles (big-endian i16 each) */
         for (int i = 0; i < jCount; i++) {
             int off = 8 + i * 2;
             int a = junctionAngles[i];
-            pkt[off]     = (byte) ((a >> 8) & 0xFF);
+            pkt[off] = (byte) ((a >> 8) & 0xFF);
             pkt[off + 1] = (byte) (a & 0xFF);
         }
 
@@ -601,9 +716,12 @@ public class RendererServer {
     public boolean sendProgress(int level, int mode, int progressState) {
         byte[] pkt = new byte[PKT_SIZE];
         pkt[0] = CMD_PROGRESS;
-        if(progressState >= 0) { pkt[1]=(byte)PROGRESS_FLAG; pkt[4]=(byte)progressState; }
-        pkt[2] = (byte) (level & 0xFF);   /* payload[0] = level */
-        pkt[3] = (byte) (mode & 0xFF);    /* payload[1] = mode */
+        if (progressState >= 0) {
+            pkt[1] = (byte) PROGRESS_FLAG;
+            pkt[4] = (byte) progressState;
+        }
+        pkt[2] = (byte) (level & 0xFF); /* payload[0] = level */
+        pkt[3] = (byte) (mode & 0xFF); /* payload[1] = mode */
         return sendPacket(pkt);
     }
 
@@ -614,31 +732,34 @@ public class RendererServer {
         return sendPacket(pkt, true);
     }
 
-    /** Stage/layout updates are independent of the current maneuver and distance.
-     * Cache only a successful enqueue; reconnect always replays the visible area. */
+    /**
+     * Stage/layout updates are independent of the current maneuver and distance. Cache only a successful enqueue;
+     * reconnect always replays the visible area.
+     */
     public boolean sendVisibleArea(int x, int y, int w, int h) {
         synchronized (lock) {
-            if (haveVisibleArea && visibleX == x && visibleY == y && visibleW == w && visibleH == h)
-                return true;
+            if (haveVisibleArea && visibleX == x && visibleY == y && visibleW == w && visibleH == h) return true;
             byte[] pkt = new byte[PKT_SIZE];
             pkt[0] = CMD_VISIBLE_AREA;
-            int[] values = new int[]{x, y, w, h};
+            int[] values = new int[] {x, y, w, h};
             for (int i = 0; i < 4; i++) {
                 if (values[i] < 0 || values[i] > 65535) return false;
-                pkt[2 + 2*i] = (byte)(values[i] >>> 8);
-                pkt[3 + 2*i] = (byte)values[i];
+                pkt[2 + 2 * i] = (byte) (values[i] >>> 8);
+                pkt[3 + 2 * i] = (byte) values[i];
             }
             if (!sendPacket(pkt)) return false;
-            visibleX = x; visibleY = y; visibleW = w; visibleH = h;
+            visibleX = x;
+            visibleY = y;
+            visibleW = w;
+            visibleH = h;
             haveVisibleArea = true;
             return true;
         }
     }
 
     /**
-     * Non-blocking send.  Returns false if no current connection or
-     * queue is full. Accepted maneuvers remain queued until written or the
-     * connection is lost, which wakes the shared RGI snapshot replay.
+     * Non-blocking send. Returns false if no current connection or queue is full. Accepted maneuvers remain queued
+     * until written or the connection is lost, which wakes the shared RGI snapshot replay.
      */
     private boolean sendPacket(byte[] pkt) {
         return sendPacket(pkt, false);
@@ -647,8 +768,7 @@ public class RendererServer {
     /** writeLock held. Preserve the order of every retained command. */
     private void removePendingWrite(int offset) {
         for (int i = offset; i + 1 < writeCount; i++)
-            writeQueue[(writeHead + i) % WRITE_QUEUE_CAPACITY] =
-                writeQueue[(writeHead + i + 1) % WRITE_QUEUE_CAPACITY];
+            writeQueue[(writeHead + i) % WRITE_QUEUE_CAPACITY] = writeQueue[(writeHead + i + 1) % WRITE_QUEUE_CAPACITY];
         writeTail = (writeTail + WRITE_QUEUE_CAPACITY - 1) % WRITE_QUEUE_CAPACITY;
         writeQueue[writeTail] = null;
         writeCount--;
@@ -668,8 +788,7 @@ public class RendererServer {
                 // snapshot stays after that barrier at its original TCP order.
                 if (pkt[0] == CMD_VISIBLE_AREA || pkt[0] == CMD_LANES_BEGIN) {
                     for (int n = 0; n < writeCount; n++) {
-                        if (writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0] != pkt[0])
-                            continue;
+                        if (writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0] != pkt[0]) continue;
                         removePendingWrite(n);
                         break;
                     }
@@ -691,8 +810,7 @@ public class RendererServer {
                      * cached its identity and cannot detect such a loss. Only
                      * obsolete progress can yield space; otherwise report backpressure. */
                     int drop = -1;
-                    boolean superseded = pkt[0] == CMD_MANEUVER
-                        || pkt[0] == CMD_CLEAR || pkt[0] == CMD_PROGRESS;
+                    boolean superseded = pkt[0] == CMD_MANEUVER || pkt[0] == CMD_CLEAR || pkt[0] == CMD_PROGRESS;
                     for (int n = writeCount - 1; n >= 0; n--) {
                         byte command = writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0];
                         if (command == CMD_PROGRESS && superseded) drop = n;

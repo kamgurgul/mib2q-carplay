@@ -1,20 +1,26 @@
 package com.luka.carplay.rgd;
 
-/** NFC and extended grapheme boundaries with pinned Unicode 17 tables.
- * Deliberately independent of the HU's old Character/BreakIterator tables. */
+/**
+ * NFC and extended grapheme boundaries with pinned Unicode 17 tables. Deliberately independent of the HU's old
+ * Character/BreakIterator tables.
+ */
 final class VCUnicode {
     static int codePoint(String s, int i) {
         int c = s.charAt(i);
         if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length()) {
             int low = s.charAt(i + 1);
-            if (low >= 0xDC00 && low <= 0xDFFF)
-                return 0x10000 + ((c - 0xD800) << 10) + low - 0xDC00;
+            if (low >= 0xDC00 && low <= 0xDFFF) return 0x10000 + ((c - 0xD800) << 10) + low - 0xDC00;
         }
         return c >= 0xD800 && c <= 0xDFFF ? 0xFFFD : c;
     }
 
-    static int chars(int cp) { return cp >= 0x10000 ? 2 : 1; }
-    static int bytes(int cp) { return cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4; }
+    static int chars(int cp) {
+        return cp >= 0x10000 ? 2 : 1;
+    }
+
+    static int bytes(int cp) {
+        return cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    }
 
     private static void append(StringBuffer b, int cp) {
         if (cp < 65536) b.append((char) cp);
@@ -28,7 +34,11 @@ final class VCUnicode {
     private static final class Points {
         int[] values;
         int size;
-        Points(int capacity) { values = new int[capacity + 8]; }
+
+        Points(int capacity) {
+            values = new int[capacity + 8];
+        }
+
         void add(int cp) {
             if (size == values.length) {
                 int[] bigger = new int[values.length * 2];
@@ -69,13 +79,14 @@ final class VCUnicode {
         }
     }
 
-    private static int ccc(VCTextData d, int cp) { return (d.props(cp) >> 5) & 255; }
+    private static int ccc(VCTextData d, int cp) {
+        return (d.props(cp) >> 5) & 255;
+    }
 
     private static int compose(VCTextData d, int a, int b) {
         if (a >= 0x1100 && a < 0x1113 && b >= 0x1161 && b < 0x1176)
             return 0xAC00 + ((a - 0x1100) * 21 + b - 0x1161) * 28;
-        if (a >= 0xAC00 && a < 0xD7A4 && (a - 0xAC00) % 28 == 0 && b > 0x11A7 && b < 0x11C3)
-            return a + b - 0x11A7;
+        if (a >= 0xAC00 && a < 0xD7A4 && (a - 0xAC00) % 28 == 0 && b > 0x11A7 && b < 0x11C3) return a + b - 0x11A7;
         long[] t = d.compositions;
         int lo = 0, hi = t.length - 1;
         while (lo <= hi) {
@@ -92,15 +103,18 @@ final class VCUnicode {
     static String nfc(String source) {
         VCTextData d = VCTextData.get();
         Points out = new Points(source.length());
-        for (int i = 0; i < source.length();) {
+        for (int i = 0; i < source.length(); ) {
             int cp = codePoint(source, i);
             decompose(d, out, cp);
             i += chars(cp);
         }
         // Stable counting sort only for non-canonical combining runs. This
         // avoids quadratic insertion sorting on pathological long clusters.
-        for (int i = 0; i < out.size;) {
-            if (ccc(d, out.values[i]) == 0) { i++; continue; }
+        for (int i = 0; i < out.size; ) {
+            if (ccc(d, out.values[i]) == 0) {
+                i++;
+                continue;
+            }
             int start = i, prev = 0;
             boolean ordered = true;
             while (i < out.size && ccc(d, out.values[i]) != 0) {
@@ -112,7 +126,11 @@ final class VCUnicode {
                 int[] counts = new int[256], sorted = new int[i - start];
                 for (int j = start; j < i; j++) counts[ccc(d, out.values[j])]++;
                 int offset = 0;
-                for (int j = 0; j < 256; j++) { int n = counts[j]; counts[j] = offset; offset += n; }
+                for (int j = 0; j < 256; j++) {
+                    int n = counts[j];
+                    counts[j] = offset;
+                    offset += n;
+                }
                 for (int j = start; j < i; j++) sorted[counts[ccc(d, out.values[j])]++] = out.values[j];
                 System.arraycopy(sorted, 0, out.values, start, sorted.length);
             }
@@ -120,8 +138,7 @@ final class VCUnicode {
         int size = 0, starter = -1, lastClass = 0;
         for (int i = 0; i < out.size; i++) {
             int cp = out.values[i], cls = ccc(d, cp);
-            int joined = starter >= 0 && (lastClass == 0 || lastClass < cls)
-                ? compose(d, out.values[starter], cp) : -1;
+            int joined = starter >= 0 && (lastClass == 0 || lastClass < cls) ? compose(d, out.values[starter], cp) : -1;
             if (joined >= 0) out.values[starter] = joined;
             else {
                 if (cls == 0) starter = size;
@@ -141,14 +158,14 @@ final class VCUnicode {
         bounds.add(0);
         int previous = 0, ri = 0, indic = 0;
         boolean epRun = false, zwjAfterEp = false;
-        for (int i = 0; i < text.length();) {
+        for (int i = 0; i < text.length(); ) {
             int cp = codePoint(text, i), props = data.props(cp), g = props & 31;
             int incb = (props >> 13) & 3;
             boolean ep = (props & 32768) != 0;
             boolean split = i != 0;
             if (previous == 1 && g == 2) split = false; // CR LF
-            else if (previous == 1 || previous == 2 || previous == 3 || g == 1 || g == 2 || g == 3) { }
-            else if (previous == 9 && (g == 9 || g == 10 || g == 12 || g == 13)) split = false;
+            else if (previous == 1 || previous == 2 || previous == 3 || g == 1 || g == 2 || g == 3) {
+            } else if (previous == 9 && (g == 9 || g == 10 || g == 12 || g == 13)) split = false;
             else if ((previous == 12 || previous == 10) && (g == 10 || g == 11)) split = false;
             else if ((previous == 13 || previous == 11) && g == 11) split = false;
             else if (g == 4 || g == 5 || g == 8 || previous == 7) split = false;

@@ -25,33 +25,65 @@ public final class CarPlaySettings {
      * root/, altscreen_render the /tmp ones after a failure (and its start records). */
     private static final String[] HW_OFF = {"altscreen_render.hwdecode.off", "altscreen_render.aa.hwdecode.off"};
     private static final String[] PATHS = {
-        "mibr-carplay111.noadvertise", "root/mibr-carplay111-nav.maneuverLayout",
-        "carplay_rgd.disabled", "root/mibr-carplay111-nav.hideDuringGuidance",
-        "carplay_rgd.next_maneuver", "root/mibr-carplay111-nav.showManeuver",
-        "root/mibr-carplay111-nav.showETA", "root/mibr-carplay111-nav.showSpeedLimit",
-        "root/mibr-carplay111-nav.showCompass", "root/mibr-carplay111-nav.wideAll",
-        "root/aa_cluster.off", "root/aa_cluster.daynight", "root/cluster_video.pause_hidden",
-        "root/altscreen_render.hwdecode.off", "root/mibr-carplay111-fps"
+        "mibr-carplay111.noadvertise",
+        "root/mibr-carplay111-nav.maneuverLayout",
+        "carplay_rgd.disabled",
+        "root/mibr-carplay111-nav.hideDuringGuidance",
+        "carplay_rgd.next_maneuver",
+        "root/mibr-carplay111-nav.showManeuver",
+        "root/mibr-carplay111-nav.showETA",
+        "root/mibr-carplay111-nav.showSpeedLimit",
+        "root/mibr-carplay111-nav.showCompass",
+        "root/mibr-carplay111-nav.wideAll",
+        "root/aa_cluster.off",
+        "root/aa_cluster.daynight",
+        "root/cluster_video.pause_hidden",
+        "root/altscreen_render.hwdecode.off",
+        "root/mibr-carplay111-fps"
     };
     private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0};
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
 
-    public CarPlaySettings(File root, File temporary) { this.root = root; this.temporary = temporary; }
-    public static CarPlaySettings onUnit() { return new CarPlaySettings(new File("/mnt/app"), new File("/tmp")); }
-    public static int defaultValue(int key) { return DEFAULTS[key]; }
+    public CarPlaySettings(File root, File temporary) {
+        this.root = root;
+        this.temporary = temporary;
+    }
+
+    public static CarPlaySettings onUnit() {
+        return new CarPlaySettings(new File("/mnt/app"), new File("/tmp"));
+    }
+
+    public static int defaultValue(int key) {
+        return DEFAULTS[key];
+    }
+
     public static int choices(int key) {
         return key == LAYOUT ? 4 : key == FPS ? FPS_VALUES.length : (key == SPEED || key == COMPASS ? 3 : 2);
     }
+
     /** Frame rate of an FPS choice, for labels and tests. */
-    public static int fpsValue(int choice) { return FPS_VALUES[choice]; }
-    public static boolean valid(int key, int value) { return key >= 0 && key < COUNT && value >= 0 && value < choices(key); }
+    public static int fpsValue(int choice) {
+        return FPS_VALUES[choice];
+    }
+
+    public static boolean valid(int key, int value) {
+        return key >= 0 && key < COUNT && value >= 0 && value < choices(key);
+    }
 
     /** Marker files: the file's presence alone is the setting. Off markers mean 0 when present. */
-    private static boolean offMarker(int key) { return key == MAP || key == GUIDANCE || key == PREVIEW || key == AA_MAP; }
-    private static boolean onMarker(int key) { return key == AA_DAYNIGHT || key == PAUSE_HIDDEN; }
+    private static boolean offMarker(int key) {
+        return key == MAP || key == GUIDANCE || key == PREVIEW || key == AA_MAP;
+    }
+
+    private static boolean onMarker(int key) {
+        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN;
+    }
+
     /** Settings that change the CarPlay cluster URL (the hook re-sends showUI for them). */
-    public static boolean changesMapUrl(int key) { return key >= LAYOUT && key <= WIDE && key != GUIDANCE && key != PREVIEW; }
+    public static boolean changesMapUrl(int key) {
+        return key >= LAYOUT && key <= WIDE && key != GUIDANCE && key != PREVIEW;
+    }
 
     public int get(int key) {
         if (key < 0 || key >= COUNT) throw new IllegalArgumentException("setting");
@@ -66,9 +98,12 @@ public final class CarPlaySettings {
         if (key == FPS) {
             String text = read(f);
             int fps;
-            try { fps = text == null ? 0 : Integer.parseInt(text); }
-            catch (NumberFormatException e) { fps = 0; }
-            if (fps < 5 || fps > 60) return DEFAULTS[FPS];     /* the hook ignores it too */
+            try {
+                fps = text == null ? 0 : Integer.parseInt(text);
+            } catch (NumberFormatException e) {
+                fps = 0;
+            }
+            if (fps < 5 || fps > 60) return DEFAULTS[FPS]; /* the hook ignores it too */
             /* A value set by hand shows as the nearer choice. */
             return fps >= 45 ? 1 : 0;
         }
@@ -98,7 +133,10 @@ public final class CarPlaySettings {
              * also clears this boot's failure markers and start records: a fresh try. */
             for (int i = 0; i < HW_OFF.length; i++) {
                 File persistent = new File(root, "root/" + HW_OFF[i]);
-                if (value == 0) { write(persistent, "\n"); continue; }
+                if (value == 0) {
+                    write(persistent, "\n");
+                    continue;
+                }
                 remove(persistent);
                 remove(new File(temporary, HW_OFF[i]));
                 remove(new File(temporary, HW_OFF[i] + ".starts"));
@@ -106,7 +144,8 @@ public final class CarPlaySettings {
             return;
         }
         if (key == FPS) {
-            if (value == DEFAULTS[FPS]) remove(f); else write(f, FPS_VALUES[value] + "\n");
+            if (value == DEFAULTS[FPS]) remove(f);
+            else write(f, FPS_VALUES[value] + "\n");
             return;
         }
         if (value != DEFAULTS[key]) {
@@ -115,7 +154,8 @@ public final class CarPlaySettings {
             else if (key == CARDS) text = "yes";
             else text = value == 2 ? "user" : (value == 1 ? "yes" : "no");
         }
-        if (text == null) remove(f); else write(f, text + "\n");
+        if (text == null) remove(f);
+        else write(f, text + "\n");
         if (key == GUIDANCE) remove(new File(temporary, "carplay_rgd.disabled"));
     }
 
@@ -133,10 +173,15 @@ public final class CarPlaySettings {
         try {
             out = new FileOutputStream(tmp);
             out.write(text.getBytes("UTF-8"));
-            out.close(); out = null;
+            out.close();
+            out = null;
             if (!tmp.renameTo(f)) throw new IOException("Cannot replace " + f);
         } finally {
-            if (out != null) try { out.close(); } catch (IOException e) { }
+            if (out != null)
+                try {
+                    out.close();
+                } catch (IOException e) {
+                }
             tmp.delete();
         }
     }
@@ -148,7 +193,14 @@ public final class CarPlaySettings {
             byte[] b = new byte[64];
             int n = in.read(b);
             return n < 0 ? "" : new String(b, 0, n, "UTF-8").trim();
-        } catch (IOException e) { return null; }
-        finally { if (in != null) try { in.close(); } catch (IOException e) { } }
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (in != null)
+                try {
+                    in.close();
+                } catch (IOException e) {
+                }
+        }
     }
 }

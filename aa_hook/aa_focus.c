@@ -34,7 +34,7 @@
 #include <time.h>
 
 #define FOCUS_PROJECTED 1
-#define FOCUS_NATIVE 2
+#define FOCUS_NATIVE    2
 #ifndef FOCUS_CHECK_MS              /* host tests run these faster */
 #define FOCUS_CHECK_MS 300u
 #endif
@@ -50,16 +50,14 @@
 #define WANT_QUIET_MS 2000u
 #endif
 
-static uint64_t focus_now_ms(void)
-{
+static uint64_t focus_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
 }
 
 /* Java's record: "1\n" hidden, "0\n" (or no file) shown. */
-static int focus_hidden(void)
-{
+static int focus_hidden(void) {
     char v[4] = {0};
     FILE *f = fopen(AA_HIDDEN_PATH, "r");
     if (!f) return 0;
@@ -80,16 +78,14 @@ static int paused;
 /* A setup is the start of a session whatever the tick saw of the last one's end (the sink
  * object is reused, and a closed channel is only noticed by a tick that runs while it is
  * closed): the phone is on PROJECTED now, so nothing is paused or in a bounce. */
-void aa_focus_setup_done(void *sink)
-{
+void aa_focus_setup_done(void *sink) {
     focus_ready_sink = sink;
     cur = sink;
     next_check = back_at = 0;
     paused = 0;
 }
 
-void aa_focus_tick(void *sink, aa_set_focus_fn set_focus)
-{
+void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
     uint64_t now;
     int want_pause, wanted, new_wait = 0;
     if (!sink || !set_focus) return;
@@ -97,7 +93,10 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus)
         cur = ((const unsigned char *)sink)[4] ? sink : NULL;
         next_check = back_at = 0;
         paused = 0;                       /* a new sink starts PROJECTED (secondary_setup) */
-        if (!cur) { focus_ready_sink = NULL; return; }
+        if (!cur) {
+            focus_ready_sink = NULL;
+            return;
+        }
     }
     if (focus_ready_sink != sink) return; /* before its setup */
     now = focus_now_ms();

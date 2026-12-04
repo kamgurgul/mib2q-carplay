@@ -15,16 +15,13 @@
 #include <string.h>
 
 /* avcC: version 1, profile/compat/level, 4-byte lengths, one SPS, one PPS. */
-static const uint8_t AVCC[] = {
-    1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 0x1f, 1, 0, 2, 0x68, 0xee
-};
-static const uint8_t IDR[] = { 0, 0, 0, 3, 0x65, 0x88, 0x84 };
-static const uint8_t P[] = { 0, 0, 0, 3, 0x41, 0x9a, 0x02 };
+static const uint8_t AVCC[] = {1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 0x1f, 1, 0, 2, 0x68, 0xee};
+static const uint8_t IDR[] = {0, 0, 0, 3, 0x65, 0x88, 0x84};
+static const uint8_t P[] = {0, 0, 0, 3, 0x41, 0x9a, 0x02};
 
 /* Deliver everything queued, in one write per AU; returns the AU count and the NAL type
  * of the first delivered picture. */
-static unsigned drain(struct alt111_video *v, unsigned *first_type)
-{
+static unsigned drain(struct alt111_video *v, unsigned *first_type) {
     unsigned n = 0;
     *first_type = 0;
     for (;;) {
@@ -33,16 +30,14 @@ static unsigned drain(struct alt111_video *v, unsigned *first_type)
         struct alt111_output_ticket t;
         if (alt111_video_peek(v, &p, &len, &t) != ALT111_OK) return n;
         for (i = 0; i + 4 < len && !*first_type; i++)
-            if (!p[i] && !p[i + 1] && !p[i + 2] && p[i + 3] == 1 &&
-                ((p[i + 4] & 31u) == 5 || (p[i + 4] & 31u) == 1))
+            if (!p[i] && !p[i + 1] && !p[i + 2] && p[i + 3] == 1 && ((p[i + 4] & 31u) == 5 || (p[i + 4] & 31u) == 1))
                 *first_type = p[i + 4] & 31u;
         assert(alt111_video_advance(v, &t, len) == ALT111_OK);
         n++;
     }
 }
 
-int main(void)
-{
+int main(void) {
     struct alt111_video v;
     uint64_t s;
     unsigned i, first, n;
@@ -58,11 +53,12 @@ int main(void)
     assert(drain(&v, &first) == 1 && first == 5 && v.consumer_primed);
 
     /* Fill the queue, then one more picture: backlog dropped, RESYNC, consumer kept. */
-    for (i = 0; i < ALT111_QUEUE_CAP; i++)
-        assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+    for (i = 0; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
     {
         /* Half-write the head AU: it must survive the drop. */
-        const uint8_t *p; size_t len; struct alt111_output_ticket t;
+        const uint8_t *p;
+        size_t len;
+        struct alt111_output_ticket t;
         assert(alt111_video_peek(&v, &p, &len, &t) == ALT111_OK);
         assert(alt111_video_advance(&v, &t, 2) == ALT111_OK);
     }
@@ -82,8 +78,7 @@ int main(void)
     assert(n == 3);                     /* rest of the head P, the IDR, a live P */
 
     /* Overflow with the IDR itself as the newest AU: queued at once, no request. */
-    for (i = 0; i < ALT111_QUEUE_CAP; i++)
-        assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+    for (i = 0; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
     assert(alt111_video_submit(&v, s, IDR, sizeof(IDR), 1) == ALT111_OK);
     assert(!v.skip_to_idr && v.count == 1 && v.resyncs == 2);
     assert(drain(&v, &first) == 1 && first == 5);
@@ -91,12 +86,10 @@ int main(void)
     /* A consumer that stopped reading: the first overflow skips, the second one, with not
      * one AU delivered in between, resets it (no key-frame request every second for a
      * renderer that is gone). */
-    for (i = 0; i < ALT111_QUEUE_CAP; i++)
-        assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+    for (i = 0; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
     assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_RESYNC);
     assert(alt111_video_submit(&v, s, IDR, sizeof(IDR), 1) == ALT111_OK);
-    for (i = 1; i < ALT111_QUEUE_CAP; i++)
-        assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+    for (i = 1; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
     assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_RESTART_CONSUMER);
     assert(!v.attached && v.count == 0);
     /* ... while one that delivers in between may skip again. */
@@ -104,8 +97,7 @@ int main(void)
     assert(alt111_video_submit(&v, s, IDR, sizeof(IDR), 1) == ALT111_OK);
     assert(drain(&v, &first) == 1);
     for (n = 0; n < 2; n++) {
-        for (i = 0; i < ALT111_QUEUE_CAP; i++)
-            assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+        for (i = 0; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
         assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_RESYNC);
         assert(alt111_video_submit(&v, s, IDR, sizeof(IDR), 1) == ALT111_OK);
         assert(drain(&v, &first) == 1 && first == 5);
@@ -116,8 +108,7 @@ int main(void)
     alt111_video_detach(&v);
     assert(alt111_video_attach(&v) == ALT111_OK);
     assert(alt111_video_submit(&v, s, IDR, sizeof(IDR), 1) == ALT111_OK);   /* priming queued */
-    for (i = 1; i < ALT111_QUEUE_CAP; i++)
-        assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
+    for (i = 1; i < ALT111_QUEUE_CAP; i++) assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_OK);
     assert(alt111_video_submit(&v, s, P, sizeof(P), 1) == ALT111_RESTART_CONSUMER);
     assert(!v.attached);
 

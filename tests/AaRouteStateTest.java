@@ -61,15 +61,21 @@ public final class AaRouteStateTest {
         check(rg.onTurn("Ring Rd", 2, AaManeuverMap.EV_ROUNDABOUT_ENTER_AND_EXIT, 180, 2, 1), "roundabout");
         d = frame(rg);
         check(d.num("m0_type", -1) == AaManeuverMap.MT_ROUNDABOUT_EXIT_1 + 1, "roundabout exit 2");
-        check(d.num("m0_junction_type", -1) == AaManeuverMap.JUNCTION_ROUNDABOUT
-            && d.num("m0_turn_angle", 99) == 0 && d.num("m0_driving_side", -1) == 0, "roundabout geometry");
+        check(
+                d.num("m0_junction_type", -1) == AaManeuverMap.JUNCTION_ROUNDABOUT
+                        && d.num("m0_turn_angle", 99) == 0
+                        && d.num("m0_driving_side", -1) == 0,
+                "roundabout geometry");
 
         /* Issue #17: Google Maps sends the exit number without an angle.  UK (clockwise), exit 3
          * is the third quarter (right), not straight across. */
         check(rg.onTurn("Mandela Way", 1, AaManeuverMap.EV_ROUNDABOUT_ENTER_AND_EXIT, 0, 3, 1), "roundabout no angle");
         d = frame(rg);
-        check(d.num("m0_type", -1) == AaManeuverMap.MT_ROUNDABOUT_EXIT_1 + 2
-            && d.num("m0_turn_angle", 0) == 90 && d.num("m0_driving_side", -1) == 1, "estimated exit 3 CW");
+        check(
+                d.num("m0_type", -1) == AaManeuverMap.MT_ROUNDABOUT_EXIT_1 + 2
+                        && d.num("m0_turn_angle", 0) == 90
+                        && d.num("m0_driving_side", -1) == 1,
+                "estimated exit 3 CW");
         AaManeuverMap.Result est = AaManeuverMap.map(AaManeuverMap.EV_ROUNDABOUT_ENTER_AND_EXIT, 2, 0, 1);
         check(est.anglePresent && est.angle == 90, "estimated exit 1 CCW");
         est = AaManeuverMap.map(AaManeuverMap.EV_ROUNDABOUT_ENTER_AND_EXIT, 1, 0, 6);
@@ -84,8 +90,11 @@ public final class AaRouteStateTest {
         check(rg.onLanes(lanes) && !rg.onLanes(lanes), "lane change detection");
         d = frame(rg);
         check(d.num("lane_guidance_showing", 0) == 1 && d.num("lg0_lane_count", 0) == 2, "lanes shown");
-        check("1000,90".equals(d.str("lg0_lane_directions")) && "0,2".equals(d.str("lg0_lane_status"))
-            && "0|90".equals(d.str("lg0_lane_angles")), "lane directions/status/angles");
+        check(
+                "1000,90".equals(d.str("lg0_lane_directions"))
+                        && "0,2".equals(d.str("lg0_lane_status"))
+                        && "0|90".equals(d.str("lg0_lane_angles")),
+                "lane directions/status/angles");
 
         /* Guidance end (valid == 2): inactive frame with explicit empty list, lanes cleared. */
         check(rg.onTurn("", 3, 0, 0, 0, AaRgState.NO_GUIDANCE), "end of guidance");
@@ -139,23 +148,30 @@ public final class AaRouteStateTest {
         check(AaClusterView.viewFor(false, "LayoutMIB2HighQ7") == AaClusterView.CLASSIC, "Q7 classic");
         /* The hook (aa_uiconfig.c view_read) parses exactly these bytes; a hook before 1.5
          * reads the first 8. */
-        check("sport     -460     18\n".equals(AaClusterView.record(AaClusterView.SPORT, -460, 18)),
-            "Q7Sport record");
-        check("classic      0     26\n".equals(AaClusterView.record(AaClusterView.CLASSIC, 0, 26)),
-            "B9 classic record");
-        check("full      -476     26\n".equals(AaClusterView.record(AaClusterView.FULL, -476, 26)),
-            "B9Sport large-map record");
-        check(AaClusterView.record(AaClusterView.SPORT, -123456, 1234567).length() == 22
-            && AaClusterView.record(AaClusterView.FULL, 0, 0).length() == 22, "fixed 22-byte records");
+        check("sport     -460     18\n".equals(AaClusterView.record(AaClusterView.SPORT, -460, 18)), "Q7Sport record");
+        check(
+                "classic      0     26\n".equals(AaClusterView.record(AaClusterView.CLASSIC, 0, 26)),
+                "B9 classic record");
+        check(
+                "full      -476     26\n".equals(AaClusterView.record(AaClusterView.FULL, -476, 26)),
+                "B9Sport large-map record");
+        check(
+                AaClusterView.record(AaClusterView.SPORT, -123456, 1234567).length() == 22
+                        && AaClusterView.record(AaClusterView.FULL, 0, 0).length() == 22,
+                "fixed 22-byte records");
     }
 
     private static void gate() {
         final int[] forwards = new int[1];
         final boolean[] last = new boolean[1];
         /* Like ClusterGalSink: the scheduled forward applies takeEffective(). */
-        VcMapViewGate.Sink sink = new VcMapViewGate.Sink() {
-            public void forwardLater() { forwards[0]++; last[0] = VcMapViewGate.takeEffective(); }
-        };
+        VcMapViewGate.Sink sink =
+                new VcMapViewGate.Sink() {
+                    public void forwardLater() {
+                        forwards[0]++;
+                        last[0] = VcMapViewGate.takeEffective();
+                    }
+                };
         VcMapViewGate.resetForTest();
         /* Outside the video contexts stock passes through. */
         check(VcMapViewGate.onStockGalState(sink, true), "stock true outside video");
@@ -182,7 +198,10 @@ public final class AaRouteStateTest {
         laneRecords();
         views();
         gate();
-        System.out.println("AaRouteStateTest: " + checks + " checks (AA sequence -> CarplayBus frames, parked start, "
-            + "lanes, views, VC map-view gate) PASS");
+        System.out.println(
+                "AaRouteStateTest: "
+                        + checks
+                        + " checks (AA sequence -> CarplayBus frames, parked start, "
+                        + "lanes, views, VC map-view gate) PASS");
     }
 }

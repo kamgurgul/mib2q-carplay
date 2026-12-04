@@ -1,11 +1,11 @@
 package com.luka.carplay.bus;
 
 import com.luka.carplay.framework.Log;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.ServerSocket;
@@ -18,34 +18,53 @@ public final class CarplayBusTransportTest {
     private static void check(boolean value, String why) {
         if (!value) throw new AssertionError(why);
     }
+
     private static Field field(String name) throws Exception {
-        Field f = CarplayBus.class.getDeclaredField(name); f.setAccessible(true); return f;
+        Field f = CarplayBus.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
     }
-    private static Object get(CarplayBus bus, String name) throws Exception { return field(name).get(bus); }
-    private static void set(CarplayBus bus, String name, Object value) throws Exception { field(name).set(bus, value); }
+
+    private static Object get(CarplayBus bus, String name) throws Exception {
+        return field(name).get(bus);
+    }
+
+    private static void set(CarplayBus bus, String name, Object value) throws Exception {
+        field(name).set(bus, value);
+    }
+
     private static Object call(CarplayBus bus, String name, Class[] types, Object[] args) throws Exception {
-        Method m = CarplayBus.class.getDeclaredMethod(name, types); m.setAccessible(true); return m.invoke(bus, args);
+        Method m = CarplayBus.class.getDeclaredMethod(name, types);
+        m.setAccessible(true);
+        return m.invoke(bus, args);
     }
+
     private static void await(CountDownLatch latch, String why) throws Exception {
         check(latch.await(3, TimeUnit.SECONDS), why);
     }
+
     private static int port(CarplayBus bus) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (System.nanoTime() < end) {
             synchronized (get(bus, "lock")) {
-                ServerSocket s = (ServerSocket)get(bus, "serverSocket");
+                ServerSocket s = (ServerSocket) get(bus, "serverSocket");
                 if (s != null) return s.getLocalPort();
             }
             Thread.sleep(1);
         }
         throw new AssertionError("server did not start");
     }
+
     private static byte[] packet(byte value) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
-        out.writeInt(CarplayBus.MAGIC); out.writeInt(1);
-        out.writeShort(CarplayBus.EVT_RGD_UPDATE); out.writeByte(0); out.writeByte(0);
-        out.writeInt(1); out.writeByte(value);
+        out.writeInt(CarplayBus.MAGIC);
+        out.writeInt(1);
+        out.writeShort(CarplayBus.EVT_RGD_UPDATE);
+        out.writeByte(0);
+        out.writeByte(0);
+        out.writeInt(1);
+        out.writeByte(value);
         return bytes.toByteArray();
     }
 
@@ -61,45 +80,66 @@ public final class CarplayBusTransportTest {
         final CarplayBus bus = new CarplayBus(0);
         for (int cycle = 0; cycle < 30; ++cycle) {
             final CountDownLatch got = new CountDownLatch(1);
-            bus.on(CarplayBus.EVT_RGD_UPDATE, new CarplayBus.Listener() {
-                public void onFrame(int type, int flags, byte[] bytes, int len) {
-                    if (len == 1 && bytes[0] == 7) got.countDown();
-                }
-            });
+            bus.on(
+                    CarplayBus.EVT_RGD_UPDATE,
+                    new CarplayBus.Listener() {
+                        public void onFrame(int type, int flags, byte[] bytes, int len) {
+                            if (len == 1 && bytes[0] == 7) got.countDown();
+                        }
+                    });
             bus.start();
             Socket peer = new Socket("127.0.0.1", port(bus));
             peer.setSoTimeout(3000);
-            byte[] p = packet((byte)7);
+            byte[] p = packet((byte) 7);
             for (int i = 0; i < p.length; ++i) peer.getOutputStream().write(p, i, 1);
             await(got, "fragmented frame after restart");
             check(!bus.send(0xffff, 0, null, 0), "out-of-range type");
             check(!bus.send(CarplayBus.CMD_ALT_ZONE, 0, new byte[1], 2), "out-of-range payload");
             check(bus.sendBinary(CarplayBus.CMD_ALT_ZOOM, new byte[] {3}), "send after restart");
             DataInputStream in = new DataInputStream(peer.getInputStream());
-            check(in.readInt() == CarplayBus.MAGIC, "outbound magic"); in.readInt();
+            check(in.readInt() == CarplayBus.MAGIC, "outbound magic");
+            in.readInt();
             check(in.readUnsignedShort() == CarplayBus.CMD_ALT_ZOOM, "outbound type");
-            check(in.readUnsignedByte() == CarplayBus.FLAG_BINARY, "outbound flags"); in.readByte();
+            check(in.readUnsignedByte() == CarplayBus.FLAG_BINARY, "outbound flags");
+            in.readByte();
             check(in.readInt() == 1 && in.readByte() == 3, "outbound body");
-            Thread io = (Thread)get(bus, "ioThread"), reader = (Thread)get(bus, "readerThread"), writer = (Thread)get(bus, "writerThread");
-            bus.stop(); peer.close();
+            Thread io = (Thread) get(bus, "ioThread"),
+                    reader = (Thread) get(bus, "readerThread"),
+                    writer = (Thread) get(bus, "writerThread");
+            bus.stop();
+            peer.close();
             check(!io.isAlive() && !reader.isAlive() && !writer.isAlive(), "old workers still alive");
             check(get(bus, "serverSocket") == null && !bus.isConnected(), "stop leaked socket");
         }
         /* A delayed bind completion for a stopped run cannot publish a listener. */
-        int stopped = ((Integer)get(bus, "lifecycleGeneration")).intValue();
-        check(Boolean.FALSE.equals(call(bus, "openServerSocket", new Class[] {Integer.TYPE}, new Object[] {Integer.valueOf(stopped - 1)})), "stale bind accepted");
+        int stopped = ((Integer) get(bus, "lifecycleGeneration")).intValue();
+        check(
+                Boolean.FALSE.equals(
+                        call(
+                                bus,
+                                "openServerSocket",
+                                new Class[] {Integer.TYPE},
+                                new Object[] {Integer.valueOf(stopped - 1)})),
+                "stale bind accepted");
         check(get(bus, "serverSocket") == null, "stale bind leaked server");
     }
 
     private static final class DelayedRead extends ByteArrayInputStream {
         final CountDownLatch ready = new CountDownLatch(1), release = new CountDownLatch(1);
-        DelayedRead(byte[] bytes) { super(bytes); }
+
+        DelayedRead(byte[] bytes) {
+            super(bytes);
+        }
+
         public synchronized int read(byte[] bytes, int off, int len) {
             int n = super.read(bytes, off, len);
             if (available() == 0 && n > 0) {
                 ready.countDown();
-                try { if (!release.await(3, TimeUnit.SECONDS)) throw new AssertionError("release old read"); }
-                catch (InterruptedException e) { throw new AssertionError(e); }
+                try {
+                    if (!release.await(3, TimeUnit.SECONDS)) throw new AssertionError("release old read");
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
             }
             return n;
         }
@@ -107,33 +147,49 @@ public final class CarplayBusTransportTest {
 
     private static void delayedOldRead() throws Exception {
         final CarplayBus bus = new CarplayBus(0);
-        final DelayedRead old = new DelayedRead(packet((byte)1));
+        final DelayedRead old = new DelayedRead(packet((byte) 1));
         final CountDownLatch fresh = new CountDownLatch(1);
         final int[] oldCalls = {0};
         final Socket oldSocket = new Socket(), newSocket = new Socket();
-        bus.on(CarplayBus.EVT_RGD_UPDATE, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] bytes, int len) {
-                if (bytes[0] == 1) oldCalls[0]++;
-                if (bytes[0] == 2) fresh.countDown();
-            }
-        });
-        set(bus, "running", Boolean.TRUE); set(bus, "lifecycleGeneration", Integer.valueOf(1));
-        set(bus, "sock", oldSocket); set(bus, "in", old);
+        bus.on(
+                CarplayBus.EVT_RGD_UPDATE,
+                new CarplayBus.Listener() {
+                    public void onFrame(int type, int flags, byte[] bytes, int len) {
+                        if (bytes[0] == 1) oldCalls[0]++;
+                        if (bytes[0] == 2) fresh.countDown();
+                    }
+                });
+        set(bus, "running", Boolean.TRUE);
+        set(bus, "lifecycleGeneration", Integer.valueOf(1));
+        set(bus, "sock", oldSocket);
+        set(bus, "in", old);
         final Throwable[] failure = {null};
-        Thread reader = new Thread(new Runnable() {
-            public void run() {
-                try { call(bus, "readerLoop", new Class[] {Integer.TYPE}, new Object[] {Integer.valueOf(1)}); }
-                catch (Throwable t) { failure[0] = t; }
-            }
-        });
-        set(bus, "readerThread", reader); reader.start();
+        Thread reader =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    call(
+                                            bus,
+                                            "readerLoop",
+                                            new Class[] {Integer.TYPE},
+                                            new Object[] {Integer.valueOf(1)});
+                                } catch (Throwable t) {
+                                    failure[0] = t;
+                                }
+                            }
+                        });
+        set(bus, "readerThread", reader);
+        reader.start();
         await(old.ready, "old read never paused");
         synchronized (get(bus, "lock")) {
-            set(bus, "sock", newSocket); set(bus, "in", new ByteArrayInputStream(packet((byte)2)));
+            set(bus, "sock", newSocket);
+            set(bus, "in", new ByteArrayInputStream(packet((byte) 2)));
         }
         old.release.countDown();
         await(fresh, "new connection not read");
-        bus.stop(); oldSocket.close();
+        bus.stop();
+        oldSocket.close();
         check(!reader.isAlive() && failure[0] == null, "reader failure");
         check(oldCalls[0] == 0, "preempted old frame dispatched");
     }
@@ -142,49 +198,114 @@ public final class CarplayBusTransportTest {
     private static void lateListenerGetsSticky() throws Exception {
         final CarplayBus bus = new CarplayBus(0);
         Socket s = new Socket();
-        set(bus, "running", Boolean.TRUE); set(bus, "lifecycleGeneration", Integer.valueOf(1)); set(bus, "sock", s);
+        set(bus, "running", Boolean.TRUE);
+        set(bus, "lifecycleGeneration", Integer.valueOf(1));
+        set(bus, "sock", s);
         Class[] t = {Integer.TYPE, Socket.class, Integer.TYPE, Integer.TYPE, byte[].class, Integer.TYPE};
-        call(bus, "dispatch", t, new Object[] {Integer.valueOf(1), s, Integer.valueOf(CarplayBus.EVT_RGD_UPDATE),
-            Integer.valueOf(CarplayBus.FLAG_STICKY), new byte[] {5}, Integer.valueOf(1)});
-        call(bus, "dispatch", t, new Object[] {Integer.valueOf(1), s, Integer.valueOf(CarplayBus.EVT_SYNC_BEGIN),
-            Integer.valueOf(0), new byte[] {6}, Integer.valueOf(1)});
+        call(
+                bus,
+                "dispatch",
+                t,
+                new Object[] {
+                    Integer.valueOf(1),
+                    s,
+                    Integer.valueOf(CarplayBus.EVT_RGD_UPDATE),
+                    Integer.valueOf(CarplayBus.FLAG_STICKY),
+                    new byte[] {5},
+                    Integer.valueOf(1)
+                });
+        call(
+                bus,
+                "dispatch",
+                t,
+                new Object[] {
+                    Integer.valueOf(1),
+                    s,
+                    Integer.valueOf(CarplayBus.EVT_SYNC_BEGIN),
+                    Integer.valueOf(0),
+                    new byte[] {6},
+                    Integer.valueOf(1)
+                });
         final int[] got = {-1, -1};
-        bus.on(CarplayBus.EVT_RGD_UPDATE, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] bytes, int len) { got[0] = bytes[0]; }
-        });
-        bus.on(CarplayBus.EVT_SYNC_BEGIN, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] bytes, int len) { got[1] = bytes[0]; }
-        });
+        bus.on(
+                CarplayBus.EVT_RGD_UPDATE,
+                new CarplayBus.Listener() {
+                    public void onFrame(int type, int flags, byte[] bytes, int len) {
+                        got[0] = bytes[0];
+                    }
+                });
+        bus.on(
+                CarplayBus.EVT_SYNC_BEGIN,
+                new CarplayBus.Listener() {
+                    public void onFrame(int type, int flags, byte[] bytes, int len) {
+                        got[1] = bytes[0];
+                    }
+                });
         long end = System.currentTimeMillis() + 3000;
         while (got[0] != 5 && System.currentTimeMillis() < end) Thread.sleep(1);
         check(got[0] == 5, "late listener missed the held sticky frame");
         check(got[1] == -1, "non-sticky frame must not be held");
         /* A held frame never outlives its connection. */
         bus.off(CarplayBus.EVT_RGD_UPDATE);
-        call(bus, "dispatch", t, new Object[] {Integer.valueOf(1), s, Integer.valueOf(CarplayBus.EVT_RGD_UPDATE),
-            Integer.valueOf(CarplayBus.FLAG_STICKY), new byte[] {7}, Integer.valueOf(1)});
-        synchronized (get(bus, "lock")) { call(bus, "closeConnectionLocked", new Class[] {String.class}, new Object[] {"test"}); }
+        call(
+                bus,
+                "dispatch",
+                t,
+                new Object[] {
+                    Integer.valueOf(1),
+                    s,
+                    Integer.valueOf(CarplayBus.EVT_RGD_UPDATE),
+                    Integer.valueOf(CarplayBus.FLAG_STICKY),
+                    new byte[] {7},
+                    Integer.valueOf(1)
+                });
+        synchronized (get(bus, "lock")) {
+            call(bus, "closeConnectionLocked", new Class[] {String.class}, new Object[] {"test"});
+        }
         got[0] = -1;
-        bus.on(CarplayBus.EVT_RGD_UPDATE, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] bytes, int len) { got[0] = bytes[0]; }
-        });
+        bus.on(
+                CarplayBus.EVT_RGD_UPDATE,
+                new CarplayBus.Listener() {
+                    public void onFrame(int type, int flags, byte[] bytes, int len) {
+                        got[0] = bytes[0];
+                    }
+                });
         Thread.sleep(100);
         check(got[0] == -1, "held frame survived its connection");
         /* on() must not wait for a dispatch in progress (caller may hold a monitor the listener needs). */
         set(bus, "sock", s);
-        call(bus, "dispatch", t, new Object[] {Integer.valueOf(1), s, Integer.valueOf(CarplayBus.EVT_COVERART),
-            Integer.valueOf(CarplayBus.FLAG_STICKY), new byte[] {9}, Integer.valueOf(1)});
+        call(
+                bus,
+                "dispatch",
+                t,
+                new Object[] {
+                    Integer.valueOf(1),
+                    s,
+                    Integer.valueOf(CarplayBus.EVT_COVERART),
+                    Integer.valueOf(CarplayBus.FLAG_STICKY),
+                    new byte[] {9},
+                    Integer.valueOf(1)
+                });
         Object dl = get(bus, "dispatchLock");
         final boolean[] returned = {false};
         final int[] art = {-1};
         synchronized (dl) {
-            Thread r = new Thread(new Runnable() { public void run() {
-                bus.on(CarplayBus.EVT_COVERART, new CarplayBus.Listener() {
-                    public void onFrame(int type, int flags, byte[] bytes, int len) { art[0] = bytes[0]; }
-                });
-                returned[0] = true;
-            }});
-            r.start(); r.join(3000);
+            Thread r =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    bus.on(
+                                            CarplayBus.EVT_COVERART,
+                                            new CarplayBus.Listener() {
+                                                public void onFrame(int type, int flags, byte[] bytes, int len) {
+                                                    art[0] = bytes[0];
+                                                }
+                                            });
+                                    returned[0] = true;
+                                }
+                            });
+            r.start();
+            r.join(3000);
             check(returned[0], "on() blocked on dispatchLock");
             check(art[0] == -1, "held frame delivered outside dispatchLock");
         }
@@ -195,7 +316,12 @@ public final class CarplayBusTransportTest {
 
     public static void main(String[] args) throws Exception {
         Log.setLevel(-1);
-        malformedLists(); realWireAndRestart(); delayedOldRead(); lateListenerGetsSticky();
-        System.out.println("CarplayBusTransportTest: malformed lists, 30 restarts, fragmented wire, stale bind/read, outbound bounds and late sticky listener PASS");
+        malformedLists();
+        realWireAndRestart();
+        delayedOldRead();
+        lateListenerGetsSticky();
+        System.out.println(
+                "CarplayBusTransportTest: malformed lists, 30 restarts, fragmented wire, stale bind/read, outbound"
+                        + " bounds and late sticky listener PASS");
     }
 }

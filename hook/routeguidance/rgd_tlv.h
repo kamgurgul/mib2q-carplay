@@ -27,7 +27,7 @@
 /* ============================================================
  * Identify TLV for RouteGuidanceDisplayComponent (0x001E)
  * ============================================================ */
-#define IDENT_TLV_ROUTE_GUIDANCE_COMPONENT  0x001E
+#define IDENT_TLV_ROUTE_GUIDANCE_COMPONENT 0x001E
 
 /* RouteGuidanceDisplayComponent inner TLV IDs
  *
@@ -88,44 +88,44 @@
  *   0=NO_ROUTE_SET, 1=ROUTE_SET, 2=ARRIVED, 3=LOADING, 4=LOCATING,
  *   5=REROUTING, 6=PROCEED_TO_ROUTE
  */
-#define RGD_STATE_NO_ROUTE_SET      0
-#define RGD_STATE_ROUTE_SET         1
-#define RGD_STATE_ARRIVED           2
-#define RGD_STATE_LOADING           3
-#define RGD_STATE_LOCATING          4
-#define RGD_STATE_REROUTING         5
-#define RGD_STATE_PROCEED_TO_ROUTE  6
+#define RGD_STATE_NO_ROUTE_SET     0
+#define RGD_STATE_ROUTE_SET        1
+#define RGD_STATE_ARRIVED          2
+#define RGD_STATE_LOADING          3
+#define RGD_STATE_LOCATING         4
+#define RGD_STATE_REROUTING        5
+#define RGD_STATE_PROCEED_TO_ROUTE 6
 
 /* Backward-compatible aliases used throughout the hook code. */
-#define RGD_STATE_NOT_SET           RGD_STATE_NO_ROUTE_SET
-#define RGD_STATE_NOT_ACTIVE        RGD_STATE_NO_ROUTE_SET
-#define RGD_STATE_ACTIVE            RGD_STATE_ROUTE_SET
+#define RGD_STATE_NOT_SET    RGD_STATE_NO_ROUTE_SET
+#define RGD_STATE_NOT_ACTIVE RGD_STATE_NO_ROUTE_SET
+#define RGD_STATE_ACTIVE     RGD_STATE_ROUTE_SET
 
 /* ============================================================
  * RouteGuidanceManeuverUpdate (0x5202) TLV IDs
  * ============================================================ */
-#define MAN_TLV_COMPONENT_ID            0x0000
-#define MAN_TLV_INDEX                   0x0001
-#define MAN_TLV_DESCRIPTION             0x0002
-#define MAN_TLV_TYPE                    0x0003
-#define MAN_TLV_AFTER_ROAD_NAME         0x0004
-#define MAN_TLV_DISTANCE_BETWEEN        0x0005
-#define MAN_TLV_DISTANCE_STRING         0x0006
-#define MAN_TLV_DISTANCE_UNITS          0x0007
-#define MAN_TLV_DRIVING_SIDE            0x0008
-#define MAN_TLV_JUNCTION_TYPE           0x0009
-#define MAN_TLV_JUNCTION_ANGLES         0x000A /* JunctionElementAngle (iOS) */
-#define MAN_TLV_EXIT_ANGLE              0x000B /* JunctionElementExitAngle (iOS) */
-#define MAN_TLV_LINKED_LANE_GUIDANCE    0x000C
-#define MAN_TLV_EXIT_INFO               0x000D
+#define MAN_TLV_COMPONENT_ID         0x0000
+#define MAN_TLV_INDEX                0x0001
+#define MAN_TLV_DESCRIPTION          0x0002
+#define MAN_TLV_TYPE                 0x0003
+#define MAN_TLV_AFTER_ROAD_NAME      0x0004
+#define MAN_TLV_DISTANCE_BETWEEN     0x0005
+#define MAN_TLV_DISTANCE_STRING      0x0006
+#define MAN_TLV_DISTANCE_UNITS       0x0007
+#define MAN_TLV_DRIVING_SIDE         0x0008
+#define MAN_TLV_JUNCTION_TYPE        0x0009
+#define MAN_TLV_JUNCTION_ANGLES      0x000A /* JunctionElementAngle (iOS) */
+#define MAN_TLV_EXIT_ANGLE           0x000B /* JunctionElementExitAngle (iOS) */
+#define MAN_TLV_LINKED_LANE_GUIDANCE 0x000C
+#define MAN_TLV_EXIT_INFO            0x000D
 
 /* ============================================================
  * RouteGuidanceLaneGuidanceInformation (0x5204) TLV IDs
  * ============================================================ */
-#define LANE_MSG_TLV_COMPONENT_ID            0x0000
-#define LANE_MSG_TLV_LANE_GUIDANCE_INDEX     0x0001
-#define LANE_MSG_TLV_LANE_INFORMATIONS       0x0002
-#define LANE_MSG_TLV_LANE_GUIDANCE_DESC      0x0003
+#define LANE_MSG_TLV_COMPONENT_ID        0x0000
+#define LANE_MSG_TLV_LANE_GUIDANCE_INDEX 0x0001
+#define LANE_MSG_TLV_LANE_INFORMATIONS   0x0002
+#define LANE_MSG_TLV_LANE_GUIDANCE_DESC  0x0003
 
 /*
  * Maneuver types.
@@ -134,61 +134,61 @@
  * (CDIONavigationMetadataTypeInfo::toString(EManeuverType)):
  *   0=NO_TURN, 1=LEFT_TURN, 2=RIGHT_TURN, ... , 53=CHANGE_HIGHWAY_RIGHT
  */
-#define MAN_TYPE_NOT_SET                    255
-#define MAN_TYPE_NO_TURN                    0
-#define MAN_TYPE_LEFT_TURN                  1
-#define MAN_TYPE_RIGHT_TURN                 2
-#define MAN_TYPE_STRAIGHT_AHEAD             3
-#define MAN_TYPE_U_TURN                     4
-#define MAN_TYPE_FOLLOW_ROAD                5
-#define MAN_TYPE_ENTER_ROUNDABOUT           6
-#define MAN_TYPE_EXIT_ROUNDABOUT            7
-#define MAN_TYPE_OFF_RAMP                   8
-#define MAN_TYPE_ON_RAMP                    9
-#define MAN_TYPE_ARRIVE_END_OF_NAVIGATION   10
-#define MAN_TYPE_START_ROUTE                11
-#define MAN_TYPE_ARRIVE_AT_DESTINATION      12
-#define MAN_TYPE_KEEP_LEFT                  13
-#define MAN_TYPE_KEEP_RIGHT                 14
-#define MAN_TYPE_ENTER_FERRY                15
-#define MAN_TYPE_EXIT_FERRY                 16
-#define MAN_TYPE_CHANGE_FERRY               17
-#define MAN_TYPE_START_ROUTE_WITH_U_TURN    18
-#define MAN_TYPE_U_TURN_AT_ROUNDABOUT       19
-#define MAN_TYPE_LEFT_TURN_AT_END           20
-#define MAN_TYPE_RIGHT_TURN_AT_END          21
-#define MAN_TYPE_HIGHWAY_OFF_RAMP_LEFT      22
-#define MAN_TYPE_HIGHWAY_OFF_RAMP_RIGHT     23
-#define MAN_TYPE_ARRIVE_DESTINATION_LEFT    24
-#define MAN_TYPE_ARRIVE_DESTINATION_RIGHT   25
-#define MAN_TYPE_U_TURN_WHEN_POSSIBLE       26
-#define MAN_TYPE_ARRIVE_END_OF_DIRECTIONS   27
-#define MAN_TYPE_ROUNDABOUT_EXIT_1          28
-#define MAN_TYPE_ROUNDABOUT_EXIT_2          29
-#define MAN_TYPE_ROUNDABOUT_EXIT_3          30
-#define MAN_TYPE_ROUNDABOUT_EXIT_4          31
-#define MAN_TYPE_ROUNDABOUT_EXIT_5          32
-#define MAN_TYPE_ROUNDABOUT_EXIT_6          33
-#define MAN_TYPE_ROUNDABOUT_EXIT_7          34
-#define MAN_TYPE_ROUNDABOUT_EXIT_8          35
-#define MAN_TYPE_ROUNDABOUT_EXIT_9          36
-#define MAN_TYPE_ROUNDABOUT_EXIT_10         37
-#define MAN_TYPE_ROUNDABOUT_EXIT_11         38
-#define MAN_TYPE_ROUNDABOUT_EXIT_12         39
-#define MAN_TYPE_ROUNDABOUT_EXIT_13         40
-#define MAN_TYPE_ROUNDABOUT_EXIT_14         41
-#define MAN_TYPE_ROUNDABOUT_EXIT_15         42
-#define MAN_TYPE_ROUNDABOUT_EXIT_16         43
-#define MAN_TYPE_ROUNDABOUT_EXIT_17         44
-#define MAN_TYPE_ROUNDABOUT_EXIT_18         45
-#define MAN_TYPE_ROUNDABOUT_EXIT_19         46
-#define MAN_TYPE_SHARP_LEFT_TURN            47
-#define MAN_TYPE_SHARP_RIGHT_TURN           48
-#define MAN_TYPE_SLIGHT_LEFT_TURN           49
-#define MAN_TYPE_SLIGHT_RIGHT_TURN          50
-#define MAN_TYPE_CHANGE_HIGHWAY             51
-#define MAN_TYPE_CHANGE_HIGHWAY_LEFT        52
-#define MAN_TYPE_CHANGE_HIGHWAY_RIGHT       53
+#define MAN_TYPE_NOT_SET                  255
+#define MAN_TYPE_NO_TURN                  0
+#define MAN_TYPE_LEFT_TURN                1
+#define MAN_TYPE_RIGHT_TURN               2
+#define MAN_TYPE_STRAIGHT_AHEAD           3
+#define MAN_TYPE_U_TURN                   4
+#define MAN_TYPE_FOLLOW_ROAD              5
+#define MAN_TYPE_ENTER_ROUNDABOUT         6
+#define MAN_TYPE_EXIT_ROUNDABOUT          7
+#define MAN_TYPE_OFF_RAMP                 8
+#define MAN_TYPE_ON_RAMP                  9
+#define MAN_TYPE_ARRIVE_END_OF_NAVIGATION 10
+#define MAN_TYPE_START_ROUTE              11
+#define MAN_TYPE_ARRIVE_AT_DESTINATION    12
+#define MAN_TYPE_KEEP_LEFT                13
+#define MAN_TYPE_KEEP_RIGHT               14
+#define MAN_TYPE_ENTER_FERRY              15
+#define MAN_TYPE_EXIT_FERRY               16
+#define MAN_TYPE_CHANGE_FERRY             17
+#define MAN_TYPE_START_ROUTE_WITH_U_TURN  18
+#define MAN_TYPE_U_TURN_AT_ROUNDABOUT     19
+#define MAN_TYPE_LEFT_TURN_AT_END         20
+#define MAN_TYPE_RIGHT_TURN_AT_END        21
+#define MAN_TYPE_HIGHWAY_OFF_RAMP_LEFT    22
+#define MAN_TYPE_HIGHWAY_OFF_RAMP_RIGHT   23
+#define MAN_TYPE_ARRIVE_DESTINATION_LEFT  24
+#define MAN_TYPE_ARRIVE_DESTINATION_RIGHT 25
+#define MAN_TYPE_U_TURN_WHEN_POSSIBLE     26
+#define MAN_TYPE_ARRIVE_END_OF_DIRECTIONS 27
+#define MAN_TYPE_ROUNDABOUT_EXIT_1        28
+#define MAN_TYPE_ROUNDABOUT_EXIT_2        29
+#define MAN_TYPE_ROUNDABOUT_EXIT_3        30
+#define MAN_TYPE_ROUNDABOUT_EXIT_4        31
+#define MAN_TYPE_ROUNDABOUT_EXIT_5        32
+#define MAN_TYPE_ROUNDABOUT_EXIT_6        33
+#define MAN_TYPE_ROUNDABOUT_EXIT_7        34
+#define MAN_TYPE_ROUNDABOUT_EXIT_8        35
+#define MAN_TYPE_ROUNDABOUT_EXIT_9        36
+#define MAN_TYPE_ROUNDABOUT_EXIT_10       37
+#define MAN_TYPE_ROUNDABOUT_EXIT_11       38
+#define MAN_TYPE_ROUNDABOUT_EXIT_12       39
+#define MAN_TYPE_ROUNDABOUT_EXIT_13       40
+#define MAN_TYPE_ROUNDABOUT_EXIT_14       41
+#define MAN_TYPE_ROUNDABOUT_EXIT_15       42
+#define MAN_TYPE_ROUNDABOUT_EXIT_16       43
+#define MAN_TYPE_ROUNDABOUT_EXIT_17       44
+#define MAN_TYPE_ROUNDABOUT_EXIT_18       45
+#define MAN_TYPE_ROUNDABOUT_EXIT_19       46
+#define MAN_TYPE_SHARP_LEFT_TURN          47
+#define MAN_TYPE_SHARP_RIGHT_TURN         48
+#define MAN_TYPE_SLIGHT_LEFT_TURN         49
+#define MAN_TYPE_SLIGHT_RIGHT_TURN        50
+#define MAN_TYPE_CHANGE_HIGHWAY           51
+#define MAN_TYPE_CHANGE_HIGHWAY_LEFT      52
+#define MAN_TYPE_CHANGE_HIGHWAY_RIGHT     53
 
 /*
  * Distance units (as observed in MHI3 dio_manager type-info strings).
@@ -196,11 +196,11 @@
  * mediabase::CDIONavigationMetadataTypeInfo::toString(EDistanceRemainingDisplayUnits):
  *   0=KM, 1=MILES, 2=M, 3=YARDS, 4=FT
  */
-#define DIST_UNIT_KM        0
-#define DIST_UNIT_MILES     1
-#define DIST_UNIT_METERS    2
-#define DIST_UNIT_YARDS     3
-#define DIST_UNIT_FEET      4
+#define DIST_UNIT_KM     0
+#define DIST_UNIT_MILES  1
+#define DIST_UNIT_METERS 2
+#define DIST_UNIT_YARDS  3
+#define DIST_UNIT_FEET   4
 
 /*
  * Driving side (as observed in MHI3 tbt_renderer logging and captured iAP2 packets):
@@ -209,8 +209,8 @@
  *
  * Note: this field is optional; if the TLV is missing, we don't publish the bus key.
  */
-#define DRIVING_SIDE_RIGHT   0
-#define DRIVING_SIDE_LEFT    1
+#define DRIVING_SIDE_RIGHT 0
+#define DRIVING_SIDE_LEFT  1
 
 /* ============================================================
  * Data Structures
@@ -256,11 +256,11 @@
 /* Lane guidance per-lane info */
 typedef struct {
     uint16_t position;       /* lane position from TLV 0x0000 (fallback: parse index) */
-    int16_t  direction;      /* raw u16/s16 lane direction/angle; preserves sentinel 1000 */
-    uint8_t  status;         /* 0=NOT_GOOD, 1=GOOD, 2=PREFERRED */
-    int16_t  angles[MAX_LANE_ANGLES]; /* full laneAngles vector from 0x5204/0x0002 */
-    uint8_t  angle_count;
-    char     description[64];
+    int16_t direction;      /* raw u16/s16 lane direction/angle; preserves sentinel 1000 */
+    uint8_t status;         /* 0=NOT_GOOD, 1=GOOD, 2=PREFERRED */
+    int16_t angles[MAX_LANE_ANGLES]; /* full laneAngles vector from 0x5204/0x0002 */
+    uint8_t angle_count;
+    char description[64];
 } rgd_lane_t;
 
 /* Lane guidance data (from 0x5204) */
@@ -327,10 +327,10 @@ typedef struct {
 #define RGD_UPD_SOURCE_SUPPORTS_RG   (1ULL << 20)
 
 /* rgd_lane_guidance_t present bits */
-#define RGD_LANE_COMPONENT_IDS       (1ULL << 0)
-#define RGD_LANE_GUIDANCE_INDEX      (1ULL << 1)
-#define RGD_LANE_INFORMATIONS        (1ULL << 2)
-#define RGD_LANE_GUIDANCE_DESC       (1ULL << 3)
+#define RGD_LANE_COMPONENT_IDS  (1ULL << 0)
+#define RGD_LANE_GUIDANCE_INDEX (1ULL << 1)
+#define RGD_LANE_INFORMATIONS   (1ULL << 2)
+#define RGD_LANE_GUIDANCE_DESC  (1ULL << 3)
 
 /* Maneuver data (from 0x5202) */
 typedef struct {
@@ -363,22 +363,22 @@ typedef struct {
 } rgd_maneuver_t;
 
 /* rgd_maneuver_t present bits */
-#define RGD_MAN_COMPONENT_IDS        (1ULL << 0)
-#define RGD_MAN_INDEX                (1ULL << 1)
-#define RGD_MAN_DESCRIPTION          (1ULL << 2)
-#define RGD_MAN_TYPE                 (1ULL << 3)
-#define RGD_MAN_AFTER_ROAD           (1ULL << 4)
-#define RGD_MAN_DISTANCE_BETWEEN     (1ULL << 5)
-#define RGD_MAN_DISTANCE_STRING      (1ULL << 6)
-#define RGD_MAN_DISTANCE_UNITS       (1ULL << 7)
-#define RGD_MAN_DRIVING_SIDE         (1ULL << 8)
-#define RGD_MAN_JUNCTION_TYPE        (1ULL << 9)
-#define RGD_MAN_JUNCTION_ANGLES      (1ULL << 10)
-#define RGD_MAN_EXIT_ANGLE           (1ULL << 11)
-#define RGD_MAN_LANE_GUIDANCE_RAW    (1ULL << 12)
-#define RGD_MAN_EXIT_INFO_RAW        (1ULL << 13)
-#define RGD_MAN_EXIT_INFO_STR        (1ULL << 14)
-#define RGD_MAN_LINKED_LANE_INDEX    (1ULL << 16)  /* Scalar linked lane guidance index */
+#define RGD_MAN_COMPONENT_IDS     (1ULL << 0)
+#define RGD_MAN_INDEX             (1ULL << 1)
+#define RGD_MAN_DESCRIPTION       (1ULL << 2)
+#define RGD_MAN_TYPE              (1ULL << 3)
+#define RGD_MAN_AFTER_ROAD        (1ULL << 4)
+#define RGD_MAN_DISTANCE_BETWEEN  (1ULL << 5)
+#define RGD_MAN_DISTANCE_STRING   (1ULL << 6)
+#define RGD_MAN_DISTANCE_UNITS    (1ULL << 7)
+#define RGD_MAN_DRIVING_SIDE      (1ULL << 8)
+#define RGD_MAN_JUNCTION_TYPE     (1ULL << 9)
+#define RGD_MAN_JUNCTION_ANGLES   (1ULL << 10)
+#define RGD_MAN_EXIT_ANGLE        (1ULL << 11)
+#define RGD_MAN_LANE_GUIDANCE_RAW (1ULL << 12)
+#define RGD_MAN_EXIT_INFO_RAW     (1ULL << 13)
+#define RGD_MAN_EXIT_INFO_STR     (1ULL << 14)
+#define RGD_MAN_LINKED_LANE_INDEX (1ULL << 16)  /* Scalar linked lane guidance index */
 
 /* ============================================================
  * Parsing Functions

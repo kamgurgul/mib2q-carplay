@@ -12,13 +12,22 @@
 #include "hw301_cf_stub.h"
 #include <assert.h>
 
-static CFStringRef s_string(void *a, const char *s, uint32_t enc) { return t_string(a, s, enc); }
-static void s_set(CFMutableDictionaryRef d, CFTypeRef k, CFTypeRef v) { t_set(d, (void *)k, (void *)v); }
-static void s_set_int(CFMutableDictionaryRef d, CFStringRef k, int64_t n) { t_set_int(d, (void *)k, n); }
-static void s_release(CFTypeRef p) { t_release((void *)p); }
-static void s_append(CFMutableArrayRef a, CFTypeRef v) { t_append(a, v); }
-static CFTypeRef s_number(void *a, int type, const void *value)
-{
+static CFStringRef s_string(void *a, const char *s, uint32_t enc) {
+    return t_string(a, s, enc);
+}
+static void s_set(CFMutableDictionaryRef d, CFTypeRef k, CFTypeRef v) {
+    t_set(d, (void *)k, (void *)v);
+}
+static void s_set_int(CFMutableDictionaryRef d, CFStringRef k, int64_t n) {
+    t_set_int(d, (void *)k, n);
+}
+static void s_release(CFTypeRef p) {
+    t_release((void *)p);
+}
+static void s_append(CFMutableArrayRef a, CFTypeRef v) {
+    t_append(a, v);
+}
+static CFTypeRef s_number(void *a, int type, const void *value) {
     test_cf *n = t_new(4);
     (void)a;
     assert(type == 4); /* kCFNumberSInt64Type */
@@ -26,8 +35,7 @@ static CFTypeRef s_number(void *a, int type, const void *value)
     return n;
 }
 
-static test_cf *get(void *d, const char *key)
-{
+static test_cf *get(void *d, const char *key) {
     void *k = t_string(NULL, key, 0);
     test_cf *v = t_get(d, k);
     t_release(k);
@@ -36,8 +44,7 @@ static test_cf *get(void *d, const char *key)
 
 /* adjacentViewAreas of a dict (an /info display entry or updateViewArea params) as a
  * bitmask of view indices; -1 when the key is absent. */
-static int adjacent_mask(void *d)
-{
+static int adjacent_mask(void *d) {
     test_cf *a = get(d, "adjacentViewAreas");
     long i;
     int mask = 0;
@@ -50,24 +57,21 @@ static int adjacent_mask(void *d)
     return mask;
 }
 
-static int64_t number(void *d, const char *key)
-{
+static int64_t number(void *d, const char *key) {
     test_cf *v = get(d, key);
     assert(v && v->type == 4);
     return v->number;
 }
 
 /* The /info display entry for the current g_desired_view. */
-static test_cf *info_display(void)
-{
+static test_cf *info_display(void) {
     test_cf *alt = t_new(1);
     add_reference_viewarea(alt);
     return alt;
 }
 
 /* The updateViewArea params for `view`. */
-static test_cf *view_command(unsigned view)
-{
+static test_cf *view_command(unsigned view) {
     test_cf *req = command_update_view(view), *params;
     assert(req);
     params = t_retain(get(req, "params"));
@@ -75,8 +79,7 @@ static test_cf *view_command(unsigned view)
     return params;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     char logpath[512];
     test_cf *alt, *params;
     unsigned v;
@@ -92,7 +95,8 @@ int main(int argc, char **argv)
     p_CFArrayCreateMutable = t_array_new;
     p_CFArrayAppendValue = s_append;
     p_CFNumberCreate = s_number;
-    g_width = 1440; g_height = 540;
+    g_width = 1440;
+    g_height = 540;
     g_view_count = 3;
 
     /* Wide cockpit: initialViewArea 0 and the adjacent views a VIEW press back to wide sends. */

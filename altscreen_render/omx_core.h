@@ -36,8 +36,7 @@ const altr_omx_core_t *altr_omx_core_acquire(void);
  * deps is a NULL-terminated array of NULL-terminated candidate path lists
  * (preloaded best-effort with RTLD_GLOBAL); core_paths is a NULL-terminated list
  * of candidate paths for libOmxCore.so. */
-const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps,
-                                                  const char *const *core_paths);
+const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps, const char *const *core_paths);
 
 #ifdef ALTR_OMX_CORE_TESTING
 /* Reset singleton state between independent unit test cases. */

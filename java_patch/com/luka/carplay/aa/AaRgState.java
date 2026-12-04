@@ -56,7 +56,7 @@ public final class AaRgState {
     private boolean routeActive;
     /* Android Auto owns navigation (PROJECTED focus): a route exists even at 0 m */
     private boolean projected;
-    private long routeGeneration;      /* 0 = none yet */
+    private long routeGeneration; /* 0 = none yet */
     private int ver;
     /* current (published) maneuver */
     private AaManeuverMap.Result cur;
@@ -80,21 +80,53 @@ public final class AaRgState {
     private int nStarts, nEnds, nManeuvers;
     private String lastAction = "";
 
-    public synchronized boolean isRouteActive() { return routeActive; }
-    public synchronized long routeGeneration() { return routeGeneration; }
-    public synchronized int maneuverVersion() { return ver; }
-    public synchronized int distance() { return distM; }
-    public synchronized int starts() { return nStarts; }
-    public synchronized int ends() { return nEnds; }
-    public synchronized int maneuvers() { return nManeuvers; }
-    public synchronized String lastAction() { return lastAction; }
-    public synchronized AaManeuverMap.Result current() { return cur; }
-    public synchronized String lanes() { return lanes.key; }
-    public synchronized int laneEvent() { return laneEvent; }
+    public synchronized boolean isRouteActive() {
+        return routeActive;
+    }
+
+    public synchronized long routeGeneration() {
+        return routeGeneration;
+    }
+
+    public synchronized int maneuverVersion() {
+        return ver;
+    }
+
+    public synchronized int distance() {
+        return distM;
+    }
+
+    public synchronized int starts() {
+        return nStarts;
+    }
+
+    public synchronized int ends() {
+        return nEnds;
+    }
+
+    public synchronized int maneuvers() {
+        return nManeuvers;
+    }
+
+    public synchronized String lastAction() {
+        return lastAction;
+    }
+
+    public synchronized AaManeuverMap.Result current() {
+        return cur;
+    }
+
+    public synchronized String lanes() {
+        return lanes.key;
+    }
+
+    public synchronized int laneEvent() {
+        return laneEvent;
+    }
 
     /**
-     * Lanes of the current step (null = none).  Ignored without an active route.  Returns true when
-     * the lane picture changed.  Does not touch lastAction (the turn/distance log reads it).
+     * Lanes of the current step (null = none). Ignored without an active route. Returns true when the lane picture
+     * changed. Does not touch lastAction (the turn/distance log reads it).
      */
     public synchronized boolean onLanes(AaLaneFeed.Lanes l) {
         AaLaneFeed.Lanes n = l == null || !routeActive ? AaLaneFeed.NONE : l;
@@ -104,9 +136,11 @@ public final class AaRgState {
         return true;
     }
 
-    /** Called by the metadata worker. A bad/torn read keeps the last sample until it expires.
-     * systemMs matches the hook's sample clock; utcMs is the HU's navigation clock, which
-     * can be years ahead of QNX CLOCK_REALTIME. Trip data alone never starts guidance. */
+    /**
+     * Called by the metadata worker. A bad/torn read keeps the last sample until it expires. systemMs matches the
+     * hook's sample clock; utcMs is the HU's navigation clock, which can be years ahead of QNX CLOCK_REALTIME. Trip
+     * data alone never starts guidance.
+     */
     public synchronized boolean onTrip(AaTripFeed.Trip sample, long systemMs, long utcMs) {
         if (!routeActive) return false;
         if (sample != null) trip = sample;
@@ -121,8 +155,10 @@ public final class AaRgState {
                 position = trip.positionMs;
                 if (seconds >= 0) {
                     // Retain the absolute ETA when polling or replaying the same sample.
-                    eta = position == tripPositionMs && seconds == tripSeconds ? tripEta
-                        : (utcMs - (systemMs - position)) / 1000L + seconds;
+                    eta =
+                            position == tripPositionMs && seconds == tripSeconds
+                                    ? tripEta
+                                    : (utcMs - (systemMs - position)) / 1000L + seconds;
                 }
             }
         }
@@ -149,14 +185,22 @@ public final class AaRgState {
         return event + "|" + side + "|" + angle + "|" + number + "|" + road;
     }
 
-    public synchronized boolean onTurn(String road, int turnSide, int event, int turnAngle,
-                                       int turnNumber, int valid) {
+    public synchronized boolean onTurn(String road, int turnSide, int event, int turnAngle, int turnNumber, int valid) {
         if (valid == NO_GUIDANCE) return endRoute("Android Auto reports no active guidance (valid=2)");
-        if (valid != VALID) { lastAction = "ignored turn valid=" + valid; return false; }
+        if (valid != VALID) {
+            lastAction = "ignored turn valid=" + valid;
+            return false;
+        }
         String rd = road == null ? "" : road;
         String k = key(event, turnSide, turnAngle, turnNumber, rd);
-        if (k.equals(curKey) && pending == null) { lastAction = "same maneuver repeated"; return false; }
-        if (k.equals(pendingKey)) { lastAction = "same held maneuver repeated"; return false; }
+        if (k.equals(curKey) && pending == null) {
+            lastAction = "same maneuver repeated";
+            return false;
+        }
+        if (k.equals(pendingKey)) {
+            lastAction = "same held maneuver repeated";
+            return false;
+        }
         AaManeuverMap.Result m = AaManeuverMap.map(event, turnSide, turnAngle, turnNumber);
         if (m.soft && projected && !routeActive) {
             pending = null;
@@ -168,8 +212,10 @@ public final class AaRgState {
             pending = m;
             pendingRoad = rd;
             pendingKey = k;
-            lastAction = routeActive ? "held soft maneuver (" + m + ") until distance > 0"
-                                     : "no route yet (soft maneuver, wait for distance > 0)";
+            lastAction =
+                    routeActive
+                            ? "held soft maneuver (" + m + ") until distance > 0"
+                            : "no route yet (soft maneuver, wait for distance > 0)";
             return false;
         }
         pending = null;
@@ -179,9 +225,15 @@ public final class AaRgState {
     }
 
     public synchronized boolean onDistance(int meters, int seconds, int valid) {
-        if (valid != VALID) { lastAction = "ignored distance valid=" + valid; return false; }
+        if (valid != VALID) {
+            lastAction = "ignored distance valid=" + valid;
+            return false;
+        }
         if (pending != null) {
-            if (meters <= 0) { lastAction = "held soft maneuver, distance " + meters + " ignored"; return false; }
+            if (meters <= 0) {
+                lastAction = "held soft maneuver, distance " + meters + " ignored";
+                return false;
+            }
             AaManeuverMap.Result m = pending;
             String rd = pendingRoad, k = pendingKey;
             pending = null;
@@ -192,7 +244,10 @@ public final class AaRgState {
             lastAction = "no route: distance " + meters + " ignored";
             return false;
         }
-        if (meters == distM) { lastAction = "distance unchanged"; return false; }
+        if (meters == distM) {
+            lastAction = "distance unchanged";
+            return false;
+        }
         distM = meters;
         if (stepM <= 0 && meters > 0) stepM = meters;
         lastAction = "distance " + meters + " m";
@@ -225,7 +280,10 @@ public final class AaRgState {
         pending = null;
         pendingRoad = null;
         pendingKey = null;
-        if (!routeActive) { lastAction = "no route to end (" + why + ")"; return false; }
+        if (!routeActive) {
+            lastAction = "no route to end (" + why + ")";
+            return false;
+        }
         routeActive = false;
         cur = null;
         curRoad = "";
@@ -290,7 +348,12 @@ public final class AaRgState {
         StringBuffer ang = new StringBuffer();
         for (int i = 0; i < l.count; i++) {
             int primary = 1000;
-            if (i > 0) { pos.append(','); dir.append(','); st.append(','); ang.append('|'); }
+            if (i > 0) {
+                pos.append(',');
+                dir.append(',');
+                st.append(',');
+                ang.append('|');
+            }
             boolean first = true;
             for (int j = 0; j < l.shape[i].length; j++) {
                 int a = AaLaneFeed.angle(l.shape[i][j]);

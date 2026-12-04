@@ -27,28 +27,28 @@
 
 DEFINE_LOG_MODULE(VEHICLE);
 
-#define MSG_START_VEHICLE_STATUS    0xA100
-#define MSG_VEHICLE_STATUS_UPDATE   0xA101
-#define MSG_STOP_VEHICLE_STATUS     0xA102
+#define MSG_START_VEHICLE_STATUS  0xA100
+#define MSG_VEHICLE_STATUS_UPDATE 0xA101
+#define MSG_STOP_VEHICLE_STATUS   0xA102
 
-#define IDENT_VEHICLE_INFORMATION   20
-#define IDENT_VEHICLE_STATUS        21
-#define IDENT_LOCATION_INFORMATION  22
-#define LOCATION_VEHICLE_SPEED      20  /* inside component 22 */
-#define START_LOCATION_SPEED        4   /* in 0xFFFA */
+#define IDENT_VEHICLE_INFORMATION  20
+#define IDENT_VEHICLE_STATUS       21
+#define IDENT_LOCATION_INFORMATION 22
+#define LOCATION_VEHICLE_SPEED     20  /* inside component 22 */
+#define START_LOCATION_SPEED       4   /* in 0xFFFA */
 
 /* Component identifiers must be unique inside the Identify; stock and route guidance
  * (0x0010) use low values. */
-#define VEH_INFO_COMPONENT_ID       0x0F20
-#define VEH_STATUS_COMPONENT_ID     0x0F21
+#define VEH_INFO_COMPONENT_ID   0x0F20
+#define VEH_STATUS_COMPONENT_ID 0x0F21
 
-#define STATUS_MIN_INTERVAL_MS      1000u
-#define PASCD_BATCH_SPAN_MS         800u    /* 5 Hz input -> one sentence per second */
-#define PASCD_GAP_MS                2000u   /* older samples are dropped, not sent late */
+#define STATUS_MIN_INTERVAL_MS 1000u
+#define PASCD_BATCH_SPAN_MS    800u    /* 5 Hz input -> one sentence per second */
+#define PASCD_GAP_MS           2000u   /* older samples are dropped, not sent late */
 
 static const uint16_t veh_msg_filter[] = {
-    MSG_START_VEHICLE_STATUS, MSG_STOP_VEHICLE_STATUS,
-    IAP2_MSG_START_LOCATION, IAP2_MSG_STOP_LOCATION, IAP2_MSG_LOCATION_INFO,
+    MSG_START_VEHICLE_STATUS, MSG_STOP_VEHICLE_STATUS, IAP2_MSG_START_LOCATION,
+    IAP2_MSG_STOP_LOCATION,   IAP2_MSG_LOCATION_INFO,
 };
 
 /* ---------------- pure helpers ---------------- */
@@ -62,7 +62,8 @@ static size_t put_tlv(uint8_t* out, size_t max, size_t off, uint16_t id, const v
 
 static size_t put_u16(uint8_t* out, size_t max, size_t off, uint16_t id, uint16_t v) {
     uint8_t be[2];
-    be[0] = (uint8_t)(v >> 8); be[1] = (uint8_t)v;
+    be[0] = (uint8_t)(v >> 8);
+    be[1] = (uint8_t)v;
     return put_tlv(out, max, off, id, be, 2);
 }
 
@@ -87,9 +88,12 @@ uint8_t veh_parse_start_status(const uint8_t* payload, size_t len) {
     size_t off = 0;
     uint8_t want = 0;
     while (payload && off < len && iap2_parse_tlv(payload + off, len - off, &t)) {
-        if (t.id == 3) want |= VEH_WANT_RANGE;
-        else if (t.id == 4) want |= VEH_WANT_TEMP;
-        else if (t.id == 6) want |= VEH_WANT_WARNING;
+        if (t.id == 3)
+            want |= VEH_WANT_RANGE;
+        else if (t.id == 4)
+            want |= VEH_WANT_TEMP;
+        else if (t.id == 6)
+            want |= VEH_WANT_WARNING;
         off += t.len;
     }
     return want;
@@ -125,7 +129,7 @@ bool veh_location_wants_speed(const uint8_t* payload, size_t len) {
 }
 
 size_t veh_build_identify_components(uint8_t* out, size_t out_max, bool add_info, uint8_t engine) {
-    static const uint8_t status_params[] = { 3, 4, 6 };   /* Range, OutsideTemperature, RangeWarning */
+    static const uint8_t status_params[] = {3, 4, 6};   /* Range, OutsideTemperature, RangeWarning */
     uint8_t g[96];
     size_t off = 0, n = 0, i;
     if (add_info) {
@@ -144,12 +148,13 @@ size_t veh_build_identify_components(uint8_t* out, size_t out_max, bool add_info
 
 static char pascd_state(const veh_sample_t* s, size_t n) {
     size_t i;
-    for (i = 0; i < n; i++) if (s[i].gear == VEH_GEAR_REVERSE) return 'R';
+    for (i = 0; i < n; i++)
+        if (s[i].gear == VEH_GEAR_REVERSE) return 'R';
     switch (s[n - 1].gear) {
-        case VEH_GEAR_DRIVE:   return 'D';
-        case VEH_GEAR_NEUTRAL: return 'N';
-        case VEH_GEAR_PARK:    return 'P';
-        default:               return 'U';
+    case VEH_GEAR_DRIVE: return 'D';
+    case VEH_GEAR_NEUTRAL: return 'N';
+    case VEH_GEAR_PARK: return 'P';
+    default: return 'U';
     }
 }
 
@@ -160,8 +165,8 @@ size_t veh_format_pascd(char* out, size_t out_max, const veh_sample_t* s, size_t
     uint8_t ck = 0;
     if (!out || !s || n == 0 || n > VEH_PASCD_MAX_SAMPLES) return 0;
     ref = s[0].t_ms % 86400000u;                /* daily rollover, spec 41-4 field 2 */
-    r = snprintf(out, out_max, "$PASCD,%lu.%03u,C,%c,0,%u",
-                 (unsigned long)(ref / 1000u), (unsigned)(ref % 1000u), pascd_state(s, n), (unsigned)n);
+    r = snprintf(out, out_max, "$PASCD,%lu.%03u,C,%c,0,%u", (unsigned long)(ref / 1000u), (unsigned)(ref % 1000u),
+                 pascd_state(s, n), (unsigned)n);
     if (r < 0 || (size_t)r >= out_max) return 0;
     w = (size_t)r;
     for (i = 0; i < n; i++) {
@@ -205,9 +210,13 @@ static uint64_t veh_clock_ms(void) {
 static uint64_t (*veh_now_ms)(void) = veh_clock_ms;
 
 #ifdef VEHICLE_HOOK_TESTING
-void veh_test_set_clock(uint64_t (*fn)(void)) { veh_now_ms = fn ? fn : veh_clock_ms; }
+void veh_test_set_clock(uint64_t (*fn)(void)) {
+    veh_now_ms = fn ? fn : veh_clock_ms;
+}
 void veh_test_set_config(bool status_on, bool speed_on, uint8_t engine) {
-    veh_status_on = status_on; veh_speed_on = speed_on; veh_engine = engine;
+    veh_status_on = status_on;
+    veh_speed_on = speed_on;
+    veh_engine = engine;
 }
 #endif
 
@@ -269,8 +278,7 @@ static size_t pascd_feed_locked(uint64_t now, const veh_cmd_t* c, char* out, siz
         veh_buf_n = 0;
         return 0;
     }
-    if (veh_buf_n && (now < veh_buf[veh_buf_n - 1].t_ms || now - veh_buf[0].t_ms > PASCD_GAP_MS))
-        veh_buf_n = 0;
+    if (veh_buf_n && (now < veh_buf[veh_buf_n - 1].t_ms || now - veh_buf[0].t_ms > PASCD_GAP_MS)) veh_buf_n = 0;
     veh_buf[veh_buf_n].t_ms = now;
     veh_buf[veh_buf_n].speed_mms = (uint32_t)c->speed_cms * 10u;
     veh_buf[veh_buf_n].gear = (c->valid & VEH_VALID_GEAR) ? c->gear : VEH_GEAR_UNKNOWN;
@@ -294,8 +302,10 @@ static void send_pascd(const char* s, size_t n) {
         LOG_WARN(LOG_MODULE, "PASCD not queued");
         return;
     }
-    if (++veh_pascd_sent == 1) LOG_WARN(LOG_MODULE, "first PASCD sent: %s", s);
-    else if (veh_pascd_sent % 60 == 0) LOG_WARN(LOG_MODULE, "PASCD #%u: %s", veh_pascd_sent, s);
+    if (++veh_pascd_sent == 1)
+        LOG_WARN(LOG_MODULE, "first PASCD sent: %s", s);
+    else if (veh_pascd_sent % 60 == 0)
+        LOG_WARN(LOG_MODULE, "PASCD #%u: %s", veh_pascd_sent, s);
 }
 
 static void veh_on_cmd(uint16_t type, uint8_t flags, const uint8_t* p, uint32_t len, void* ctx) {
@@ -304,7 +314,9 @@ static void veh_on_cmd(uint16_t type, uint8_t flags, const uint8_t* p, uint32_t 
     char sentence[200];
     size_t sn, pn;
     uint64_t now;
-    (void)type; (void)flags; (void)ctx;
+    (void)type;
+    (void)flags;
+    (void)ctx;
     if (!veh_parse_cmd(p, len, &c)) return;
     now = veh_now_ms();
     pthread_mutex_lock(&veh_lock);
@@ -343,31 +355,29 @@ static bool veh_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
     if (ctx->direction == MSG_DIR_INCOMING) {
         pthread_mutex_lock(&veh_lock);
         switch (f->msgid) {
-            case MSG_START_VEHICLE_STATUS:
-                veh_want = veh_status_on ? veh_parse_start_status(f->payload, f->payload_len) : 0;
-                veh_sent_any = false;
-                LOG_WARN(LOG_MODULE, "phone started VehicleStatus updates: range=%d temp=%d warning=%d",
-                         !!(veh_want & VEH_WANT_RANGE), !!(veh_want & VEH_WANT_TEMP),
-                         !!(veh_want & VEH_WANT_WARNING));
-                sn = status_due_locked(veh_now_ms(), status, sizeof(status));
-                break;
-            case MSG_STOP_VEHICLE_STATUS:
-                veh_want = 0;
-                LOG_INFO(LOG_MODULE, "phone stopped VehicleStatus updates");
-                break;
-            case IAP2_MSG_START_LOCATION:
-                veh_pascd_active = veh_location_wants_speed(f->payload, f->payload_len);
-                veh_buf_n = 0;
-                LOG_WARN(LOG_MODULE, "StartLocationInformation: VehicleSpeedData %s%s",
-                         veh_pascd_active ? "requested" : "not requested",
-                         veh_pascd_active && !veh_speed_on ? " (IAP2_VEHICLE_SPEED off)" : "");
-                break;
-            case IAP2_MSG_STOP_LOCATION:
-                veh_pascd_active = false;
-                veh_buf_n = 0;
-                break;
-            default:
-                break;
+        case MSG_START_VEHICLE_STATUS:
+            veh_want = veh_status_on ? veh_parse_start_status(f->payload, f->payload_len) : 0;
+            veh_sent_any = false;
+            LOG_WARN(LOG_MODULE, "phone started VehicleStatus updates: range=%d temp=%d warning=%d",
+                     !!(veh_want & VEH_WANT_RANGE), !!(veh_want & VEH_WANT_TEMP), !!(veh_want & VEH_WANT_WARNING));
+            sn = status_due_locked(veh_now_ms(), status, sizeof(status));
+            break;
+        case MSG_STOP_VEHICLE_STATUS:
+            veh_want = 0;
+            LOG_INFO(LOG_MODULE, "phone stopped VehicleStatus updates");
+            break;
+        case IAP2_MSG_START_LOCATION:
+            veh_pascd_active = veh_location_wants_speed(f->payload, f->payload_len);
+            veh_buf_n = 0;
+            LOG_WARN(LOG_MODULE, "StartLocationInformation: VehicleSpeedData %s%s",
+                     veh_pascd_active ? "requested" : "not requested",
+                     veh_pascd_active && !veh_speed_on ? " (IAP2_VEHICLE_SPEED off)" : "");
+            break;
+        case IAP2_MSG_STOP_LOCATION:
+            veh_pascd_active = false;
+            veh_buf_n = 0;
+            break;
+        default: break;
         }
         pthread_mutex_unlock(&veh_lock);
         send_status(status, sn);
@@ -407,7 +417,8 @@ static size_t veh_on_identify(hook_context_t* ctx, uint8_t* buf, size_t len, siz
     size_t n, new_len;
     if (!buf || len < 6) return len;
     if (veh_speed_on && !identify_has_speed(buf, len))
-        LOG_WARN(LOG_MODULE, "Identify has no VehicleSpeedData: set dio_manager.json \"nmea\" bit 0x08 (installer) for PASCD");
+        LOG_WARN(LOG_MODULE,
+                 "Identify has no VehicleSpeedData: set dio_manager.json \"nmea\" bit 0x08 (installer) for PASCD");
     if (!veh_status_on) return len;
     (void)iap2_find_tlv_offset(buf + 6, len - 6, IDENT_VEHICLE_INFORMATION, &info_len);
     (void)iap2_find_tlv_offset(buf + 6, len - 6, IDENT_VEHICLE_STATUS, &status_len);
@@ -420,7 +431,8 @@ static size_t veh_on_identify(hook_context_t* ctx, uint8_t* buf, size_t len, siz
     if (!identify_lists_msg(buf, len, 6, MSG_VEHICLE_STATUS_UPDATE) ||
         !identify_lists_msg(buf, len, 7, MSG_START_VEHICLE_STATUS) ||
         !identify_lists_msg(buf, len, 7, MSG_STOP_VEHICLE_STATUS)) {
-        LOG_WARN(LOG_MODULE, "Identify does not declare 0xA100/0xA101/0xA102 (dio_manager.json not patched): no VehicleStatus");
+        LOG_WARN(LOG_MODULE,
+                 "Identify does not declare 0xA100/0xA101/0xA102 (dio_manager.json not patched): no VehicleStatus");
         return len;
     }
     n = veh_build_identify_components(add, sizeof(add), info_len == 0, veh_engine);
@@ -438,13 +450,14 @@ static size_t veh_on_identify(hook_context_t* ctx, uint8_t* buf, size_t len, siz
     memcpy(buf + len, add, n);
     write_be16(buf + 2, (uint16_t)new_len);
     if (ctx && ctx->_priv) *(unsigned int*)((char*)ctx->_priv + 4) = (unsigned int)new_len;
-    LOG_WARN(LOG_MODULE, "Identify: +VehicleStatus%s (%zu -> %zu bytes)",
-             info_len ? "" : " +VehicleInformation", len, new_len);
+    LOG_WARN(LOG_MODULE, "Identify: +VehicleStatus%s (%zu -> %zu bytes)", info_len ? "" : " +VehicleInformation", len,
+             new_len);
     return new_len;
 }
 
 static void veh_on_state(hook_context_t* ctx, int event, void* data) {
-    (void)ctx; (void)data;
+    (void)ctx;
+    (void)data;
     if (event != HOOK_EVENT_IDENTIFY_START && event != HOOK_EVENT_DISCONNECT) return;
     pthread_mutex_lock(&veh_lock);
     veh_want = 0;
@@ -461,8 +474,8 @@ static void veh_init(void) {
     veh_speed_on = veh_env_on("IAP2_VEHICLE_SPEED", false);
     veh_engine = veh_env_engine();
     bus_on(CMD_VEHICLE, veh_on_cmd, NULL);
-    LOG_WARN(LOG_MODULE, "vehicle data: status=%d engine=%u speed=%d",
-             veh_status_on, (unsigned)veh_engine, veh_speed_on);
+    LOG_WARN(LOG_MODULE, "vehicle data: status=%d engine=%u speed=%d", veh_status_on, (unsigned)veh_engine,
+             veh_speed_on);
 }
 
 static void veh_shutdown(void) {

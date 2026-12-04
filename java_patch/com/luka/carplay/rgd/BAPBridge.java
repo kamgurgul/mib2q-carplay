@@ -13,8 +13,9 @@
 package com.luka.carplay.rgd;
 
 import com.luka.carplay.core.CarPlayApp;
-import com.luka.carplay.framework.Log;
 import com.luka.carplay.framework.HuTime;
+import com.luka.carplay.framework.Log;
+
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
 import de.audi.atip.interapp.combi.bap.navi.data.CombiBAPDestinationInfo;
@@ -37,7 +38,7 @@ public class BAPBridge {
     /* RGType sent to cluster: 0=RGI (BAP ManeuverDescriptor icons for HUD).
      * FPK has rgType=4 hardcoded in CombiBAPListener -- our BAP rgType=0 is for the
      * AppConnectorNavi FSG sync flow, not for view mode selection. */
-    private static final int ACTIVE_RGTYPE = 0;  /* RGI -- BAP icons. maneuver_render handles LVDS video. */
+    private static final int ACTIVE_RGTYPE = 0; /* RGI -- BAP icons. maneuver_render handles LVDS video. */
 
     /* ExitView variants (BAP spec FctID 49).  EU/NAR are used by
      * sendExitView() which toggles between them to defeat AppConnectorNavi's
@@ -53,6 +54,7 @@ public class BAPBridge {
      * fork's follow-road behavior. */
     private static final String NEXT_MANEUVER_MARKER = "/mnt/app/carplay_rgd.next_maneuver";
     private boolean followWhenFar = !new java.io.File(NEXT_MANEUVER_MARKER).exists();
+
     public void reloadPreviewSetting() {
         followWhenFar = !new java.io.File(NEXT_MANEUVER_MARKER).exists();
     }
@@ -69,8 +71,7 @@ public class BAPBridge {
     private static final int ACTION_BLINK_INTERVAL_MS = 600;
 
     private CombiBAPServiceNavi appConnectorNavi;
-    private final BAPDistanceFormatter distanceFormatter =
-        new BAPDistanceFormatter(new SilentLogChannel());
+    private final BAPDistanceFormatter distanceFormatter = new BAPDistanceFormatter(new SilentLogChannel());
 
     private boolean initialized = false;
     /* Set only after the complete synchronous BAP start sequence has returned successfully.
@@ -180,19 +181,41 @@ public class BAPBridge {
     private void notifyPresentationStateChanged(String reason) {
         PresentationListener l = presentationListener;
         if (l == null) return;
-        try { l.onPresentationStateChanged(reason); }
-        catch (Throwable t) { Log.w(TAG, "presentation listener failed: " + t); }
+        try {
+            l.onPresentationStateChanged(reason);
+        } catch (Throwable t) {
+            Log.w(TAG, "presentation listener failed: " + t);
+        }
     }
 
     private static final class SilentLogChannel extends LogChannel {
-        public void log(int level, String pattern,
-                        Object a, Object b, Object c, Object d,
-                        long l1, long l2, long l3, int flags, Throwable t) {
+        public void log(
+                int level,
+                String pattern,
+                Object a,
+                Object b,
+                Object c,
+                Object d,
+                long l1,
+                long l2,
+                long l3,
+                int flags,
+                Throwable t) {
             /* no-op */
         }
-        public void log(int level, int messageId,
-                        Object a, Object b, Object c, Object d,
-                        long l1, long l2, long l3, int flags, Throwable t) {
+
+        public void log(
+                int level,
+                int messageId,
+                Object a,
+                Object b,
+                Object c,
+                Object d,
+                long l1,
+                long l2,
+                long l3,
+                int flags,
+                Throwable t) {
             /* no-op */
         }
     }
@@ -223,18 +246,20 @@ public class BAPBridge {
         }
     }
 
-
     private void startActionBlinkThread() {
         final int myGen;
         synchronized (this) {
             if (actionBlinkThreadRunning) return;
             actionBlinkThreadRunning = true;
             myGen = ++actionBlinkGeneration;
-            actionBlinkThread = new Thread(new Runnable() {
-                public void run() {
-                    actionBlinkLoop(myGen);
-                }
-            }, "BAPActionBlink");
+            actionBlinkThread =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    actionBlinkLoop(myGen);
+                                }
+                            },
+                            "BAPActionBlink");
             actionBlinkThread.setDaemon(true);
             actionBlinkThread.start();
         }
@@ -255,7 +280,11 @@ public class BAPBridge {
         }
         if (t != null) {
             t.interrupt();
-            try { t.join(500); } catch (InterruptedException e) { /* ignore */ }
+            try {
+                t.join(500);
+            } catch (InterruptedException e) {
+                /* ignore */
+            }
             if (t.isAlive()) {
                 /* Thread didn't honor interrupt within 500 ms.  Generation
                  * bump above guarantees it can't actually mutate state
@@ -288,19 +317,19 @@ public class BAPBridge {
     }
 
     /**
-     * Emit one blink tick for the calling thread's generation.  Returns
-     * true if the loop should continue, false if this thread is now an
-     * orphan (generation bumped) and should exit.
+     * Emit one blink tick for the calling thread's generation. Returns true if the loop should continue, false if this
+     * thread is now an orphan (generation bumped) and should exit.
      *
-     * Generation check + state read + send are all inside one
-     * synchronized(this) block, mutually exclusive with start/stop and
-     * resetActionBlinkState().  No way for an orphan thread to send a
-     * tick using a fresh generation's state.
+     * <p>Generation check + state read + send are all inside one synchronized(this) block, mutually exclusive with
+     * start/stop and resetActionBlinkState(). No way for an orphan thread to send a tick using a fresh generation's
+     * state.
      */
     private boolean sendActionBlinkTick(int myGen) {
         synchronized (this) {
             if (myGen != actionBlinkGeneration) return false;
-            if (!blinkArmed || blinkDistM <= 0 || blinkBargraphDenominatorM <= 0
+            if (!blinkArmed
+                    || blinkDistM <= 0
+                    || blinkBargraphDenominatorM <= 0
                     || blinkDistM > blinkBargraphDenominatorM) return true;
             int linBargraph = (blinkDistM * 100) / blinkBargraphDenominatorM;
             if (linBargraph < 0) linBargraph = 0;
@@ -313,8 +342,11 @@ public class BAPBridge {
             actionBlinkFull = !actionBlinkFull;
 
             try {
-                sendDistanceToManeuverRaw(blinkDistM, true, bargraph,
-                    bargraph==100 ? RendererServer.PROGRESS_BLINK_HIGH : RendererServer.PROGRESS_BLINK_LOW);
+                sendDistanceToManeuverRaw(
+                        blinkDistM,
+                        true,
+                        bargraph,
+                        bargraph == 100 ? RendererServer.PROGRESS_BLINK_HIGH : RendererServer.PROGRESS_BLINK_LOW);
             } catch (Exception e) {
                 Log.e(TAG, "Action blink tick failed", e);
             }
@@ -335,15 +367,15 @@ public class BAPBridge {
 
     /** Send distance through AppConnectorNavi using native formatter rules. */
     private void sendDistanceToManeuverRaw(int meters, boolean bargraphOn, int bargraph) throws Exception {
-        sendDistanceToManeuverRaw(meters,bargraphOn,bargraph,
-            bargraphOn ? RendererServer.PROGRESS_FILL : RendererServer.PROGRESS_OFF);
+        sendDistanceToManeuverRaw(
+                meters, bargraphOn, bargraph, bargraphOn ? RendererServer.PROGRESS_FILL : RendererServer.PROGRESS_OFF);
     }
 
     /* Serialize snapshot + BAP emission + VC enqueue with the action-blink worker.
      * Lock order stays this -> distanceToManeuverLock -> renderer queue. */
-    private synchronized void sendDistanceToManeuverRaw(int meters, boolean bargraphOn, int bargraph,
-                                           int progressState) throws Exception {
-        if(meters<=0 || !bargraphOn) progressState=RendererServer.PROGRESS_OFF;
+    private synchronized void sendDistanceToManeuverRaw(int meters, boolean bargraphOn, int bargraph, int progressState)
+            throws Exception {
+        if (meters <= 0 || !bargraphOn) progressState = RendererServer.PROGRESS_OFF;
         synchronized (distanceToManeuverLock) {
             if (meters > 0) {
                 hasLastDistM = true;
@@ -442,8 +474,6 @@ public class BAPBridge {
         }
     }
 
-
-
     /* ============================================================
      * Initialization
      * ============================================================ */
@@ -470,18 +500,14 @@ public class BAPBridge {
     }
 
     /**
-     * Reach into the HMI Navigation singleton and command native nav
-     * (running in AppStartATF) to cancel its current route guidance.
-     * Necessary before we set blockRouteGuidance=true: once the gate is
-     * closed, native nav's own cancel BAP messages are also dropped, so
-     * the user can't dismiss it from the cluster.
+     * Reach into the HMI Navigation singleton and command native nav (running in AppStartATF) to cancel its current
+     * route guidance. Necessary before we set blockRouteGuidance=true: once the gate is closed, native nav's own cancel
+     * BAP messages are also dropped, so the user can't dismiss it from the cluster.
      *
-     * Path verified against decompiled MU1316 lsd.jar:
-     *   Navigation.getInstance().getRouteManager() -> IRouteManager
-     *   IRouteManager extends IStartGuidanceManager -> stopRouteGuidance()
-     *   RouteManager.stopRouteGuidance() builds and executes the
-     *   "stop route guidance" CommandList that walks every component down
-     *   (BAP RG state off, route data cleared, KOMO disabled, etc).
+     * <p>Path verified against decompiled MU1316 lsd.jar: Navigation.getInstance().getRouteManager() -> IRouteManager
+     * IRouteManager extends IStartGuidanceManager -> stopRouteGuidance() RouteManager.stopRouteGuidance() builds and
+     * executes the "stop route guidance" CommandList that walks every component down (BAP RG state off, route data
+     * cleared, KOMO disabled, etc).
      */
     private void logNativeStopEdge(int state, String message, boolean warning) {
         if (nativeStopLogState == state) return;
@@ -490,15 +516,20 @@ public class BAPBridge {
         else Log.i(TAG, message);
     }
 
-    /** @return true only after RouteManager supplied a definite result.  A null singleton,
-     *  null RouteManager or transient exception is PENDING and must be retried by startRetry. */
+    /**
+     * @return true only after RouteManager supplied a definite result. A null singleton, null RouteManager or transient
+     *     exception is PENDING and must be retried by startRetry.
+     */
     private boolean tryStopNativeNavigation() {
         DSIResponseContainer container = null;
-        try { container = csRef != null ? csRef.getDSIResponseContainer() : null; }
-        catch (Throwable t) { /* unknown: treated as running below */ }
+        try {
+            container = csRef != null ? csRef.getDSIResponseContainer() : null;
+        } catch (Throwable t) {
+            /* unknown: treated as running below */
+        }
         /* null container = unknown, so behave as before (abort + RouteManager check). */
-        boolean nativeRgRunning = container == null
-            || container.isRgActive() || container.getRgRouteCalculationState() != 0;
+        boolean nativeRgRunning =
+                container == null || container.isRgActive() || container.getRgRouteCalculationState() != 0;
 
         /* Abort only while native RG runs or calculates: setRouteGuidanceAborted() and the
          * RgStopGuidanceGeneralCommand it queues on NavigationJobs otherwise race with
@@ -514,19 +545,16 @@ public class BAPBridge {
         }
 
         try {
-            de.audi.tghu.navi.app.Navigation navi =
-                de.audi.tghu.navi.app.Navigation.getInstance();
+            de.audi.tghu.navi.app.Navigation navi = de.audi.tghu.navi.app.Navigation.getInstance();
             if (navi == null) {
                 nativeStopWasRouteAbsent = false;
-                logNativeStopEdge(1,
-                    "Pre-gate: PENDING — Navigation.getInstance() is null", true);
+                logNativeStopEdge(1, "Pre-gate: PENDING — Navigation.getInstance() is null", true);
                 return false;
             }
             de.audi.tghu.navi.app.routeguidance.IRouteManager rm = navi.getRouteManager();
             if (rm == null) {
                 nativeStopWasRouteAbsent = false;
-                logNativeStopEdge(2,
-                    "Pre-gate: PENDING — RouteManager is null", true);
+                logNativeStopEdge(2, "Pre-gate: PENDING — RouteManager is null", true);
                 return false;
             }
             if (!nativeRgRunning) {
@@ -535,13 +563,13 @@ public class BAPBridge {
                  * with the real (inactive) flag, so no historical route auto-resumes. */
                 if (rm instanceof de.audi.tghu.navi.app.routeguidance.RouteManager) {
                     try {
-                        ((de.audi.tghu.navi.app.routeguidance.RouteManager) rm)
-                            .notifyPowerListenerOnEnterState(2, 0);
-                    } catch (Throwable ignore) { /* best effort */ }
+                        ((de.audi.tghu.navi.app.routeguidance.RouteManager) rm).notifyPowerListenerOnEnterState(2, 0);
+                    } catch (Throwable ignore) {
+                        /* best effort */
+                    }
                 }
                 nativeStopWasRouteAbsent = true;
-                logNativeStopEdge(3,
-                    "Pre-gate: DONE — native RG already inactive", false);
+                logNativeStopEdge(3, "Pre-gate: DONE — native RG already inactive", false);
                 return true;
             }
             /* Skip work if no active route — stopRouteGuidance() is a heavy
@@ -549,26 +577,26 @@ public class BAPBridge {
             org.dsi.ifc.navigation.Route route = rm.getRoute();
             if (route == null) {
                 nativeStopWasRouteAbsent = true;
-                logNativeStopEdge(3,
-                    "Pre-gate: DONE — native route already absent", false);
+                logNativeStopEdge(3, "Pre-gate: DONE — native route already absent", false);
                 return true;
             }
             rm.stopRouteGuidance();
             nativeStopWasRouteAbsent = false;
-            logNativeStopEdge(4,
-                "Pre-gate: DONE — RouteManager.stopRouteGuidance() issued", false);
+            logNativeStopEdge(4, "Pre-gate: DONE — RouteManager.stopRouteGuidance() issued", false);
             return true;
         } catch (Throwable t) {
             nativeStopWasRouteAbsent = false;
-            logNativeStopEdge(5, "Pre-gate: PENDING — stopRouteGuidance failed: "
-                    + t.getClass().getName() + ": " + t.getMessage(), true);
+            logNativeStopEdge(
+                    5,
+                    "Pre-gate: PENDING — stopRouteGuidance failed: " + t.getClass().getName() + ": " + t.getMessage(),
+                    true);
             return false;
         }
     }
 
     /**
-     * Get ClusterService via Navigation singleton and install native BAP gate.
-     * Non-fatal - if this fails, native RG stream won't be blocked.
+     * Get ClusterService via Navigation singleton and install native BAP gate. Non-fatal - if this fails, native RG
+     * stream won't be blocked.
      */
     private boolean clusterAccessNullLogged;
 
@@ -605,42 +633,55 @@ public class BAPBridge {
     }
 
     /**
-     * Force cluster acceptance flags so VC accepts RGI BAP messages. The CarPlay flag lives
-     * in ClusterService (refreshRGIValid), not in the navigation-wide DSIResponseContainer.
+     * Force cluster acceptance flags so VC accepts RGI BAP messages. The CarPlay flag lives in ClusterService
+     * (refreshRGIValid), not in the navigation-wide DSIResponseContainer.
      */
     private void forceClusterRouteInfoState(boolean active) {
         if (csRef == null) return;
 
-        try { csRef.setCarPlayRgiActive(active); }
-        catch (Throwable t) { Log.w(TAG, "setCarPlayRgiActive failed: " + t.getMessage()); }
-
-        if (active) {
-            try { csRef.updateRGIString(new short[]{1}); }
-            catch (Exception e) { Log.w(TAG, "force rgiValid=true failed: " + e.getMessage()); }
-        } else {
-            try { csRef.updateRGIString(null); }
-            catch (Exception e) { Log.w(TAG, "force rgiValid=false failed: " + e.getMessage()); }
+        try {
+            csRef.setCarPlayRgiActive(active);
+        } catch (Throwable t) {
+            Log.w(TAG, "setCarPlayRgiActive failed: " + t.getMessage());
         }
 
-        try { csRef.triggerRefreshRGIValid(); }
-        catch (Exception e) { Log.w(TAG, "refreshRGIValid failed: " + e.getMessage()); }
-    }
+        if (active) {
+            try {
+                csRef.updateRGIString(new short[] {1});
+            } catch (Exception e) {
+                Log.w(TAG, "force rgiValid=true failed: " + e.getMessage());
+            }
+        } else {
+            try {
+                csRef.updateRGIString(null);
+            } catch (Exception e) {
+                Log.w(TAG, "force rgiValid=false failed: " + e.getMessage());
+            }
+        }
 
+        try {
+            csRef.triggerRefreshRGIValid();
+        } catch (Exception e) {
+            Log.w(TAG, "refreshRGIValid failed: " + e.getMessage());
+        }
+    }
 
     /* ============================================================
      * REPLACE-mode takeover (connect-time, session-long)
      * ============================================================ */
 
-    /** REPLACE: on CarPlay CONNECT (not just when CarPlay navigates), cancel any in-flight
-     *  stock route guidance and shut the native RG BAP gate for the whole session, so the
-     *  cluster never shows the stock navigator's RG.  Our own maneuvers ride appConnectorNavi
-     *  (raw OSGi, never gated), so they are unaffected.  Idempotent.
-     *  If ClusterService isn't up yet the gate install no-ops here; onStart() re-tries
-     *  the lazy init when CarPlay nav begins — the connect-time CANCEL still fires via the
-     *  Navigation singleton regardless. */
-    /** @return true once the native RG gate is actually installed+shut; false if ClusterService
-     *  isn't up yet so the caller (RgdModule) keeps retrying — otherwise a connected session with
-     *  no CarPlay navigation would run with stock RG never blocked. */
+    /**
+     * REPLACE: on CarPlay CONNECT (not just when CarPlay navigates), cancel any in-flight stock route guidance and shut
+     * the native RG BAP gate for the whole session, so the cluster never shows the stock navigator's RG. Our own
+     * maneuvers ride appConnectorNavi (raw OSGi, never gated), so they are unaffected. Idempotent. If ClusterService
+     * isn't up yet the gate install no-ops here; onStart() re-tries the lazy init when CarPlay nav begins — the
+     * connect-time CANCEL still fires via the Navigation singleton regardless.
+     */
+    /**
+     * @return true once the native RG gate is actually installed+shut; false if ClusterService isn't up yet so the
+     *     caller (RgdModule) keeps retrying — otherwise a connected session with no CarPlay navigation would run with
+     *     stock RG never blocked.
+     */
     public boolean engageTakeover() {
         if (!initialized) return false;
         try {
@@ -675,7 +716,9 @@ public class BAPBridge {
             nativeStopLogState = -1;
             com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
             Log.i(TAG, "REPLACE: takeover disengaged (stock RG gate reopened)");
-        } catch (Throwable t) { /* ignore */ }
+        } catch (Throwable t) {
+            /* ignore */
+        }
     }
 
     /* ============================================================
@@ -748,7 +791,7 @@ public class BAPBridge {
             /* Start renderer FIRST — maneuver_render owns its own managed
              * displayable 98 (dc[80]={98,...}); bringing it up before we set
              * rgActive/rgiValid avoids a one-frame KDK flicker. */
-            startCustomRenderer();  /* non-blocking; readiness edges drive completion */
+            startCustomRenderer(); /* non-blocking; readiness edges drive completion */
 
             /* Now safe to set cluster state flags — our window is displayable 98;
              * ctx 80 makes the encoder read it via setActiveDisplayable(4,98). */
@@ -760,16 +803,15 @@ public class BAPBridge {
              * 1. RGStatus(1) - FctID 17 -> triggers startSync(0) for {17,39,23,18,49}
              * 2. Complete sync(0) window: rgType(39), descriptor(23), distance(18), exitView(49)
              */
-            appConnectorNavi.updateRGStatus(1);                                      /* FctID 17 -> sync(0) */
-            appConnectorNavi.updateActiveRGType(ACTIVE_RGTYPE);                      /* FctID 39 */
+            appConnectorNavi.updateRGStatus(1); /* FctID 17 -> sync(0) */
+            appConnectorNavi.updateActiveRGType(ACTIVE_RGTYPE); /* FctID 39 */
 
             /* Sync(0) FctIDs: descriptor, distance, exitView */
-            sendFollowStreet();                                                      /* FctID 23 */
-            sendDistanceToManeuverRaw(0, false, 0);                                  /* FctID 18 */
-            sendExitView();                                                          /* FctID 49 */
+            sendFollowStreet(); /* FctID 23 */
+            sendDistanceToManeuverRaw(0, false, 0); /* FctID 18 */
+            sendExitView(); /* FctID 49 */
 
-            Log.i(TAG, "Started (rgType=" + ACTIVE_RGTYPE
-                + ", cr=" + customRendererStarted + ")");
+            Log.i(TAG, "Started (rgType=" + ACTIVE_RGTYPE + ", cr=" + customRendererStarted + ")");
             bapSessionStarted = true;
             /* Keep the VC's empty "---" shell out while route text is pending.
              * Clear the separate FctID 20 layer; never synthesize a text arrow. */
@@ -790,21 +832,49 @@ public class BAPBridge {
         }
     }
 
-    /** Undo every externally visible stage of a partially completed onStart().  CarPlayApp and
-     * RouteGuidance are allowed to retry, so leaving RGStatus=1, gfxAvailable, or a half-owned
-     * renderer here would make the retry non-idempotent.  The session-long native-RG gate remains
-     * shut; engageTakeover/disengageTakeover own that independently. */
+    /**
+     * Undo every externally visible stage of a partially completed onStart(). CarPlayApp and RouteGuidance are allowed
+     * to retry, so leaving RGStatus=1, gfxAvailable, or a half-owned renderer here would make the retry non-idempotent.
+     * The session-long native-RG gate remains shut; engageTakeover/disengageTakeover own that independently.
+     */
     private void rollbackFailedStart() {
         clearPositionScroll();
-        try { appConnectorNavi.updateRGStatus(0); } catch (Throwable t) { }
-        try { appConnectorNavi.updateActiveRGType(0); } catch (Throwable t) { }
-        try { sendNoSymbol(); } catch (Throwable t) { }
-        try { sendDistanceToManeuverRaw(0, false, 0); } catch (Throwable t) { }
-        try { sendExitView(); } catch (Throwable t) { }
-        try { appConnectorNavi.updateManeuverState(0); } catch (Throwable t) { }
-        try { appConnectorNavi.updateTurnToInfo("", ""); } catch (Throwable t) { }
-        try { appConnectorNavi.updateCurrentPositionInfo(""); } catch (Throwable t) { }
-        try { stopCustomRenderer(false); } catch (Throwable t) { }
+        try {
+            appConnectorNavi.updateRGStatus(0);
+        } catch (Throwable t) {
+        }
+        try {
+            appConnectorNavi.updateActiveRGType(0);
+        } catch (Throwable t) {
+        }
+        try {
+            sendNoSymbol();
+        } catch (Throwable t) {
+        }
+        try {
+            sendDistanceToManeuverRaw(0, false, 0);
+        } catch (Throwable t) {
+        }
+        try {
+            sendExitView();
+        } catch (Throwable t) {
+        }
+        try {
+            appConnectorNavi.updateManeuverState(0);
+        } catch (Throwable t) {
+        }
+        try {
+            appConnectorNavi.updateTurnToInfo("", "");
+        } catch (Throwable t) {
+        }
+        try {
+            appConnectorNavi.updateCurrentPositionInfo("");
+        } catch (Throwable t) {
+        }
+        try {
+            stopCustomRenderer(false);
+        } catch (Throwable t) {
+        }
         /* Release the rgActive overlay here, not inside stopCustomRenderer: a throw in the
          * renderer teardown must not leave shared HMI state forged. */
         forceClusterRouteInfoState(false);
@@ -841,15 +911,18 @@ public class BAPBridge {
         }
     }
 
-    /**
-     * Full shutdown — BAP teardown + renderer socket teardown.
-     * Called on actual CarPlay disconnect or stop().
-     */
-    public void onShutdown() { shutdown(false); }
+    /** Full shutdown — BAP teardown + renderer socket teardown. Called on actual CarPlay disconnect or stop(). */
+    public void onShutdown() {
+        shutdown(false);
+    }
 
-    /** Route end preserves the last surface through VC hide and reuses its connection.
-     * Session shutdown always releases them, independently of module stop ordering. */
-    public void onRouteEnd() { shutdown(true); }
+    /**
+     * Route end preserves the last surface through VC hide and reuses its connection. Session shutdown always releases
+     * them, independently of module stop ordering.
+     */
+    public void onRouteEnd() {
+        shutdown(true);
+    }
 
     private void shutdown(boolean preserveSurface) {
         if (!initialized) return;
@@ -876,35 +949,68 @@ public class BAPBridge {
              * 3. Non-sync FctIDs last
              * Each write is best-effort independently: a failed endpoint must not suppress
              * the remaining symbol/text/lane withdrawals or renderer/gate/context cleanup. */
-            try { appConnectorNavi.updateRGStatus(0); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: RGStatus clear failed: " + t); }
-            try { appConnectorNavi.updateActiveRGType(0); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: ActiveRGType clear failed: " + t); }
-            try { sendNoSymbol(); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: descriptor clear failed: " + t); }
-            try { sendDistanceToManeuverRaw(0, false, 0); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: maneuver distance clear failed: " + t); }
-            try { sendExitView(); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: ExitView clear failed: " + t); }
-            try { appConnectorNavi.updateManeuverState(0); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: maneuver state clear failed: " + t); }
-            try { appConnectorNavi.updateTurnToInfo("", ""); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: TurnToInfo clear failed: " + t); }
-            try { appConnectorNavi.updateCurrentPositionInfo(""); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: CurrentPositionInfo clear failed: " + t); }
-            try { sendDistanceToDestinationRaw(0, false); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: destination distance clear failed: " + t); }
-            try { appConnectorNavi.updateTimeToDestination(0, 0, -1); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: destination time clear failed: " + t); }
-            try { appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]); }
-            catch (Throwable t) { Log.w(TAG, "onShutdown: lane guidance clear failed: " + t); }
+            try {
+                appConnectorNavi.updateRGStatus(0);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: RGStatus clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateActiveRGType(0);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: ActiveRGType clear failed: " + t);
+            }
+            try {
+                sendNoSymbol();
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: descriptor clear failed: " + t);
+            }
+            try {
+                sendDistanceToManeuverRaw(0, false, 0);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: maneuver distance clear failed: " + t);
+            }
+            try {
+                sendExitView();
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: ExitView clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateManeuverState(0);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: maneuver state clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateTurnToInfo("", "");
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: TurnToInfo clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateCurrentPositionInfo("");
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: CurrentPositionInfo clear failed: " + t);
+            }
+            try {
+                sendDistanceToDestinationRaw(0, false);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: destination distance clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateTimeToDestination(0, 0, -1);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: destination time clear failed: " + t);
+            }
+            try {
+                appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]);
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: lane guidance clear failed: " + t);
+            }
             /* CarPlay RGI no longer owns FctIDs 19/20. Keep the rest of native RG
              * gated until phone disconnect, but let stock update route text. */
             com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(false);
 
             stopCustomRenderer(preserveSurface);
             forceClusterRouteInfoState(false);
-                /* CarPlay session ending — release the renderer listen socket
+            /* CarPlay session ending — release the renderer listen socket
              * (port :19800).  stopCustomRenderer keeps it bound for fast
              * route restarts within a session; full session shutdown
              * actually closes it. */
@@ -918,8 +1024,7 @@ public class BAPBridge {
              * This path also runs when navigation ends within a session, so without
              * this guard the gate would reopen mid-session and stock nav RG could reappear on
              * the cluster.  disengageTakeover() (on real disconnect) is the only reopen. */
-            if (!takeoverEngaged)
-                com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
+            if (!takeoverEngaged) com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
 
             /* The cluster RG-state override is always dropped above: forceClusterRouteInfoState
              * restores the value the DSI last reported, so a native route that really is
@@ -944,10 +1049,11 @@ public class BAPBridge {
         int dirty = s.dirtyMask;
         cacheTravelInfo(s, dirty);
         if (dirty == 0) return false;
-        int crIconMask = RouteGuidance.State.DIRTY_ROUTE_STATE
-            | RouteGuidance.State.DIRTY_MANEUVER_ICON
-            | RouteGuidance.State.DIRTY_MANEUVER_LIST
-            | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
+        int crIconMask =
+                RouteGuidance.State.DIRTY_ROUTE_STATE
+                        | RouteGuidance.State.DIRTY_MANEUVER_ICON
+                        | RouteGuidance.State.DIRTY_MANEUVER_LIST
+                        | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
         if ((dirty & crIconMask) != 0) {
             synchronized (this) {
                 // Neither this update nor the blink worker may paint the old
@@ -961,9 +1067,10 @@ public class BAPBridge {
              * Explicit clear: count dropped to 0.  But only treat it as a real clear
              * if the route itself is inactive (routeState < 1).
              */
-            boolean explicitClear = ((dirty & RouteGuidance.State.DIRTY_MANEUVER_COUNT) != 0)
-                && (s.maneuverCount == 0)
-                && (s.routeState <= 0);
+            boolean explicitClear =
+                    ((dirty & RouteGuidance.State.DIRTY_MANEUVER_COUNT) != 0)
+                            && (s.maneuverCount == 0)
+                            && (s.routeState <= 0);
             int distM = s.distManeuverM;
             boolean hasManeuverList = s.maneuverOrder != null && s.maneuverOrder.length > 0;
             boolean hasAnyManeuver = (s.maneuverCount > 0);
@@ -983,19 +1090,26 @@ public class BAPBridge {
              * highways which the type-based check would miss.
              * Fallback: when step length unknown (route setup), fall back
              * to the maneuver-type heuristic. */
-            int rawStepM = (firstIdx >= 0 && s.mDistance != null
-                    && firstIdx < s.mDistance.length) ? s.mDistance[firstIdx] : -1;
+            int rawStepM =
+                    (firstIdx >= 0 && s.mDistance != null && firstIdx < s.mDistance.length)
+                            ? s.mDistance[firstIdx]
+                            : -1;
             boolean isHighway;
             if (rawStepM > 0) {
                 isHighway = rawStepM > HIGHWAY_STEP_THRESHOLD_M;
             } else {
                 isHighway = (type0 >= 0) && ManeuverMapper.isHighwayManeuver(type0);
             }
-            int prepareThreshold  = isHighway ? HIGHWAY_PREPARE_THRESHOLD_M : CITY_PREPARE_THRESHOLD_M;
+            int prepareThreshold = isHighway ? HIGHWAY_PREPARE_THRESHOLD_M : CITY_PREPARE_THRESHOLD_M;
             int bargraphDenominatorM = getBargraphDenominatorM(s, firstIdx, prepareThreshold);
             updateActionBlinkContext(
-                hasManeuverList && showManeuver && (bargraphDenominatorM > 0) && !shouldClearManeuver && !explicitClear,
-                distM, bargraphDenominatorM);
+                    hasManeuverList
+                            && showManeuver
+                            && (bargraphDenominatorM > 0)
+                            && !shouldClearManeuver
+                            && !explicitClear,
+                    distM,
+                    bargraphDenominatorM);
             if (!showManeuver) stopActionBlinkThread();
 
             /*
@@ -1009,12 +1123,12 @@ public class BAPBridge {
              *
              * "Primary changed" = different slot index OR same slot but new
              * mVer (LRU reassigned the slot to a different iAP2 index). */
-            int currentFirstVer = (firstIdx >= 0 && s.mVer != null
-                    && firstIdx < s.mVer.length) ? s.mVer[firstIdx] : -1;
-            boolean primaryChanged = (firstIdx != lastFirstManeuverIdx)
-                || (currentFirstVer != lastFirstManeuverVer)
-                || s.routeGeneration != lastFirstRouteGeneration
-                || s.sourceRevision != lastFirstSourceRevision;
+            int currentFirstVer = (firstIdx >= 0 && s.mVer != null && firstIdx < s.mVer.length) ? s.mVer[firstIdx] : -1;
+            boolean primaryChanged =
+                    (firstIdx != lastFirstManeuverIdx)
+                            || (currentFirstVer != lastFirstManeuverVer)
+                            || s.routeGeneration != lastFirstRouteGeneration
+                            || s.sourceRevision != lastFirstSourceRevision;
             if (primaryChanged) {
                 // A distance gap may reuse only this maneuver's cached phase.
                 // Invalidate before publishing, so failed sends/retries cannot
@@ -1029,31 +1143,31 @@ public class BAPBridge {
             boolean hasUsableDistance = (distM > 0);
             /* Treat arrival types as approach state even with distM==0 so their
              * maneuver-state transition remains Prepare rather than Follow. */
-            boolean isArrival = (type0 == ManeuverMapper.MT_ARRIVE_END_OF_NAVIGATION
-                || type0 == ManeuverMapper.MT_ARRIVE_AT_DESTINATION
-                || type0 == ManeuverMapper.MT_ARRIVE_END_OF_DIRECTIONS
-                || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_LEFT
-                || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_RIGHT);
-            boolean nowApproach = isArrival
-                || (hasUsableDistance ? (distM <= prepareThreshold) : inApproachZone);
+            boolean isArrival =
+                    (type0 == ManeuverMapper.MT_ARRIVE_END_OF_NAVIGATION
+                            || type0 == ManeuverMapper.MT_ARRIVE_AT_DESTINATION
+                            || type0 == ManeuverMapper.MT_ARRIVE_END_OF_DIRECTIONS
+                            || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_LEFT
+                            || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_RIGHT);
+            boolean nowApproach = isArrival || (hasUsableDistance ? (distM <= prepareThreshold) : inApproachZone);
             /* Like Audi navigation, show "follow road" until the next maneuver enters
              * the prepare zone (1.5 km city / 3 km highway); the real icon replaces it
              * there (MMI "Guidance Maneuver Preview"). One presentation drives the HUD
              * and maneuver_render; FOLLOW also stands in while the current maneuver is
              * unavailable (luka-dev e253b98). */
             boolean follow = followWhenFar && hasUsableDistance && !isArrival && distM > prepareThreshold;
-            boolean showFollowStraight = maneuver != ManeuverPresentation.NONE
-                && (!showManeuver || follow);
+            boolean showFollowStraight = maneuver != ManeuverPresentation.NONE && (!showManeuver || follow);
             if (showFollowStraight) maneuver = ManeuverPresentation.FOLLOW;
-            boolean approachChanged = hasUsableDistance
-                && (nowApproach != inApproachZone)
-                && showManeuver && hasManeuverList;
+            boolean approachChanged =
+                    hasUsableDistance && (nowApproach != inApproachZone) && showManeuver && hasManeuverList;
             if (approachChanged) {
-                int approachDirty = RouteGuidance.State.DIRTY_DIST_MAN
-                       | RouteGuidance.State.DIRTY_LANE_GUIDANCE
-                       | RouteGuidance.State.DIRTY_MANEUVER_TEXT
-                       | RouteGuidance.State.DIRTY_MANEUVER_STATE
-                       | RouteGuidance.State.DIRTY_MANEUVER_ICON;  /* BAP needs icon refresh for approach/follow */
+                int approachDirty =
+                        RouteGuidance.State.DIRTY_DIST_MAN
+                                | RouteGuidance.State.DIRTY_LANE_GUIDANCE
+                                | RouteGuidance.State.DIRTY_MANEUVER_TEXT
+                                | RouteGuidance.State.DIRTY_MANEUVER_STATE
+                                | RouteGuidance.State
+                                        .DIRTY_MANEUVER_ICON; /* BAP needs icon refresh for approach/follow */
                 dirty |= approachDirty;
                 // Keep the synthetic refresh pending if any output fails.
                 // The next distance delta must retry geometry even though
@@ -1063,9 +1177,19 @@ public class BAPBridge {
                     rendererManeuverPending = true;
                 }
                 inApproachZone = nowApproach;
-                Log.i(TAG, "Approach zone " + (nowApproach ? "ENTER" : "EXIT")
-                    + " (dist=" + distM + "m, highway=" + isHighway
-                    + ", prepThr=" + prepareThreshold + ", barDen=" + bargraphDenominatorM + ")");
+                Log.i(
+                        TAG,
+                        "Approach zone "
+                                + (nowApproach ? "ENTER" : "EXIT")
+                                + " (dist="
+                                + distM
+                                + "m, highway="
+                                + isHighway
+                                + ", prepThr="
+                                + prepareThreshold
+                                + ", barDen="
+                                + bargraphDenominatorM
+                                + ")");
 
                 /* Lazy-start action blink: only spin the 600 ms blink loop
                  * while we're actually in the approach zone, where it drives
@@ -1113,14 +1237,14 @@ public class BAPBridge {
              * Distance is converted with native BAPDistanceFormatter rules.
              */
             if ((dirty & (RouteGuidance.State.DIRTY_DIST_MAN | crIconMask)) != 0) {
-                boolean transientNoDistance = (distM <= 0)
-                    && showManeuver
-                    && !shouldClearManeuver
-                    && !explicitClear
-                    && hasManeuverList
-                    && hasAnyManeuver;
-                if (transientNoDistance && primaryChanged
-                        && com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) {
+                boolean transientNoDistance =
+                        (distM <= 0)
+                                && showManeuver
+                                && !shouldClearManeuver
+                                && !explicitClear
+                                && hasManeuverList
+                                && hasAnyManeuver;
+                if (transientNoDistance && primaryChanged && com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) {
                     /* Android Auto announces each new maneuver before its first distance;
                      * replaying the cache would show the PREVIOUS turn's distance under the
                      * new arrow.  CarPlay sessions keep the replay unchanged. */
@@ -1163,15 +1287,17 @@ public class BAPBridge {
              * Phase 0: angle-quoted exit/signpost, else next road, else current road.
              * Phase 1: compact ETA duration in smallscreen, arrival + duration
              * in fullscreen. FctID 20 stays empty in both phases. */
-            int routeTextDirty = RouteGuidance.State.DIRTY_CURRENT_ROAD
-                | RouteGuidance.State.DIRTY_MANEUVER_TEXT
-                | RouteGuidance.State.DIRTY_MANEUVER_LIST
-                | RouteGuidance.State.DIRTY_MANEUVER_ICON
-                | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
+            int routeTextDirty =
+                    RouteGuidance.State.DIRTY_CURRENT_ROAD
+                            | RouteGuidance.State.DIRTY_MANEUVER_TEXT
+                            | RouteGuidance.State.DIRTY_MANEUVER_LIST
+                            | RouteGuidance.State.DIRTY_MANEUVER_ICON
+                            | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
             if (infoPhase != 0) {
-                routeTextDirty |= RouteGuidance.State.DIRTY_DIST_DEST
-                    | RouteGuidance.State.DIRTY_TIME_REMAINING
-                    | RouteGuidance.State.DIRTY_ETA;
+                routeTextDirty |=
+                        RouteGuidance.State.DIRTY_DIST_DEST
+                                | RouteGuidance.State.DIRTY_TIME_REMAINING
+                                | RouteGuidance.State.DIRTY_ETA;
             }
             if (!routeTextPublished || (dirty & routeTextDirty) != 0) {
                 updateLatchedRouteText(s);
@@ -1181,17 +1307,17 @@ public class BAPBridge {
             /*
              * 5. Maneuver state (FctID 55) - for HUD
              */
-            if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_STATE |
-                          RouteGuidance.State.DIRTY_DIST_MAN | crIconMask)) != 0) {
+            if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_STATE | RouteGuidance.State.DIRTY_DIST_MAN | crIconMask))
+                    != 0) {
                 int bapState;
                 if (maneuver == ManeuverPresentation.NONE) {
                     bapState = 0;
                 } else if (showFollowStraight) {
-                    bapState = 1;   /* Follow */
+                    bapState = 1; /* Follow */
                 } else if (hasUsableDistance && bargraphDenominatorM > 0 && distM <= bargraphDenominatorM) {
-                    bapState = 4;   /* Action */
+                    bapState = 4; /* Action */
                 } else {
-                    bapState = 2;   /* Prepare */
+                    bapState = 2; /* Prepare */
                 }
                 appConnectorNavi.updateManeuverState(bapState);
             }
@@ -1199,10 +1325,11 @@ public class BAPBridge {
             /*
              * 6. Lane guidance (FctID 24)
              */
-            int laneRecomputeMask = RouteGuidance.State.DIRTY_LANE_GUIDANCE
-                | RouteGuidance.State.DIRTY_ROUTE_STATE
-                | RouteGuidance.State.DIRTY_MANEUVER_LIST
-                | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
+            int laneRecomputeMask =
+                    RouteGuidance.State.DIRTY_LANE_GUIDANCE
+                            | RouteGuidance.State.DIRTY_ROUTE_STATE
+                            | RouteGuidance.State.DIRTY_MANEUVER_LIST
+                            | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
             if ((dirty & laneRecomputeMask) != 0) {
                 /* Trust iOS's display intent — `laneGuidanceShowing` is the
                  * authoritative signal.  iOS sets it to 1 only when its own
@@ -1229,8 +1356,7 @@ public class BAPBridge {
 
             /* 8. Time to destination (FctID 22) always remains absolute ETA.
              * The click presentation is separate text in FctID 19 only. */
-            if ((dirty & (RouteGuidance.State.DIRTY_TIME_REMAINING |
-                          RouteGuidance.State.DIRTY_ETA)) != 0) {
+            if ((dirty & (RouteGuidance.State.DIRTY_TIME_REMAINING | RouteGuidance.State.DIRTY_ETA)) != 0) {
                 publishTimeToDestinationForMode();
             }
 
@@ -1238,8 +1364,7 @@ public class BAPBridge {
             if ((dirty & RouteGuidance.State.DIRTY_DESTINATION) != 0) {
                 String dest = (s.destination != null) ? s.destination : "";
                 dest = limitUtf8(dest, 50);
-                CombiBAPNaviDestination naviDest =
-                    new CombiBAPNaviDestination("", "", dest, "", "", "", "");
+                CombiBAPNaviDestination naviDest = new CombiBAPNaviDestination("", "", dest, "", "", "", "");
                 CombiBAPDestinationInfo destInfo = new CombiBAPDestinationInfo(naviDest);
                 appConnectorNavi.updateDestinationInfo(destInfo);
             }
@@ -1273,8 +1398,9 @@ public class BAPBridge {
                 }
                 /* Maneuver packets carry initial progress. Replays and distance
                  * deltas reuse the exact last HUD phase after identity is accepted. */
-                if (maneuver != ManeuverPresentation.NONE && !iconChanged && (approachChanged || (dirty &
-                        (crIconMask | RouteGuidance.State.DIRTY_DIST_MAN)) != 0)) {
+                if (maneuver != ManeuverPresentation.NONE
+                        && !iconChanged
+                        && (approachChanged || (dirty & (crIconMask | RouteGuidance.State.DIRTY_DIST_MAN)) != 0)) {
                     updateRendererProgress(s, bargraphDenominatorM);
                 }
             }
@@ -1290,10 +1416,9 @@ public class BAPBridge {
     }
 
     /**
-     * Authoritative permission for RouteGuidance to expose context 80:
-     *  - the BAP startup transaction completed without throwing;
-     *  - maneuver_render is the active custom renderer pipeline;
-     *  - the current TCP peer acknowledged at least one eglSwapBuffers frame.
+     * Authoritative permission for RouteGuidance to expose context 80: - the BAP startup transaction completed without
+     * throwing; - maneuver_render is the active custom renderer pipeline; - the current TCP peer acknowledged at least
+     * one eglSwapBuffers frame.
      */
     public boolean isPresentationReady() {
         RendererServer r = rendererClient;
@@ -1301,9 +1426,8 @@ public class BAPBridge {
     }
 
     /**
-     * Immediate View/OK refresh, executed by RouteGuidance's serialized worker.
-     * State and the explicit output caches survive ordinary delta clearing, so
-     * this never waits for the next iOS route-guidance packet.
+     * Immediate View/OK refresh, executed by RouteGuidance's serialized worker. State and the explicit output caches
+     * survive ordinary delta clearing, so this never waits for the next iOS route-guidance packet.
      */
     public boolean refreshInfoPresentation(RouteGuidance.State s, int phase) {
         infoPhase = (phase == 0) ? 0 : 1;
@@ -1314,8 +1438,14 @@ public class BAPBridge {
             updateLatchedRouteText(s);
             publishRouteTextForMode();
             publishTimeToDestinationForMode();
-            Log.i(TAG, "route-info phase=" + infoPhase + " applied view="
-                + (com.luka.carplay.core.ScreenModule.isSmallScreenViewArea() ? "smallscreen" : "fullscreen"));
+            Log.i(
+                    TAG,
+                    "route-info phase="
+                            + infoPhase
+                            + " applied view="
+                            + (com.luka.carplay.core.ScreenModule.isSmallScreenViewArea()
+                                    ? "smallscreen"
+                                    : "fullscreen"));
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "route-info refresh failed: " + t);
@@ -1327,7 +1457,8 @@ public class BAPBridge {
     private void updateLatchedRouteText(RouteGuidance.State s) {
         int idx = ManeuverPresentation.currentSlot(s);
         int version = idx >= 0 && s.mVer != null && idx < s.mVer.length ? s.mVer[idx] : -1;
-        if (positionManeuverIndex != idx || positionManeuverVersion != version
+        if (positionManeuverIndex != idx
+                || positionManeuverVersion != version
                 || positionRouteGeneration != s.routeGeneration) positionRestart = true;
         positionManeuverIndex = idx;
         positionManeuverVersion = version;
@@ -1377,8 +1508,12 @@ public class BAPBridge {
         positionScrollChanged |= changed;
         positionRestart = false;
         if (changed && (positionScroll.missingGlyphs || positionScroll.isFallback())) {
-            Log.w(TAG, "CurrentPosition font coverage=" + !positionScroll.missingGlyphs
-                + " oversized-cluster=" + positionScroll.isFallback());
+            Log.w(
+                    TAG,
+                    "CurrentPosition font coverage="
+                            + !positionScroll.missingGlyphs
+                            + " oversized-cluster="
+                            + positionScroll.isFallback());
         }
         /* Keep the stock text gate for FctID 20. Timer ticks only write FctID 19. */
         String frame = positionScroll.current();
@@ -1479,8 +1614,7 @@ public class BAPBridge {
             return remaining > 0L ? remaining : 0L;
         }
         if (lastTimeRemainingSeconds < 0L) return -1L;
-        long elapsed = lastTimeRemainingSampleSeconds >= 0L
-            ? now - lastTimeRemainingSampleSeconds : 0L;
+        long elapsed = lastTimeRemainingSampleSeconds >= 0L ? now - lastTimeRemainingSampleSeconds : 0L;
         if (elapsed < 0L) elapsed = 0L;
         long remaining = lastTimeRemainingSeconds - elapsed;
         return remaining > 0L ? remaining : 0L;
@@ -1534,10 +1668,11 @@ public class BAPBridge {
         return out.toString();
     }
 
-    /** Past an hour, plain minutes stop being readable at a glance -- a long trip showed
-     *  "905 min". Split into hours and minutes, keeping the bare "45 min" form below the hour
-     *  so short trips read exactly as before. StringBuffer, not String.format: this runs on
-     *  Foundation Profile 1.1. */
+    /**
+     * Past an hour, plain minutes stop being readable at a glance -- a long trip showed "905 min". Split into hours and
+     * minutes, keeping the bare "45 min" form below the hour so short trips read exactly as before. StringBuffer, not
+     * String.format: this runs on Foundation Profile 1.1.
+     */
     private static String formatRemainingForText(long seconds) {
         if (seconds < 0L) return "";
         long minutes = (seconds + 59L) / 60L;
@@ -1560,18 +1695,14 @@ public class BAPBridge {
      * Maneuver Sending (current maneuver only for VC/HUD)
      * ============================================================ */
 
-    /**
-     * Send FOLLOW_STREET descriptor.
-     */
+    /** Send FOLLOW_STREET descriptor. */
     private void sendFollowStreet() throws Exception {
         CombiBAPNaviManeuverDescriptor[] arr = new CombiBAPNaviManeuverDescriptor[1];
         arr[0] = createDescriptor(ManeuverMapper.FOLLOW_STREET, ManeuverMapper.DIR_STRAIGHT, 0, new byte[0]);
         appConnectorNavi.updateManeuverDescriptor(arr);
     }
 
-    /**
-     * Send NO_SYMBOL descriptor.
-     */
+    /** Send NO_SYMBOL descriptor. */
     private void sendNoSymbol() throws Exception {
         CombiBAPNaviManeuverDescriptor[] arr = new CombiBAPNaviManeuverDescriptor[1];
         arr[0] = createDescriptor(0, 0, 0, new byte[0]);
@@ -1583,25 +1714,45 @@ public class BAPBridge {
         int idx = maneuver.slot;
         int z = idx >= 0 ? s.mZLevel[idx] : 0;
         byte[] streets = idx >= 0 ? maneuverSideStreets(s, maneuver) : new byte[0];
-        CombiBAPNaviManeuverDescriptor[] arr = new CombiBAPNaviManeuverDescriptor[] {
-            createDescriptor(maneuver.main, maneuver.direction, z, streets)
-        };
+        CombiBAPNaviManeuverDescriptor[] arr =
+                new CombiBAPNaviManeuverDescriptor[] {createDescriptor(maneuver.main, maneuver.direction, z, streets)};
         ManeuverSemantics value = maneuver.semantics;
-        if (value != null && (value.junctionInferred || value.roundaboutDeparture || value.exitNumber > 0
-                || value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT)) {
-            Log.i(TAG, "Maneuver stack=" + NavigationStack.forSource(s.sourceName).name
-                + " type=" + value.type + " junction=" + value.junctionType
-                + " inferred_junction=" + value.junctionInferred
-                + " driving_side=" + value.drivingSide
-                + " inferred_side=" + value.drivingSideInferred
-                + " roundabout_departure=" + value.roundaboutDeparture
-                + " angle=" + value.angle + " angle_source="
-                + (value.angleSource == ManeuverSemantics.ANGLE_RECEIVED ? "received"
-                    : value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT ? "direction_hint" : "unknown")
-                + " exit_number=" + value.exitNumber
-                + " geometry=" + (maneuver.schematic == null ? "source" : "ordinal_schematic")
-                + (maneuver.schematic == null ? "" : " schematic_angle_half_degrees="
-                    + maneuver.schematic.exitAngle));
+        if (value != null
+                && (value.junctionInferred
+                        || value.roundaboutDeparture
+                        || value.exitNumber > 0
+                        || value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT)) {
+            Log.i(
+                    TAG,
+                    "Maneuver stack="
+                            + NavigationStack.forSource(s.sourceName).name
+                            + " type="
+                            + value.type
+                            + " junction="
+                            + value.junctionType
+                            + " inferred_junction="
+                            + value.junctionInferred
+                            + " driving_side="
+                            + value.drivingSide
+                            + " inferred_side="
+                            + value.drivingSideInferred
+                            + " roundabout_departure="
+                            + value.roundaboutDeparture
+                            + " angle="
+                            + value.angle
+                            + " angle_source="
+                            + (value.angleSource == ManeuverSemantics.ANGLE_RECEIVED
+                                    ? "received"
+                                    : value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT
+                                            ? "direction_hint"
+                                            : "unknown")
+                            + " exit_number="
+                            + value.exitNumber
+                            + " geometry="
+                            + (maneuver.schematic == null ? "source" : "ordinal_schematic")
+                            + (maneuver.schematic == null
+                                    ? ""
+                                    : " schematic_angle_half_degrees=" + maneuver.schematic.exitAngle));
         }
         appConnectorNavi.updateManeuverDescriptor(arr);
     }
@@ -1618,9 +1769,15 @@ public class BAPBridge {
         if (!showing) return LaneGuidanceSnapshot.HIDDEN;
         int slot = activeLaneSlot(s); // Same selection as HUD.
         boolean complete = slot >= 0 && slot < s.lgLaneComplete.length && s.lgLaneComplete[slot] == 1;
-        return LaneGuidanceSnapshot.copy(s.laneGuidanceIndex, true, complete,
-            laneCacheCountForSlot(s, slot), lanePositionsFor(s, slot), laneDirectionsFor(s, slot),
-            laneStatusFor(s, slot), laneAnglesFor(s, slot));
+        return LaneGuidanceSnapshot.copy(
+                s.laneGuidanceIndex,
+                true,
+                complete,
+                laneCacheCountForSlot(s, slot),
+                lanePositionsFor(s, slot),
+                laneDirectionsFor(s, slot),
+                laneStatusFor(s, slot),
+                laneAnglesFor(s, slot));
     }
 
     private void sendLaneGuidance(RouteGuidance.State s) throws Exception {
@@ -1647,9 +1804,9 @@ public class BAPBridge {
             }
             byte[] laneSideStreets = mapLaneSideStreets(s, idx, i, laneDir);
             byte gi = mapGuidanceInfo(s, idx, i);
-            tmp[out++] = new CombiBAPNaviLaneGuidanceData(
-                lanePos, laneDir, laneSideStreets, (short) 0,
-                (byte) 0, (byte) 0, (byte) 0, gi);
+            tmp[out++] =
+                    new CombiBAPNaviLaneGuidanceData(
+                            lanePos, laneDir, laneSideStreets, (short) 0, (byte) 0, (byte) 0, (byte) 0, gi);
         }
 
         if (out <= 0) {
@@ -1678,12 +1835,13 @@ public class BAPBridge {
             count = s.lgLaneCount[slot];
             if (count >= 0) return count; // Explicit zero clears; old arrays are not a fallback.
         }
-        if (count <= 0 && s.lgLaneDirections != null && slot < s.lgLaneDirections.length
-            && s.lgLaneDirections[slot] != null) {
+        if (count <= 0
+                && s.lgLaneDirections != null
+                && slot < s.lgLaneDirections.length
+                && s.lgLaneDirections[slot] != null) {
             count = s.lgLaneDirections[slot].length;
         }
-        if (count <= 0 && s.lgLaneStatus != null && slot < s.lgLaneStatus.length
-            && s.lgLaneStatus[slot] != null) {
+        if (count <= 0 && s.lgLaneStatus != null && slot < s.lgLaneStatus.length && s.lgLaneStatus[slot] != null) {
             count = s.lgLaneStatus[slot].length;
         }
         return Math.max(count, 0);
@@ -1745,19 +1903,15 @@ public class BAPBridge {
 
     private static boolean shouldEmitLane(RouteGuidance.State s, int manIdx, int laneIdx, short laneDir) {
         int[] dirs = laneDirectionsFor(s, manIdx);
-        if (dirs == null || laneIdx < 0 || laneIdx >= dirs.length) return laneDir != (short)0xFF;
+        if (dirs == null || laneIdx < 0 || laneIdx >= dirs.length) return laneDir != (short) 0xFF;
         int raw = dirs[laneIdx];
 
         if (raw == 1000 && !hasLaneAnglesForLane(s, manIdx, laneIdx)) return false;
-        return laneDir != (short)0xFF;
+        return laneDir != (short) 0xFF;
     }
 
-    private static final int[] LANE_DIR_NATIVE_ANGLES = {
-        -180, -135, -90, -45, 0, 45, 90, 135, 180
-    };
-    private static final int[] LANE_DIR_NATIVE_CODES = {
-        0x72, 0x60, 0x40, 0x20, 0x00, 0xE0, 0xC0, 0xA0, 0x92
-    };
+    private static final int[] LANE_DIR_NATIVE_ANGLES = {-180, -135, -90, -45, 0, 45, 90, 135, 180};
+    private static final int[] LANE_DIR_NATIVE_CODES = {0x72, 0x60, 0x40, 0x20, 0x00, 0xE0, 0xC0, 0xA0, 0x92};
 
     private static int mapRawLaneValueToDirectionCode(int raw) {
         return mapRawLaneValueToDirectionCode(raw, false, 0);
@@ -1788,10 +1942,11 @@ public class BAPBridge {
         int[][] laneAngles = laneAnglesFor(s, manIdx);
         if (laneAngles != null && laneIdx >= 0 && laneIdx < laneAngles.length) {
             int[] angles = laneAngles[laneIdx];
-            if (angles != null) for (int i = 0; i < angles.length; i++) {
-                int direction = mapRawLaneValueToDirectionCode(angles[i]);
-                if (direction != 0xFF) return (short)direction;
-            }
+            if (angles != null)
+                for (int i = 0; i < angles.length; i++) {
+                    int direction = mapRawLaneValueToDirectionCode(angles[i]);
+                    if (direction != 0xFF) return (short) direction;
+                }
         }
         return (short) 0xFF;
     }
@@ -1806,7 +1961,7 @@ public class BAPBridge {
             return mapLaneDirectionFromSentinel(s, manIdx, laneIdx);
         }
 
-        return (short)(mapRawLaneValueToDirectionCode(raw) & 0xFF);
+        return (short) (mapRawLaneValueToDirectionCode(raw) & 0xFF);
     }
 
     private static byte[] mapLaneSideStreets(RouteGuidance.State s, int manIdx, int laneIdx, short laneDirection) {
@@ -1848,7 +2003,7 @@ public class BAPBridge {
         }
 
         byte[] out = new byte[n];
-        for (int i = 0; i < n; i++) out[i] = (byte)(codes[i] & 0xFF);
+        for (int i = 0; i < n; i++) out[i] = (byte) (codes[i] & 0xFF);
         return out;
     }
 
@@ -1856,22 +2011,23 @@ public class BAPBridge {
         int[] primary = laneDirectionsFor(s, manIdx);
         // A fallback branch can describe the lane, but cannot become a
         // highlighted recommendation when its authoritative angle is unknown.
-        if (primary == null || laneIdx < 0 || laneIdx >= primary.length
-                || primary[laneIdx] < -180 || primary[laneIdx] > 180) return 0;
+        if (primary == null
+                || laneIdx < 0
+                || laneIdx >= primary.length
+                || primary[laneIdx] < -180
+                || primary[laneIdx] > 180) return 0;
         int[] status = laneStatusFor(s, manIdx);
         if (status == null || laneIdx < 0 || laneIdx >= status.length) return 0;
         int v = status[laneIdx];
         if (v < 0 || v > 2) return 0;
-        return (byte)v;
+        return (byte) v;
     }
 
-    /**
-     * Create a single CombiBAPNaviManeuverDescriptor.
-     */
+    /** Create a single CombiBAPNaviManeuverDescriptor. */
     private CombiBAPNaviManeuverDescriptor createDescriptor(int main, int dir, int zLevel, byte[] sideStreets) {
         int mappedMain = main;
-        if (main == ManeuverMapper.PREPARE_TURN &&
-            (dir == ManeuverMapper.DIR_STRAIGHT || dir == ManeuverMapper.DIR_LEFT)) {
+        if (main == ManeuverMapper.PREPARE_TURN
+                && (dir == ManeuverMapper.DIR_STRAIGHT || dir == ManeuverMapper.DIR_LEFT)) {
             mappedMain = ManeuverMapper.CHANGE_LANE;
         }
 
@@ -1930,11 +2086,12 @@ public class BAPBridge {
              * own reconnect loop — we never launch or kill the process. */
             if (rendererClient == null) {
                 rendererClient = new RendererServer();
-                rendererClient.setStateListener(new RendererServer.StateListener() {
-                    public void onRendererStateChanged(String reason) {
-                        notifyPresentationStateChanged("renderer-" + reason);
-                    }
-                });
+                rendererClient.setStateListener(
+                        new RendererServer.StateListener() {
+                            public void onRendererStateChanged(String reason) {
+                                notifyPresentationStateChanged("renderer-" + reason);
+                            }
+                        });
             }
             if (!rendererClient.connect()) {
                 Log.w(TAG, "CR: bind failed; renderer pipeline disabled");
@@ -1963,8 +2120,7 @@ public class BAPBridge {
                 lastCrDrivingSide = -1;
                 lastCrVer = -1;
                 lastCrFollowStraight = false;
-                boolean sent = rendererClient.sendManeuver(
-                    RendererMapper.ICON_APPROACH, 0, 0, 0, null, 0, 0, 1);
+                boolean sent = rendererClient.sendManeuver(RendererMapper.ICON_APPROACH, 0, 0, 0, null, 0, 0, 1);
                 noteRendererSendResult(sent);
                 rendererPrimed = sent;
                 if (!sent) return false;
@@ -1992,9 +2148,9 @@ public class BAPBridge {
     }
 
     /**
-     * Track renderer-send failures.  When the link to the always-on renderer drops (it was
-     * re-exec'd by the framework, or lsd's link reset), drop our view so the update-path retry
-     * reconnects + re-activates.  We do NOT kill or respawn the process — the framework owns it.
+     * Track renderer-send failures. When the link to the always-on renderer drops (it was re-exec'd by the framework,
+     * or lsd's link reset), drop our view so the update-path retry reconnects + re-activates. We do NOT kill or respawn
+     * the process — the framework owns it.
      */
     private synchronized void noteRendererSendResult(boolean ok) {
         if (ok) {
@@ -2012,9 +2168,16 @@ public class BAPBridge {
         if (rendererClient.isConnected()) return;
         if (crConsecutiveSendFailures < CR_SEND_FAIL_THRESHOLD) return;
 
-        Log.w(TAG, "CR: renderer link lost (" + CR_SEND_FAIL_THRESHOLD
-                + " send fails) — dropping view, will reconnect on next update");
-        try { if (rendererClient != null) rendererClient.disconnectClient(); } catch (Throwable t) { /* ignore */ }
+        Log.w(
+                TAG,
+                "CR: renderer link lost ("
+                        + CR_SEND_FAIL_THRESHOLD
+                        + " send fails) — dropping view, will reconnect on next update");
+        try {
+            if (rendererClient != null) rendererClient.disconnectClient();
+        } catch (Throwable t) {
+            /* ignore */
+        }
         customRendererStarted = false;
         rendererPrimed = false;
         crConsecutiveSendFailures = 0;
@@ -2047,50 +2210,69 @@ public class BAPBridge {
     }
 
     /** Send only changed maneuver geometry; viewport changes use their own command. */
-    private synchronized boolean updateRendererIfChanged(RouteGuidance.State s, int bargraphDenominatorM,
-                                                         ManeuverPresentation maneuver) {
+    private synchronized boolean updateRendererIfChanged(
+            RouteGuidance.State s, int bargraphDenominatorM, ManeuverPresentation maneuver) {
         if (rendererClient == null || !customRendererStarted) return false;
 
         try {
             if (maneuver == ManeuverPresentation.NONE) return false;
             int firstIdx = maneuver.slot;
             boolean followStraight = !maneuver.hasManeuver();
-            RendererMapper.Mapping mapped = RendererMapper.map(maneuver,
-                firstIdx >= 0 ? s.mJunctionAngles[firstIdx] : null);
+            RendererMapper.Mapping mapped =
+                    RendererMapper.map(maneuver, firstIdx >= 0 ? s.mJunctionAngles[firstIdx] : null);
             int icon = mapped.icon;
             int direction = mapped.direction;
             int exitAngle = mapped.exitAngle;
             int drivingSide = mapped.drivingSide;
             int[] junctionAngles = mapped.junctionAngles;
             int ver = firstIdx >= 0 ? s.mVer[firstIdx] : -1;
-            boolean sameGeometry = followStraight == lastCrFollowStraight
-                && icon == lastCrIcon && direction == lastCrDirection
-                && exitAngle == lastCrExitAngle && drivingSide == lastCrDrivingSide
-                && mapped.snapToRoad == lastCrSnapToRoad
-                && sameIntArray(junctionAngles, lastCrJunctionAngles);
-            if (sameGeometry && (icon == RendererMapper.ICON_ARRIVED
-                    || (firstIdx == lastCrIdx && ver == lastCrVer
-                        && s.routeGeneration == lastCrRouteGeneration
-                        && s.sourceRevision == lastCrSourceRevision))) {
+            boolean sameGeometry =
+                    followStraight == lastCrFollowStraight
+                            && icon == lastCrIcon
+                            && direction == lastCrDirection
+                            && exitAngle == lastCrExitAngle
+                            && drivingSide == lastCrDrivingSide
+                            && mapped.snapToRoad == lastCrSnapToRoad
+                            && sameIntArray(junctionAngles, lastCrJunctionAngles);
+            if (sameGeometry
+                    && (icon == RendererMapper.ICON_ARRIVED
+                            || (firstIdx == lastCrIdx
+                                    && ver == lastCrVer
+                                    && s.routeGeneration == lastCrRouteGeneration
+                                    && s.sourceRevision == lastCrSourceRevision))) {
                 rendererManeuverPending = false;
                 return false;
             }
 
             ManeuverProgress progress = rendererProgress(s, bargraphDenominatorM, true);
 
-            int perspective = 1;  /* always 3D — 2D/3D switch disabled for now */
+            int perspective = 1; /* always 3D — 2D/3D switch disabled for now */
 
-            boolean roadsOnly = !followStraight && !lastCrFollowStraight
-                && icon == lastCrIcon && direction == lastCrDirection
-                && exitAngle == lastCrExitAngle && drivingSide == lastCrDrivingSide
-                && mapped.snapToRoad == lastCrSnapToRoad
-                && firstIdx == lastCrIdx && ver == lastCrVer
-                && s.routeGeneration == lastCrRouteGeneration
-                && s.sourceRevision == lastCrSourceRevision;
-            boolean ok = rendererClient.sendBapProgressManeuver(icon, direction, exitAngle,
-                drivingSide, junctionAngles, progress.level, progress.mode(),
-                perspective, roadsOnly, mapped.snapToRoad,
-                progress.state);
+            boolean roadsOnly =
+                    !followStraight
+                            && !lastCrFollowStraight
+                            && icon == lastCrIcon
+                            && direction == lastCrDirection
+                            && exitAngle == lastCrExitAngle
+                            && drivingSide == lastCrDrivingSide
+                            && mapped.snapToRoad == lastCrSnapToRoad
+                            && firstIdx == lastCrIdx
+                            && ver == lastCrVer
+                            && s.routeGeneration == lastCrRouteGeneration
+                            && s.sourceRevision == lastCrSourceRevision;
+            boolean ok =
+                    rendererClient.sendBapProgressManeuver(
+                            icon,
+                            direction,
+                            exitAngle,
+                            drivingSide,
+                            junctionAngles,
+                            progress.level,
+                            progress.mode(),
+                            perspective,
+                            roadsOnly,
+                            mapped.snapToRoad,
+                            progress.state);
             // Failed enqueue must remain eligible for retry with the same input.
             if (ok) {
                 lastCrIcon = icon;
@@ -2118,19 +2300,26 @@ public class BAPBridge {
     private static final class ManeuverProgress {
         static final ManeuverProgress OFF = new ManeuverProgress(0, RendererServer.PROGRESS_OFF);
         final int level, state;
-        ManeuverProgress(int level, int state) { this.level = level; this.state = state; }
-        int mode() { return state == RendererServer.PROGRESS_OFF ? 0 : 1; }
+
+        ManeuverProgress(int level, int state) {
+            this.level = level;
+            this.state = state;
+        }
+
+        int mode() {
+            return state == RendererServer.PROGRESS_OFF ? 0 : 1;
+        }
     }
 
-    /** Both geometry packets and progress-only packets use the HUD phase.
-     * A transient distance gap replays that phase; primary identity changes
-     * have already invalidated the cache in update(). */
+    /**
+     * Both geometry packets and progress-only packets use the HUD phase. A transient distance gap replays that phase;
+     * primary identity changes have already invalidated the cache in update().
+     */
     private ManeuverProgress rendererProgress(RouteGuidance.State s, int denominator, boolean initial) {
         int distance = s.distManeuverM;
         synchronized (distanceToManeuverLock) {
             if (hasLastDistM && (distance <= 0 || lastDistM == distance)) {
-                return lastBarOn ? new ManeuverProgress(lastBar * 16 / 100, lastProgressState)
-                    : ManeuverProgress.OFF;
+                return lastBarOn ? new ManeuverProgress(lastBar * 16 / 100, lastProgressState) : ManeuverProgress.OFF;
             }
         }
         if (denominator > 0 && distance > 0 && distance <= denominator) {
@@ -2152,10 +2341,9 @@ public class BAPBridge {
     }
 
     /**
-     * Supply graphics-sink notifications only for MOST cluster maps.
-     * MU1316 stores dataRate on ClusterViewMode, not KOMOService. The stock
-     * updateDataRate callback updates both that cache and the output rate; it
-     * must precede updateGfxState, which replays the cached rate when enabled.
+     * Supply graphics-sink notifications only for MOST cluster maps. MU1316 stores dataRate on ClusterViewMode, not
+     * KOMOService. The stock updateDataRate callback updates both that cache and the output rate; it must precede
+     * updateGfxState, which replays the cached rate when enabled.
      */
     private void forceGfxAvailable(boolean available) {
         /* KOMO gfxAvailable/dataRate gate the stock view modes only on a MOST cluster map
@@ -2215,9 +2403,8 @@ public class BAPBridge {
     }
 
     /**
-     * Send ExitView with toggling variant to force AppConnectorNavi to always
-     * consider it "changed" (sendStatusIfChanged).  Without this toggle,
-     * FctID 49 is skipped when variant+num match the previous send, causing
+     * Send ExitView with toggling variant to force AppConnectorNavi to always consider it "changed"
+     * (sendStatusIfChanged). Without this toggle, FctID 49 is skipped when variant+num match the previous send, causing
      * FSG sync(1) for {23,18,49} to stall and blocking descriptor delivery.
      */
     private void sendExitView() {
@@ -2258,9 +2445,12 @@ public class BAPBridge {
             }
             /* A substring ending between a surrogate pair encodes a replacement
              * character. Keep the actual Unicode scalar intact at the limit. */
-            if (lo > 0 && lo < s.length()
-                    && s.charAt(lo - 1) >= '\uD800' && s.charAt(lo - 1) <= '\uDBFF'
-                    && s.charAt(lo) >= '\uDC00' && s.charAt(lo) <= '\uDFFF') lo--;
+            if (lo > 0
+                    && lo < s.length()
+                    && s.charAt(lo - 1) >= '\uD800'
+                    && s.charAt(lo - 1) <= '\uDBFF'
+                    && s.charAt(lo) >= '\uDC00'
+                    && s.charAt(lo) <= '\uDFFF') lo--;
             return s.substring(0, lo);
         } catch (Exception e) {
             if (s.length() <= maxBytes) return s;
@@ -2300,12 +2490,13 @@ public class BAPBridge {
         if (maneuver.schematic != null) return maneuver.schematic.sideStreets;
         int idx = maneuver.slot;
         ManeuverSemantics value = maneuver.semantics;
-        if (maneuver.main == ManeuverMapper.NO_INFO || maneuver.main == ManeuverMapper.NO_SYMBOL
+        if (maneuver.main == ManeuverMapper.NO_INFO
+                || maneuver.main == ManeuverMapper.NO_SYMBOL
                 || value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT) return new byte[0];
         int angle = s.mExitAngle[idx];
         if (angle == -1 && !ManeuverPresentation.anglePresent(s, idx)) angle = 1000;
-        return SideStreets.calcSideStreetsBytes(value.mappingType(), value.junctionType, value.drivingSide,
-            s.mJunctionAngles[idx], angle);
+        return SideStreets.calcSideStreetsBytes(
+                value.mappingType(), value.junctionType, value.drivingSide, s.mJunctionAngles[idx], angle);
     }
 
     private static boolean sameIntArray(int[] a, int[] b) {

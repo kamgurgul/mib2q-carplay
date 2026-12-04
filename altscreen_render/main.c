@@ -110,8 +110,7 @@ static volatile int g_stop = 0;
  * the marker is consumed and the result goes to altscreen_render.log. Checked
  * at most once a second, from both the idle and the connected loop. */
 #define ALTR_OMX_PROBE_MARKER "/mnt/app/root/altscreen_render.omxprobe"
-static void omx_probe_poll(int w, int h)
-{
+static void omx_probe_poll(int w, int h) {
     static time_t last;
     time_t now = time(NULL);
     if (now == last) return;
@@ -120,7 +119,10 @@ static void omx_probe_poll(int w, int h)
     unlink(ALTR_OMX_PROBE_MARKER);
     altr_omx_probe(w, h);
 }
-static void on_signal(int s){ (void)s; g_stop = 1; }
+static void on_signal(int s) {
+    (void)s;
+    g_stop = 1;
+}
 
 /* FFmpeg's ARM/NEON assembly (1.5) has no run-time CPU detection on QNX. Two guards beside
  * the syspage check in main(): the marker selects FFmpeg's plain C code, and an illegal
@@ -129,10 +131,9 @@ static void on_signal(int s){ (void)s; g_stop = 1; }
 #ifdef PLATFORM_QNX
 #define ALTR_NOASM_MARKER "/mnt/app/root/altscreen_render.noasm"
 #define ALTR_NOASM_BOOT   "/tmp/altscreen_render.noasm"
-static void on_sigill(int s)
-{
-    static const char msg[] = "altscreen_render: illegal instruction; plain C decoder from the next start ("
-                              ALTR_NOASM_BOOT ")\n";
+static void on_sigill(int s) {
+    static const char msg[] =
+        "altscreen_render: illegal instruction; plain C decoder from the next start (" ALTR_NOASM_BOOT ")\n";
     int fd = open(ALTR_NOASM_BOOT, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     (void)s;
     if (fd >= 0) close(fd);
@@ -141,14 +142,19 @@ static void on_sigill(int s)
 }
 #endif
 
-static const char *env_s(const char *k, const char *d){ const char *v=getenv(k); return (v&&*v)?v:d; }
-static int env_i(const char *k, int d){ const char *v=getenv(k); return (v&&*v)?atoi(v):d; }
+static const char *env_s(const char *k, const char *d) {
+    const char *v = getenv(k);
+    return (v && *v) ? v : d;
+}
+static int env_i(const char *k, int d) {
+    const char *v = getenv(k);
+    return (v && *v) ? atoi(v) : d;
+}
 
-static uint64_t now_ms(void)
-{
+static uint64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec*1000u + (uint64_t)(ts.tv_nsec/1000000L);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
 /* ---- tee sources ---- */
@@ -163,10 +169,10 @@ static uint64_t now_ms(void)
  * 1080p30 stream (no NEON in this FFmpeg build), the tee falls behind and the
  * cockpit picture freezes until the phone's next key frame (issue #44), so every
  * boot tries hardware again. */
-#define ALTR_HWDEC_OFF_MARKER "/mnt/app/root/altscreen_render.hwdecode.off"
+#define ALTR_HWDEC_OFF_MARKER    "/mnt/app/root/altscreen_render.hwdecode.off"
 /* /mnt/app is normally read-only to us; the /tmp twin always works and keeps a
  * failed hardware path off for the rest of this boot either way. */
-#define ALTR_HWDEC_OFF_BOOT   "/tmp/altscreen_render.hwdecode.off"
+#define ALTR_HWDEC_OFF_BOOT      "/tmp/altscreen_render.hwdecode.off"
 #define ALTR_AA_HWDEC_OFF_MARKER "/mnt/app/root/altscreen_render.aa.hwdecode.off"
 #define ALTR_AA_HWDEC_OFF_BOOT   "/tmp/altscreen_render.aa.hwdecode.off"
 
@@ -206,16 +212,15 @@ static unsigned long g_connections;          /* tee connections this process */
 static unsigned long g_keyframe_requests;    /* 'K' sent over the tee back-channel */
 static unsigned long g_damaged;              /* damaged pictures reported by a decoder */
 
-static void write_status(const char *state, int w, int h, uint64_t frames)
-{
-    int fd = open(g_status_file, O_WRONLY|O_CREAT|O_TRUNC, 0644);
+static void write_status(const char *state, int w, int h, uint64_t frames) {
+    int fd = open(g_status_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
     char b[512];
-    int n = snprintf(b, sizeof(b), "state=%s\nsource=%s\nwidth=%d\nheight=%d\nframes=%llu\npid=%d\n"
+    int n = snprintf(b, sizeof(b),
+                     "state=%s\nsource=%s\nwidth=%d\nheight=%d\nframes=%llu\npid=%d\n"
                      "decoder=%s\nhw_off=%s\nconnections=%lu\nkeyframe_requests=%lu\ndamaged=%lu\n",
-                     state, g_source_name, w, h, (unsigned long long)frames, (int)getpid(),
-                     decoder_state(), g_hw_off_reason[0] ? g_hw_off_reason : "none", g_connections,
-                     g_keyframe_requests, g_damaged);
+                     state, g_source_name, w, h, (unsigned long long)frames, (int)getpid(), decoder_state(),
+                     g_hw_off_reason[0] ? g_hw_off_reason : "none", g_connections, g_keyframe_requests, g_damaged);
     if (n >= (int)sizeof(b)) n = (int)sizeof(b) - 1;
     if (n > 0) (void)!write(fd, b, (size_t)n);
     close(fd);
@@ -223,8 +228,7 @@ static void write_status(const char *state, int w, int h, uint64_t frames)
 
 /* Heartbeat, not a create-once flag. set_live(0) always unlinks, including a
  * file left by a previous process that this one did not create. */
-static void set_live(int live)
-{
+static void set_live(int live) {
     if (live) {
         char b[48];
         int n, fd;
@@ -234,7 +238,7 @@ static void set_live(int live)
         /* seq changes on every rewrite: Java counts its own polls since the last change, so
          * a wall-clock step (or a coarse mtime) cannot make a live renderer look stale. */
         n = snprintf(b, sizeof(b), "pid=%d\nseq=%u\n", (int)getpid(), ++seq);
-        fd = open(g_live_file, O_WRONLY|O_CREAT|O_TRUNC, 0644);
+        fd = open(g_live_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             if (n > 0) (void)!write(fd, b, (size_t)n);
             close(fd);
@@ -292,8 +296,7 @@ static void gl_shutdown(struct app *a);
 
 static struct app *g_app;
 
-static const char *decoder_state(void)
-{
+static const char *decoder_state(void) {
     struct app *a = g_app;
     if (!a) return "none";
 #ifdef PLATFORM_QNX
@@ -304,14 +307,16 @@ static const char *decoder_state(void)
     return a->src ? "software" : "none";
 }
 
-static void on_frame(void *user, const altr_frame_t *f)
-{
+static void on_frame(void *user, const altr_frame_t *f) {
     struct app *a = (struct app *)user;
     altr_frame_t shown;
-    if (a->src) altr_frame_crop(f, &a->src->view, &shown);
-    else shown = *f;
+    if (a->src)
+        altr_frame_crop(f, &a->src->view, &shown);
+    else
+        shown = *f;
     a->frames++;
-    a->last_w = f->width; a->last_h = f->height;
+    a->last_w = f->width;
+    a->last_h = f->height;
     a->last_frame_ms = now_ms();
 #ifdef PLATFORM_QNX
     if (a->have_gl && a->gl && present_frame(a, &shown) == 0) {
@@ -322,8 +327,7 @@ static void on_frame(void *user, const altr_frame_t *f)
     a->last_shown_ms = a->last_frame_ms;
     set_live(1);
 #endif
-    if (a->frames <= 2 || (a->frames % 120) == 0)
-        write_status("decoding", a->last_w, a->last_h, a->frames);
+    if (a->frames <= 2 || (a->frames % 120) == 0) write_status("decoding", a->last_w, a->last_h, a->frames);
 }
 
 /* ---- tee client ---- */
@@ -337,19 +341,16 @@ static void on_frame(void *user, const altr_frame_t *f)
  * Auto hook re-sends its cached key frame group and, opt-in, asks the phone for one. A
  * hook that predates the back-channel never reads its socket: the byte just waits there
  * (at most one per ALTR_KEYFRAME_GAP_MS). */
-static void request_keyframe(struct app *a, const char *why)
-{
+static void request_keyframe(struct app *a, const char *why) {
     static const char k = 'K';
     if (a->tee_fd < 0 || !altr_keyframe_due(now_ms(), &a->keyframe_ms, a->keyframe_gap_ms)) return;
     if (send(a->tee_fd, &k, 1, MSG_DONTWAIT) == 1) {
         g_keyframe_requests++;
-        fprintf(stderr, "altscreen_render: key frame requested from %s: %s\n",
-                a->src ? a->src->name : "?", why);
+        fprintf(stderr, "altscreen_render: key frame requested from %s: %s\n", a->src ? a->src->name : "?", why);
     }
 }
 
-static int tee_connect(const char *host, int port)
-{
+static int tee_connect(const char *host, int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     struct sockaddr_in sa;
@@ -357,7 +358,10 @@ static int tee_connect(const char *host, int port)
     sa.sin_family = AF_INET;
     sa.sin_port = htons((uint16_t)port);
     sa.sin_addr.s_addr = inet_addr(host);
-    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) { close(fd); return -1; }
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        return -1;
+    }
     return fd;
 }
 
@@ -366,8 +370,7 @@ static int tee_connect(const char *host, int port)
  * proven maneuver_render sequence: create the screen context (cluster_surface)
  * BEFORE eglGetDisplay, because the Adreno/GSL libEGL derefs a screen context
  * that must already exist in the process. */
-static int gl_init(struct app *a, int displayable_id)
-{
+static int gl_init(struct app *a, int displayable_id) {
     cluster_surface_cfg cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.id = displayable_id;
@@ -378,49 +381,75 @@ static int gl_init(struct app *a, int displayable_id)
     cfg.nbuffers = 2;
     cfg.transparent = 0; /* opaque video plane */
     a->cs = cluster_surface_create(&cfg);
-    if (!a->cs) { fprintf(stderr, "altscreen_render: cluster_surface_create failed\n"); return -1; }
+    if (!a->cs) {
+        fprintf(stderr, "altscreen_render: cluster_surface_create failed\n");
+        return -1;
+    }
 
     a->dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (a->dpy == EGL_NO_DISPLAY) { fprintf(stderr, "altscreen_render: eglGetDisplay failed\n"); return -1; }
+    if (a->dpy == EGL_NO_DISPLAY) {
+        fprintf(stderr, "altscreen_render: eglGetDisplay failed\n");
+        return -1;
+    }
     EGLint maj, min;
-    if (!eglInitialize(a->dpy, &maj, &min)) { fprintf(stderr, "altscreen_render: eglInitialize failed\n"); return -1; }
+    if (!eglInitialize(a->dpy, &maj, &min)) {
+        fprintf(stderr, "altscreen_render: eglInitialize failed\n");
+        return -1;
+    }
     a->egl_ready = 1;
 
-    EGLint cfg_attr[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-        EGL_NONE
-    };
-    EGLConfig ec; EGLint ncfg = 0;
+    EGLint cfg_attr[] = {EGL_SURFACE_TYPE,
+                         EGL_WINDOW_BIT,
+                         EGL_RENDERABLE_TYPE,
+                         EGL_OPENGL_ES2_BIT,
+                         EGL_RED_SIZE,
+                         8,
+                         EGL_GREEN_SIZE,
+                         8,
+                         EGL_BLUE_SIZE,
+                         8,
+                         EGL_ALPHA_SIZE,
+                         8,
+                         EGL_NONE};
+    EGLConfig ec;
+    EGLint ncfg = 0;
     if (!eglChooseConfig(a->dpy, cfg_attr, &ec, 1, &ncfg) || ncfg == 0) {
-        fprintf(stderr, "altscreen_render: eglChooseConfig failed\n"); return -1;
+        fprintf(stderr, "altscreen_render: eglChooseConfig failed\n");
+        return -1;
     }
     a->ecfg = ec;
-    EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     eglBindAPI(EGL_OPENGL_ES_API);
     a->ctx = eglCreateContext(a->dpy, ec, EGL_NO_CONTEXT, ctx_attr);
-    if (a->ctx == EGL_NO_CONTEXT) { fprintf(stderr, "altscreen_render: eglCreateContext failed\n"); return -1; }
-    a->surf = eglCreateWindowSurface(a->dpy, ec,
-                (EGLNativeWindowType)cluster_surface_window(a->cs), NULL);
-    if (a->surf == EGL_NO_SURFACE) { fprintf(stderr, "altscreen_render: eglCreateWindowSurface failed\n"); return -1; }
+    if (a->ctx == EGL_NO_CONTEXT) {
+        fprintf(stderr, "altscreen_render: eglCreateContext failed\n");
+        return -1;
+    }
+    a->surf = eglCreateWindowSurface(a->dpy, ec, (EGLNativeWindowType)cluster_surface_window(a->cs), NULL);
+    if (a->surf == EGL_NO_SURFACE) {
+        fprintf(stderr, "altscreen_render: eglCreateWindowSurface failed\n");
+        return -1;
+    }
     if (!eglMakeCurrent(a->dpy, a->surf, a->surf, a->ctx)) {
-        fprintf(stderr, "altscreen_render: eglMakeCurrent failed\n"); return -1;
+        fprintf(stderr, "altscreen_render: eglMakeCurrent failed\n");
+        return -1;
     }
     eglSwapInterval(a->dpy, 1);
     a->gl = altr_gles_create(a->surface_w, a->surface_h);
-    if (!a->gl) { fprintf(stderr, "altscreen_render: gles create failed\n"); return -1; }
+    if (!a->gl) {
+        fprintf(stderr, "altscreen_render: gles create failed\n");
+        return -1;
+    }
     a->have_gl = 1;
-    fprintf(stderr, "altscreen_render: GL up on displayable %d %dx%d (EGL %d.%d)\n",
-            displayable_id, a->surface_w, a->surface_h, maj, min);
+    fprintf(stderr, "altscreen_render: GL up on displayable %d %dx%d (EGL %d.%d)\n", displayable_id, a->surface_w,
+            a->surface_h, maj, min);
     return 0;
 }
 
 /* Drop the EGL surface bound to a window the display manager has disowned,
  * open a new managed window, and rebind. cluster_surface_recreate rate-limits
  * itself to one attempt per 100 ms. */
-static int rebind_window(struct app *a)
-{
+static int rebind_window(struct app *a) {
     fprintf(stderr, "altscreen_render: recreating cluster window\n");
     if (a->dpy != EGL_NO_DISPLAY && a->surf != EGL_NO_SURFACE) {
         eglMakeCurrent(a->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -428,8 +457,7 @@ static int rebind_window(struct app *a)
         a->surf = EGL_NO_SURFACE;
     }
     if (!a->cs || cluster_surface_recreate(a->cs) != 0) return -1;
-    a->surf = eglCreateWindowSurface(a->dpy, a->ecfg,
-                (EGLNativeWindowType)cluster_surface_window(a->cs), NULL);
+    a->surf = eglCreateWindowSurface(a->dpy, a->ecfg, (EGLNativeWindowType)cluster_surface_window(a->cs), NULL);
     if (a->surf == EGL_NO_SURFACE) return -1;
     if (!eglMakeCurrent(a->dpy, a->surf, a->surf, a->ctx)) {
         eglDestroySurface(a->dpy, a->surf);
@@ -451,8 +479,7 @@ static int rebind_window(struct app *a)
 /* Calibration ruler toggle (mods/altscreen_grid). Checked once a second, not per
  * frame, so it costs nothing in normal use. */
 #define ALTR_GRID_MARKER "/mnt/app/root/altscreen_render.grid"
-static int grid_enabled(uint64_t now)
-{
+static int grid_enabled(uint64_t now) {
     static uint64_t checked_ms;
     static int on;
     if (!checked_ms || now - checked_ms >= 1000u) {
@@ -462,27 +489,36 @@ static int grid_enabled(uint64_t now)
     return on;
 }
 
-static int present_frame(struct app *a, const altr_frame_t *f)
-{
+static int present_frame(struct app *a, const altr_frame_t *f) {
     uint64_t now = now_ms();
     int lost = 0;
 
-    if (a->surf == EGL_NO_SURFACE || a->probe_now
-        || (now - a->last_probe_ms) >= ALTR_LOST_PROBE_MS) {
+    if (a->surf == EGL_NO_SURFACE || a->probe_now || (now - a->last_probe_ms) >= ALTR_LOST_PROBE_MS) {
         a->last_probe_ms = now;
         a->probe_now = 0;
         lost = (a->surf == EGL_NO_SURFACE) || cluster_surface_lost(a->cs);
     }
-    if (lost && rebind_window(a) != 0) { a->probe_now = 1; return -1; }
-    if (altr_gles_draw(a->gl, f) != 0)  { a->probe_now = 1; return -1; }
+    if (lost && rebind_window(a) != 0) {
+        a->probe_now = 1;
+        return -1;
+    }
+    if (altr_gles_draw(a->gl, f) != 0) {
+        a->probe_now = 1;
+        return -1;
+    }
     if (grid_enabled(now)) altr_gles_draw_grid(a->gl);
-    if (!eglSwapBuffers(a->dpy, a->surf)) { a->probe_now = 1; return -1; }
+    if (!eglSwapBuffers(a->dpy, a->surf)) {
+        a->probe_now = 1;
+        return -1;
+    }
     return 0;
 }
 
-static void gl_shutdown(struct app *a)
-{
-    if (a->gl) { altr_gles_destroy(a->gl); a->gl = NULL; }
+static void gl_shutdown(struct app *a) {
+    if (a->gl) {
+        altr_gles_destroy(a->gl);
+        a->gl = NULL;
+    }
     if (a->dpy != EGL_NO_DISPLAY) {
         eglMakeCurrent(a->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (a->surf != EGL_NO_SURFACE) eglDestroySurface(a->dpy, a->surf);
@@ -493,40 +529,42 @@ static void gl_shutdown(struct app *a)
     a->ctx = EGL_NO_CONTEXT;
     a->dpy = EGL_NO_DISPLAY;
     a->egl_ready = 0;
-    if (a->cs) { cluster_surface_destroy(a->cs); a->cs = NULL; }
+    if (a->cs) {
+        cluster_surface_destroy(a->cs);
+        a->cs = NULL;
+    }
     a->have_gl = 0;
 }
 #endif
 
 #ifdef PLATFORM_QNX
 /* Hardware decode markers: see struct source. */
-static int hw_wanted(const struct source *s)
-{
+static int hw_wanted(const struct source *s) {
     return access(s->hw_off_marker, F_OK) != 0 && access(s->hw_off_boot, F_OK) != 0;
 }
 
 /* Hardware decode off after a failure: always for this boot (/tmp); also after a reboot
  * only when the video core hung (altr_hw_fail_persists): until 1.5 any CarPlay failure
  * wrote the persistent marker, so one bad session kept software decode for good. */
-static void hw_switch_off(const struct source *s, int video_core_hung)
-{
+static void hw_switch_off(const struct source *s, int video_core_hung) {
     int fd = open(s->hw_off_boot, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) close(fd);
     snprintf(g_hw_off_reason, sizeof(g_hw_off_reason), "%s", s->hw_off_boot);
     if (!altr_hw_fail_persists(s->hw_hang_persists, video_core_hung)) {
-        fprintf(stderr, "altscreen_render: %s hardware decode off for this boot (%s)\n",
-                s->name, s->hw_off_boot);
+        fprintf(stderr, "altscreen_render: %s hardware decode off for this boot (%s)\n", s->name, s->hw_off_boot);
         return;
     }
     fd = open(s->hw_off_marker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
         close(fd);
         snprintf(g_hw_off_reason, sizeof(g_hw_off_reason), "%s", s->hw_off_marker);
-        fprintf(stderr, "altscreen_render: %s video hardware hung; hardware decode off also after "
-                "a reboot (%s; GEM HW decoder ON clears it)\n", s->name, s->hw_off_marker);
+        fprintf(stderr,
+                "altscreen_render: %s video hardware hung; hardware decode off also after "
+                "a reboot (%s; GEM HW decoder ON clears it)\n",
+                s->name, s->hw_off_marker);
     } else {
-        fprintf(stderr, "altscreen_render: %s not writable (errno %d); off for this boot only\n",
-                s->hw_off_marker, errno);
+        fprintf(stderr, "altscreen_render: %s not writable (errno %d); off for this boot only\n", s->hw_off_marker,
+                errno);
     }
 }
 
@@ -552,8 +590,7 @@ static uint64_t g_hw_yield_hold_ms = 3000u;
 
 /* Uptime until which hardware decode stays off, 0 = no hold. Both sides use
  * CLOCK_MONOTONIC (uptime). The file is read at most every 40 ms unless forced. */
-static uint64_t hw_yield_until(int force)
-{
+static uint64_t hw_yield_until(int force) {
     static uint64_t checked_ms, until;
     uint64_t now = now_ms();
     if (force || !checked_ms || now - checked_ms >= ALTR_HW_YIELD_POLL_MS) {
@@ -563,8 +600,7 @@ static uint64_t hw_yield_until(int force)
     return until > now ? until : 0;
 }
 
-static void hw_active_mark(int on)
-{
+static void hw_active_mark(int on) {
     if (on) {
         char b[32];
         int n = snprintf(b, sizeof(b), "pid=%d\n", (int)getpid());
@@ -580,8 +616,7 @@ static void hw_active_mark(int on)
 
 /* Claim the video core before a hardware start: 0 = go ahead (active file
  * written), 1 = a main-screen change keeps hardware off until *until. */
-static int hw_yield_claim(uint64_t *until)
-{
+static int hw_yield_claim(uint64_t *until) {
     hw_active_mark(1);
     *until = hw_yield_until(1);
     if (!*until) return 0;
@@ -594,34 +629,33 @@ static int hw_yield_claim(uint64_t *until)
  * miss is a renderer that dies inside the decoder start or before the first picture:
  * carplay_monitor.sh restarts it and it would try hardware again, and each failed
  * OMX_GetHandle can hold a decoder slot that dio_manager's own decoder then lacks. */
-static void hw_starts_path(const struct source *s, char *out, size_t cap)
-{
+static void hw_starts_path(const struct source *s, char *out, size_t cap) {
     snprintf(out, cap, "%s.starts", s->hw_off_boot);
 }
 
-static void hw_starts_clear(const struct source *s)
-{
+static void hw_starts_clear(const struct source *s) {
     char p[160];
     hw_starts_path(s, p, sizeof(p));
     altr_hw_starts_clear(p);
 }
 
 /* 0 = go ahead (counted), 1 = software until *defer_until, -1 = hardware off for this boot. */
-static int hw_starts_begin(const struct source *s, uint64_t now, uint64_t *defer_until)
-{
+static int hw_starts_begin(const struct source *s, uint64_t now, uint64_t *defer_until) {
     char p[160];
     int rc;
     hw_starts_path(s, p, sizeof(p));
     rc = altr_hw_starts_begin(p, s->hw_off_boot, now, defer_until);
     if (rc == ALTR_HW_OFF) {
         snprintf(g_hw_off_reason, sizeof(g_hw_off_reason), "%s", s->hw_off_boot);
-        fprintf(stderr, "altscreen_render: %s hardware decoder never produced a picture in "
-                "%u starts; hardware decode off for this boot\n", s->name,
-                ALTR_HW_START_MAX * ALTR_HW_ROUNDS_MAX);
+        fprintf(stderr,
+                "altscreen_render: %s hardware decoder never produced a picture in "
+                "%u starts; hardware decode off for this boot\n",
+                s->name, ALTR_HW_START_MAX * ALTR_HW_ROUNDS_MAX);
     } else if (rc == ALTR_HW_DEFER && *defer_until > now) {
-        fprintf(stderr, "altscreen_render: %s hardware decoder: %u starts without a picture; "
-                "software decode for %llu s to protect the decoder pool\n", s->name,
-                ALTR_HW_START_MAX, (unsigned long long)((*defer_until - now + 999u) / 1000u));
+        fprintf(stderr,
+                "altscreen_render: %s hardware decoder: %u starts without a picture; "
+                "software decode for %llu s to protect the decoder pool\n",
+                s->name, ALTR_HW_START_MAX, (unsigned long long)((*defer_until - now + 999u) / 1000u));
     }
     return rc;
 }
@@ -638,8 +672,7 @@ static const struct source *g_wd_src;
 static const char *g_wd_what;
 static uint64_t g_wd_live_until_ms;  /* keep .live fresh while blocked in the call, until then */
 
-static void *wd_main(void *arg)
-{
+static void *wd_main(void *arg) {
     (void)arg;
     for (;;) {
         uint64_t deadline, live_until, now;
@@ -657,8 +690,10 @@ static void *wd_main(void *arg)
          * long on the planned software -> hardware switch (issue #9: 0.3 s Audi map). */
         if (deadline && now < live_until) set_live(1);
         if (!deadline || now < deadline) continue;
-        fprintf(stderr, "altscreen_render: %s hardware decoder blocked in %s; HW decoder switched OFF, "
-                "exiting for a clean restart\n", s->name, what);
+        fprintf(stderr,
+                "altscreen_render: %s hardware decoder blocked in %s; HW decoder switched OFF, "
+                "exiting for a clean restart\n",
+                s->name, what);
         hw_switch_off(s, 1);
         set_live(0);
         write_status("hw_stuck", 0, 0, 0);
@@ -667,8 +702,7 @@ static void *wd_main(void *arg)
     return NULL;
 }
 
-static void wd_arm(const struct source *s, const char *what, unsigned ms, uint64_t live_until_ms)
-{
+static void wd_arm(const struct source *s, const char *what, unsigned ms, uint64_t live_until_ms) {
     static int started;
     if (!started) {
         pthread_t t;
@@ -687,8 +721,7 @@ static void wd_arm(const struct source *s, const char *what, unsigned ms, uint64
     pthread_mutex_unlock(&g_wd_lock);
 }
 
-static void wd_disarm(void)
-{
+static void wd_disarm(void) {
     pthread_mutex_lock(&g_wd_lock);
     g_wd_deadline_ms = 0;
     pthread_mutex_unlock(&g_wd_lock);
@@ -696,9 +729,9 @@ static void wd_disarm(void)
 
 /* Setup waits up to 2 s for Idle and 2 s for Executing, teardown 2 s each for
  * Idle and Loaded, one feed at most ~1 s of busy input; the deadlines leave margin. */
-#define ALTR_WD_CREATE_MS  10000u
-#define ALTR_WD_DESTROY_MS 8000u
-#define ALTR_WD_FEED_MS    4000u
+#define ALTR_WD_CREATE_MS         10000u
+#define ALTR_WD_DESTROY_MS        8000u
+#define ALTR_WD_FEED_MS           4000u
 /* Planned software -> hardware reconnect: .live stays fresh this long without a picture. */
 #define ALTR_UPGRADE_LIVE_HOLD_MS 3000u
 
@@ -715,22 +748,22 @@ static void hw_close(struct app *a);
 static void hw_suspend(struct app *a);
 
 /* Session over on the hardware path: free the video core, keep the last picture. */
-static void hw_freeze(struct app *a)
-{
+static void hw_freeze(struct app *a) {
     if (!a->hw || a->freeze_until_ms) return;
     hw_suspend(a);
     a->hw_waiting = 0;
     a->freeze_until_ms = now_ms() + ALTR_DISCONNECT_FREEZE_MS;
-    fprintf(stderr, "altscreen_render: session over; last picture kept %u ms while the cockpit "
-            "returns to the stock map\n", ALTR_DISCONNECT_FREEZE_MS);
+    fprintf(stderr,
+            "altscreen_render: session over; last picture kept %u ms while the cockpit "
+            "returns to the stock map\n",
+            ALTR_DISCONNECT_FREEZE_MS);
 }
 
 /* End a disconnect freeze: now (another phone type connected) or once the hold is over
  * with no new stream from the same source (idle, or a tee connection that carries
  * nothing yet: both hooks listen the whole time their process lives). A new stream from
  * the same source resumes the suspended decoder on this window instead (main loop). */
-static void hw_unfreeze(struct app *a, int force)
-{
+static void hw_unfreeze(struct app *a, int force) {
     if (!a->freeze_until_ms) return;
     if (!force && now_ms() < a->freeze_until_ms) return;
     hw_close(a);
@@ -741,8 +774,7 @@ static void hw_unfreeze(struct app *a, int force)
 /* Close the hardware session. A decoder stuck in Executing keeps our buffers:
  * switch hardware decode OFF and exit, so carplay_monitor.sh restarts a clean
  * renderer (software path) instead of this one hanging or reusing them. */
-static void hw_close(struct app *a)
-{
+static void hw_close(struct app *a) {
     int rc;
     if (!a->hw) return;
     /* hw_src, not src: a frozen decoder is closed after its connection is gone (a->src
@@ -754,7 +786,7 @@ static void hw_close(struct app *a)
         hw_switch_off(a->hw_src, 1);
         set_live(0);
         fprintf(stderr, "altscreen_render: stuck hardware decoder; HW decoder switched OFF, "
-                "exiting for a clean restart\n");
+                        "exiting for a clean restart\n");
         _exit(3);
     }
     hw_starts_clear(a->hw_src); /* started and stopped cleanly: not a failing start */
@@ -765,8 +797,7 @@ static void hw_close(struct app *a)
 
 /* Main-screen yield: close only the decoder, window 99 keeps the last picture.
  * Stuck is handled as in hw_close. */
-static void hw_suspend(struct app *a)
-{
+static void hw_suspend(struct app *a) {
     int rc;
     if (!a->hw) return;
     wd_arm(a->hw_src, "suspend", ALTR_WD_DESTROY_MS, 0);
@@ -776,25 +807,25 @@ static void hw_suspend(struct app *a)
         hw_switch_off(a->hw_src, 1);
         set_live(0);
         fprintf(stderr, "altscreen_render: stuck hardware decoder; HW decoder switched OFF, "
-                "exiting for a clean restart\n");
+                        "exiting for a clean restart\n");
         _exit(3);
     }
     hw_active_mark(0);          /* the video core is free for stock's decoder */
 }
 
 /* A decoder that failed but did not hang the video core: off for this boot only. */
-static void hw_give_up(struct app *a, const char *why)
-{
-    fprintf(stderr, "altscreen_render: %s hardware decode %s; back to software decode "
-            "(HW decoder switched OFF)\n", a->hw_src->name, why);
+static void hw_give_up(struct app *a, const char *why) {
+    fprintf(stderr,
+            "altscreen_render: %s hardware decode %s; back to software decode "
+            "(HW decoder switched OFF)\n",
+            a->hw_src->name, why);
     hw_switch_off(a->hw_src, 0);
     hw_close(a);
 }
 
 /* The software path draws with GLES on its own window 99; bring it back if the
  * hardware path had it. */
-static int ensure_gl(struct app *a)
-{
+static int ensure_gl(struct app *a) {
     if (a->have_gl) return 0;
     gl_shutdown(a);
     if (gl_init(a, a->disp_id) != 0) {
@@ -807,8 +838,7 @@ static int ensure_gl(struct app *a)
 #endif
 
 /* Defaults for the two tee sources. */
-static void sources_init(struct source *src, int *nsrc, int surface_w, int surface_h)
-{
+static void sources_init(struct source *src, int *nsrc, int surface_w, int surface_h) {
     int sw, sh;
     *nsrc = 0;
 
@@ -832,8 +862,10 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
     sw = env_i("ALTR_AA_STREAM_WIDTH", 1920);
     sh = env_i("ALTR_AA_STREAM_HEIGHT", 1080);
     if (sw < surface_w || sh < surface_h) {
-        fprintf(stderr, "altscreen_render: Android Auto stream %dx%d smaller than the %dx%d window; "
-                "Android Auto tee off\n", sw, sh, surface_w, surface_h);
+        fprintf(stderr,
+                "altscreen_render: Android Auto stream %dx%d smaller than the %dx%d window; "
+                "Android Auto tee off\n",
+                sw, sh, surface_w, surface_h);
         return;
     }
     src[*nsrc].name = "android-auto";
@@ -866,8 +898,7 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
     (*nsrc)++;
 }
 
-int main(void)
-{
+int main(void) {
     struct app a;
     struct source src[2];
     int nsrc, k;
@@ -885,8 +916,7 @@ int main(void)
      * 2026-10-09).  maneuver_render runs at 15 for the same reason.  Set it before
      * any thread exists so they all inherit it. */
     if (setprio(0, 15) < 0)
-        fprintf(stderr, "altscreen_render: setprio(15) failed: %s; running at default\n",
-                strerror(errno));
+        fprintf(stderr, "altscreen_render: setprio(15) failed: %s; running at default\n", strerror(errno));
     /* The FFmpeg build has NEON (software fallback, issue #44) and picks it from build
      * flags, not the CPU, on QNX. The MHI2Q Krait cores have NEON; a CPU whose startup
      * does not report it gets FFmpeg's plain ARM code instead of SIGILL. */
@@ -898,10 +928,10 @@ int main(void)
             av_force_cpu_flags(0);          /* every FFmpeg DSP table keeps its C functions */
         else if (!neon && (av_get_cpu_flags() & AV_CPU_FLAG_NEON))
             av_force_cpu_flags(av_get_cpu_flags() & ~AV_CPU_FLAG_NEON);
-        fprintf(stderr, "altscreen_render: CPU NEON %s; software decoder uses %s\n",
-                neon ? "yes" : "not reported",
-                noasm ? "plain C (altscreen_render.noasm)" :
-                (av_get_cpu_flags() & AV_CPU_FLAG_NEON) ? "NEON" : "ARM assembly without NEON");
+        fprintf(stderr, "altscreen_render: CPU NEON %s; software decoder uses %s\n", neon ? "yes" : "not reported",
+                noasm                                     ? "plain C (altscreen_render.noasm)"
+                : (av_get_cpu_flags() & AV_CPU_FLAG_NEON) ? "NEON"
+                                                          : "ARM assembly without NEON");
     }
 #endif
     a.tee_fd = -1;
@@ -909,16 +939,16 @@ int main(void)
     if (a.keyframe_gap_ms < 500u) a.keyframe_gap_ms = 500u;
 
     const char *host = env_s("ALTR_TEE_HOST", "127.0.0.1");
-    g_live_file   = env_s("ALTR_LIVE_FILE",   "/tmp/altscreen_render.live");
+    g_live_file = env_s("ALTR_LIVE_FILE", "/tmp/altscreen_render.live");
     g_status_file = env_s("ALTR_STATUS_FILE", "/tmp/altscreen_render.status");
     unlink(g_live_file); /* a predecessor crash must not pin ctx 81/82 */
     a.surface_w = env_i("ALTR_WIDTH", 1440);
     a.surface_h = env_i("ALTR_HEIGHT", 540);
     sources_init(src, &nsrc, a.surface_w, a.surface_h);
     for (k = 0; k < nsrc; k++)
-        fprintf(stderr, "altscreen_render: source %s port %d stream %dx%d view %dx%d at %d,%d\n",
-                src[k].name, src[k].port, src[k].view.stream_w, src[k].view.stream_h,
-                src[k].view.view_w, src[k].view.view_h, src[k].view.crop_x, src[k].view.crop_y);
+        fprintf(stderr, "altscreen_render: source %s port %d stream %dx%d view %dx%d at %d,%d\n", src[k].name,
+                src[k].port, src[k].view.stream_w, src[k].view.stream_h, src[k].view.view_w, src[k].view.view_h,
+                src[k].view.crop_x, src[k].view.crop_y);
 
 #ifdef PLATFORM_QNX
     a.dpy = EGL_NO_DISPLAY;
@@ -949,14 +979,15 @@ int main(void)
 #endif
 
     /* One software decoder per source: each keeps its own threading mode. */
-    altr_decoder_t *decs[2] = { NULL, NULL };
+    altr_decoder_t *decs[2] = {NULL, NULL};
     int dec_ok = 1;
     for (k = 0; k < nsrc; k++) {
         decs[k] = altr_decode_create_opts(on_frame, &a, src[k].sw_threads, src[k].sw_fast);
-        if (!decs[k]) dec_ok = 0;
+        if (!decs[k])
+            dec_ok = 0;
         else if (src[k].sw_threads > 1 || src[k].sw_fast)
-            fprintf(stderr, "altscreen_render: %s software decoder: %d frame thread(s)%s\n",
-                    src[k].name, src[k].sw_threads, src[k].sw_fast ? ", no deblocking" : "");
+            fprintf(stderr, "altscreen_render: %s software decoder: %d frame thread(s)%s\n", src[k].name,
+                    src[k].sw_threads, src[k].sw_fast ? ", no deblocking" : "");
     }
     if (!dec_ok) {
         for (k = 0; k < nsrc; k++) altr_decode_destroy(decs[k]);
@@ -999,8 +1030,7 @@ int main(void)
         /* A connection is not a new stream yet: the frozen picture of the same source stays
          * until that source sends bytes (then its decoder resumes on this window) or the
          * hold ends. Another phone type drops it at once. */
-        if (altr_freeze_on_connect(a.freeze_until_ms != 0, a.hw_src == s) == ALTR_FREEZE_CLOSE)
-            hw_unfreeze(&a, 1);
+        if (altr_freeze_on_connect(a.freeze_until_ms != 0, a.hw_src == s) == ALTR_FREEZE_CLOSE) hw_unfreeze(&a, 1);
 #endif
         a.src = s;
         a.last_shown_ms = 0;
@@ -1015,8 +1045,7 @@ int main(void)
         if (!hw_wanted(s)) {
             const char *why = access(s->hw_off_boot, F_OK) == 0 ? s->hw_off_boot : s->hw_off_marker;
             snprintf(g_hw_off_reason, sizeof(g_hw_off_reason), "%s", why);
-            fprintf(stderr, "altscreen_render: %s hardware decode OFF (%s present); software decode\n",
-                    s->name, why);
+            fprintf(stderr, "altscreen_render: %s hardware decode OFF (%s present); software decode\n", s->name, why);
         }
 #endif
         write_status("connected", a.last_w, a.last_h, a.frames);
@@ -1025,7 +1054,10 @@ int main(void)
          * on signal. */
         for (;;) {
             uint64_t now;
-            if (g_stop) { close(fd); goto done; }
+            if (g_stop) {
+                close(fd);
+                goto done;
+            }
             omx_probe_poll(a.surface_w, a.surface_h);
 #ifdef PLATFORM_QNX
             /* Frozen picture, and the hold ended before this source sent a new stream. */
@@ -1035,8 +1067,10 @@ int main(void)
                 /* Stock is about to start or stop its main-screen decoder (the
                  * hook waits for us): free the video core now. The cockpit keeps
                  * the last picture until the main screen is quiet. */
-                fprintf(stderr, "altscreen_render: main screen video changing; %s hardware decoder "
-                        "suspended, last picture kept\n", s->name);
+                fprintf(stderr,
+                        "altscreen_render: main screen video changing; %s hardware decoder "
+                        "suspended, last picture kept\n",
+                        s->name);
                 hw_suspend(&a);
                 a.hw_waiting = 1;
                 dropped = 1;                        /* mid-stream: resume only after a reconnect */
@@ -1046,8 +1080,10 @@ int main(void)
                 if (dropped && !hw_yield_until(0)) {
                     /* The decoder needs SPS/PPS + IDR again: the tee replays from
                      * the last key frame on a new connection. */
-                    fprintf(stderr, "altscreen_render: main screen quiet; reconnecting %s for a "
-                            "key frame\n", s->name);
+                    fprintf(stderr,
+                            "altscreen_render: main screen quiet; reconnecting %s for a "
+                            "key frame\n",
+                            s->name);
                     upgrade = 1;
                     a.live_hold_until_ms = now_ms() + ALTR_UPGRADE_LIVE_HOLD_MS;
                     break;
@@ -1056,16 +1092,21 @@ int main(void)
             if (a.hw_deferred && now_ms() >= a.hw_upgrade_at_ms) {
                 /* The tee replays from the last keyframe, so the reconnect costs
                  * one picture; .live is kept so the cockpit does not switch away. */
-                fprintf(stderr, "altscreen_render: hardware wait over; reconnecting %s for "
-                        "hardware decode\n", s->name);
+                fprintf(stderr,
+                        "altscreen_render: hardware wait over; reconnecting %s for "
+                        "hardware decode\n",
+                        s->name);
                 upgrade = 1;
                 a.live_hold_until_ms = now_ms() + ALTR_UPGRADE_LIVE_HOLD_MS;
                 break;
             }
 #endif
-            fd_set rd; struct timeval tv;
-            FD_ZERO(&rd); FD_SET(fd, &rd);
-            tv.tv_sec = 0; tv.tv_usec = 200000;
+            fd_set rd;
+            struct timeval tv;
+            FD_ZERO(&rd);
+            FD_SET(fd, &rd);
+            tv.tv_sec = 0;
+            tv.tv_usec = 200000;
 #ifdef PLATFORM_QNX
             if (a.hw && !a.hw_waiting) tv.tv_usec = 40000;   /* see a yield quickly: the hook is waiting */
 #endif
@@ -1080,16 +1121,24 @@ int main(void)
                      * resume its suspended decoder on window 99 instead of closing it, so the
                      * cockpit goes from the old picture straight to the new one. The stream
                      * starts with SPS/PPS and an IDR (hook priming / tee replay). */
-                    fprintf(stderr, "altscreen_render: new %s stream; decoder resumes on the "
-                            "frozen window\n", s->name);
+                    fprintf(stderr,
+                            "altscreen_render: new %s stream; decoder resumes on the "
+                            "frozen window\n",
+                            s->name);
                     a.freeze_until_ms = 0;
                     a.hw_waiting = 1;
                 }
                 if (a.hw_waiting) {
                     uint64_t until;
                     /* Once anything was dropped only a reconnect brings a key frame. */
-                    if (dropped || hw_yield_until(0)) { dropped = 1; continue; }
-                    if (hw_yield_claim(&until) != 0) { dropped = 1; continue; }
+                    if (dropped || hw_yield_until(0)) {
+                        dropped = 1;
+                        continue;
+                    }
+                    if (hw_yield_claim(&until) != 0) {
+                        dropped = 1;
+                        continue;
+                    }
                     a.hw_waiting = 0;
                     if (a.hw) {
                         int stuck = 0;
@@ -1101,7 +1150,7 @@ int main(void)
                                 hw_switch_off(s, 1);
                                 set_live(0);
                                 fprintf(stderr, "altscreen_render: video hardware not answering; "
-                                        "HW decoder switched OFF, exiting for a clean restart\n");
+                                                "HW decoder switched OFF, exiting for a clean restart\n");
                                 _exit(3);
                             }
                             hw_give_up(&a, "resume failed");
@@ -1128,7 +1177,8 @@ int main(void)
                          * ~100 s without trouble. The main-screen yield below now
                          * keeps it apart from gal's decoder; this wait remains for
                          * units that still freeze. */
-                        fprintf(stderr, "altscreen_render: uptime %llu s < %llu s: %s on software "
+                        fprintf(stderr,
+                                "altscreen_render: uptime %llu s < %llu s: %s on software "
                                 "decode until the video hardware has settled\n",
                                 (unsigned long long)(now_ms() / 1000u),
                                 (unsigned long long)(a.hw_min_uptime_ms / 1000u), s->name);
@@ -1137,9 +1187,10 @@ int main(void)
                     } else if (hw_yield_claim(&hw_defer_until) != 0) {
                         /* The main screen video changed moments ago: wait for the video
                          * core instead of a software start and a later swap. */
-                        fprintf(stderr, "altscreen_render: main screen video changed; %s waits %llu ms "
-                                "for the video core\n", s->name,
-                                (unsigned long long)(hw_defer_until - now_ms()));
+                        fprintf(stderr,
+                                "altscreen_render: main screen video changed; %s waits %llu ms "
+                                "for the video core\n",
+                                s->name, (unsigned long long)(hw_defer_until - now_ms()));
                         a.hw_waiting = 1;
                         dropped = 1;
                         continue;
@@ -1171,7 +1222,7 @@ int main(void)
                                 hw_switch_off(s, 1);
                                 set_live(0);
                                 fprintf(stderr, "altscreen_render: video hardware not answering; "
-                                        "exiting for a clean restart\n");
+                                                "exiting for a clean restart\n");
                                 _exit(3);
                             }
                             hw_give_up(&a, "setup failed");
@@ -1206,7 +1257,8 @@ int main(void)
                         if (a.hw_frames_seen == 0) hw_starts_clear(s);   /* decoder works */
                         a.frames += hf - a.hw_frames_seen;
                         a.hw_frames_seen = hf;
-                        a.last_w = s->view.view_w; a.last_h = s->view.view_h;
+                        a.last_w = s->view.view_w;
+                        a.last_h = s->view.view_h;
                         a.last_frame_ms = a.last_shown_ms = now_ms();
                         set_live(1);
                         if (a.frames <= 2 || (a.frames % 120) == 0)
@@ -1235,12 +1287,13 @@ int main(void)
             now = now_ms();
 #ifdef PLATFORM_QNX
             if (a.live_hold_until_ms) {
-                if (!a.last_shown_ms && now < a.live_hold_until_ms) set_live(1);
-                else a.live_hold_until_ms = 0;     /* first picture shown, or hold over */
+                if (!a.last_shown_ms && now < a.live_hold_until_ms)
+                    set_live(1);
+                else
+                    a.live_hold_until_ms = 0;     /* first picture shown, or hold over */
             }
 #endif
-            if (a.last_shown_ms && (s->live_timeout_ms <= 0 ||
-                                    (now - a.last_shown_ms) <= (uint64_t)s->live_timeout_ms))
+            if (a.last_shown_ms && (s->live_timeout_ms <= 0 || (now - a.last_shown_ms) <= (uint64_t)s->live_timeout_ms))
                 set_live(1);
             else if (a.last_shown_ms)
                 set_live(0);
@@ -1269,8 +1322,7 @@ int main(void)
         if (!upgrade) set_live(0);
         a.last_shown_ms = 0;
         write_status("tee_closed", a.last_w, a.last_h, a.frames);
-        fprintf(stderr, "altscreen_render: %s tee closed; frames so far=%llu\n",
-                s->name, (unsigned long long)a.frames);
+        fprintf(stderr, "altscreen_render: %s tee closed; frames so far=%llu\n", s->name, (unsigned long long)a.frames);
         a.src = NULL;
         g_source_name = "none";
     }

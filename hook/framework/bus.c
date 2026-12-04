@@ -40,11 +40,11 @@ DEFINE_LOG_MODULE(BUS);
 /* ============================================================
  * Configuration
  * ============================================================ */
-#define SEND_QUEUE_CAPACITY   256        /* must be a power of two */
+#define SEND_QUEUE_CAPACITY  256        /* must be a power of two */
 #define BUS_SHUTDOWN_WAIT_MS 2500
 /* Directly indexed events and commands. The highest current command is
  * CMD_ALT_HIDDEN (0x0119); keep Java CarplayBus.MAX_TYPES in sync. */
-#define MAX_TYPES             0x0120
+#define MAX_TYPES            0x0120
 #if CMD_ALT_RGI >= MAX_TYPES || CMD_TEL >= MAX_TYPES || CMD_VEHICLE >= MAX_TYPES || CMD_ALT_HIDDEN >= MAX_TYPES
 #error a bus command is outside the bus dispatch table
 #endif
@@ -53,31 +53,31 @@ DEFINE_LOG_MODULE(BUS);
  * Internal frame
  * ============================================================ */
 typedef struct frame_s {
-    uint16_t  type;
-    uint8_t   flags;
-    uint32_t  seq;
-    uint32_t  len;
-    uint8_t*  payload;
+    uint16_t type;
+    uint8_t flags;
+    uint32_t seq;
+    uint32_t len;
+    uint8_t* payload;
 } frame_t;
 
 /* ============================================================
  * Per-type policy + sticky cache
  * ============================================================ */
 typedef struct {
-    bool          configured;
-    bool          sticky;
-    bus_policy_t  policy;
-    frame_t       last;          /* cached sticky frame (payload heap) */
-    bool          has_last;
+    bool configured;
+    bool sticky;
+    bus_policy_t policy;
+    frame_t last;          /* cached sticky frame (payload heap) */
+    bool has_last;
     bus_handler_t handler;
-    void*         handler_ctx;
+    void* handler_ctx;
 } type_slot_t;
 
 /* Indexed directly by type.  slot_for() returns NULL for out-of-range
  * types; callers must tolerate that (they log + skip).  Direct indexing
  * avoids silent collisions that would corrupt sticky cache / handler
  * dispatch for different event/command types. */
-static type_slot_t  g_types[MAX_TYPES];
+static type_slot_t g_types[MAX_TYPES];
 
 /* ============================================================
  * Send queue (fixed ring, protected by g_lock)
@@ -87,10 +87,10 @@ static type_slot_t  g_types[MAX_TYPES];
  * but the MU1316/QNX logs show the hook disappearing at the first 1 Hz
  * heartbeat publish, exactly when that queue is first exercised.
  * ============================================================ */
-static frame_t     g_ring[SEND_QUEUE_CAPACITY];
-static int         g_ring_head = 0;      /* next read  */
-static int         g_ring_tail = 0;      /* next write */
-static int         g_ring_count = 0;
+static frame_t g_ring[SEND_QUEUE_CAPACITY];
+static int g_ring_head = 0;      /* next read  */
+static int g_ring_tail = 0;      /* next write */
+static int g_ring_count = 0;
 
 /* ============================================================
  * Global state
@@ -105,43 +105,43 @@ static int         g_ring_count = 0;
  *                 more invocations of that handler are running, so
  *                 they can safely free the ctx they passed to bus_on.
  * ============================================================ */
-static pthread_mutex_t  g_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t   g_cond = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static pthread_rwlock_t g_htable_rw = PTHREAD_RWLOCK_INITIALIZER;
 /* Serialises frames AND closing/replacing their socket.  When both locks
  * are needed, acquire g_sock_write before g_lock.  A writer rechecks the
  * connection generation under these locks before using a captured fd. */
-static pthread_mutex_t  g_sock_write = PTHREAD_MUTEX_INITIALIZER;
-static pthread_t       g_connector_tid;
-static pthread_t       g_writer_tid;
-static pthread_t       g_timer_tid;
+static pthread_mutex_t g_sock_write = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t g_connector_tid;
+static pthread_t g_writer_tid;
+static pthread_t g_timer_tid;
 /* Thread-state flags written from one thread (the thread itself on exit)
  * and read from others without lock — must be volatile so reads aren't
  * cached in registers. */
-static volatile bool   g_connector_up = false;
-static volatile bool   g_writer_up = false;
-static volatile bool   g_timer_up = false;
-static volatile bool   g_shutdown = false;
+static volatile bool g_connector_up = false;
+static volatile bool g_writer_up = false;
+static volatile bool g_timer_up = false;
+static volatile bool g_shutdown = false;
 /* Threads are JOINABLE (not detached) so bus_shutdown() can wait for them to
  * actually leave hook code before we free shared state / the .so is unloaded.
  * These record which were successfully created (join only those). */
-static bool            g_connector_created = false;
-static bool            g_writer_created = false;
-static bool            g_timer_created = false;
+static bool g_connector_created = false;
+static bool g_writer_created = false;
+static bool g_timer_created = false;
 
 /* g_listen_fd removed - hook is now TCP client, no listening socket. */
-static int             g_client_fd = -1;    /* protected by g_lock */
+static int g_client_fd = -1;    /* protected by g_lock */
 /* PID that ran bus_init().  dio_manager fork()s helper processes: a fork INHERITS g_client_fd
  * + the thread-state flags but NOT the threads.  When such a fork exits, its __destructor runs
  * bus_shutdown() → shutdown(g_client_fd, SHUT_RDWR) which, unlike close(), tears down the SHARED
  * socket and kills the REAL dio_manager's bus (→ RGI/cover-art churn we chased).  bus_shutdown()
  * is a no-op unless getpid()==g_bus_owner_pid, so only the owning process ever tears the bus down. */
-static volatile int    g_bus_owner_pid = 0;
+static volatile int g_bus_owner_pid = 0;
 /* Bumped for every new connection; checked before a queued writer uses its fd.
  * The connector owns close(). Other threads only shutdown/retire the socket,
  * leaving its descriptor allocated until the connector has finished reading. */
-static uint32_t        g_client_gen = 0;
-static uint32_t        g_tx_seq = 1;
+static uint32_t g_client_gen = 0;
+static uint32_t g_tx_seq = 1;
 
 /* ============================================================
  * Small helpers
@@ -179,8 +179,12 @@ static hook_result_t frame_dup(frame_t* dst, const frame_t* src) {
 /* ============================================================
  * Queue ops — must hold g_lock
  * ============================================================ */
-static bool q_is_full(void) { return g_ring_count == SEND_QUEUE_CAPACITY; }
-static bool q_is_empty(void) { return g_ring_count == 0; }
+static bool q_is_full(void) {
+    return g_ring_count == SEND_QUEUE_CAPACITY;
+}
+static bool q_is_empty(void) {
+    return g_ring_count == 0;
+}
 
 static hook_result_t q_enqueue_nolock(const frame_t* f) {
     if (q_is_full()) return HOOK_ERR_BUSY;
@@ -254,13 +258,13 @@ static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
     }
     int rc = 0;
     if (write_all(fd, hdr, sizeof(hdr)) != 0) {
-        LOG_WARN(LOG_MODULE, "send header failed fd=%d type=0x%04x len=%u err=%s",
-                 fd, f->type, f->len, strerror(errno));
+        LOG_WARN(LOG_MODULE, "send header failed fd=%d type=0x%04x len=%u err=%s", fd, f->type, f->len,
+                 strerror(errno));
         rc = -1;
     } else if (f->len > 0 && f->payload) {
         if (write_all(fd, f->payload, f->len) != 0) {
-            LOG_WARN(LOG_MODULE, "send payload failed fd=%d type=0x%04x len=%u err=%s",
-                     fd, f->type, f->len, strerror(errno));
+            LOG_WARN(LOG_MODULE, "send payload failed fd=%d type=0x%04x len=%u err=%s", fd, f->type, f->len,
+                     strerror(errno));
             rc = -1;
         }
     }
@@ -335,8 +339,7 @@ bool bus_is_connected(void) {
  * needs frame_dup heap allocation).  The ring enqueue is under g_lock
  * by design for MU1316/QNX reliability.
  * ============================================================ */
-hook_result_t bus_send(uint16_t type, uint8_t flags,
-                       const uint8_t* payload, uint32_t len) {
+hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t* payload, uint32_t len) {
     if (len > BUS_MAX_PAYLOAD) return HOOK_ERR_PARAM;
     if (len && !payload) return HOOK_ERR_PARAM;
     if (!slot_for(type)) {
@@ -396,9 +399,7 @@ hook_result_t bus_send(uint16_t type, uint8_t flags,
 
     if (f.payload) free(f.payload);
 
-    if (enq != HOOK_OK) {
-        LOG_WARN(LOG_MODULE, "send queue full, dropped type=0x%04x", type);
-    }
+    if (enq != HOOK_OK) { LOG_WARN(LOG_MODULE, "send queue full, dropped type=0x%04x", type); }
     return enq;
 }
 
@@ -410,17 +411,18 @@ hook_result_t bus_send(uint16_t type, uint8_t flags,
  * callbacks is not blocked by slow network I/O here.
  * ============================================================ */
 static int send_sync_snapshot(int fd, uint32_t gen, bool published) {
-    frame_t  begin = { EVT_SYNC_BEGIN, 0, 0, 0, NULL };
-    frame_t  end   = { EVT_SYNC_END,   0, 0, 0, NULL };
+    frame_t begin = {EVT_SYNC_BEGIN, 0, 0, 0, NULL};
+    frame_t end = {EVT_SYNC_END, 0, 0, 0, NULL};
     frame_t* snapshot = NULL;
-    int      snapshot_count = 0;
-    int      i;
+    int snapshot_count = 0;
+    int i;
 
     pthread_mutex_lock(&g_lock);
     begin.seq = g_tx_seq++;
 
     /* Count first, then allocate & copy. */
-    for (i = 0; i < MAX_TYPES; i++) if (g_types[i].has_last) snapshot_count++;
+    for (i = 0; i < MAX_TYPES; i++)
+        if (g_types[i].has_last) snapshot_count++;
     if (snapshot_count > 0) {
         snapshot = (frame_t*)calloc((size_t)snapshot_count, sizeof(frame_t));
         if (snapshot) {
@@ -466,25 +468,27 @@ static void* writer_main(void* arg) {
         uint32_t gen;
 
         pthread_mutex_lock(&g_lock);
-        while (!g_shutdown && (q_is_empty() || g_client_fd < 0)) {
-            pthread_cond_wait(&g_cond, &g_lock);
+        while (!g_shutdown && (q_is_empty() || g_client_fd < 0)) { pthread_cond_wait(&g_cond, &g_lock); }
+        if (g_shutdown) {
+            pthread_mutex_unlock(&g_lock);
+            break;
         }
-        if (g_shutdown) { pthread_mutex_unlock(&g_lock); break; }
-        if (!q_dequeue_nolock(&f)) { pthread_mutex_unlock(&g_lock); continue; }
+        if (!q_dequeue_nolock(&f)) {
+            pthread_mutex_unlock(&g_lock);
+            continue;
+        }
         /* Send on the ORIGINAL socket fd — do NOT dup() it.  On QNX 6.5 io-pkt, send() on a
          * dup'd socket fd returns ENOSYS ("Function not implemented"), which silently kills the
          * whole bus (RGD + coverart never reach Java).  The reference impl sends on g_client_fd
          * directly. send_frame rechecks (fd,gen) while excluding close/replacement
          * so a delayed writer cannot send into a reused descriptor. */
-        fd  = g_client_fd;
+        fd = g_client_fd;
         gen = g_client_gen;
         pthread_mutex_unlock(&g_lock);
 
         if (fd >= 0) {
             int rc = send_frame(fd, gen, true, &f);
-            if (rc != 0) {
-                LOG_WARN(LOG_MODULE, "send failed fd=%d type=0x%04x err=%s", fd, f.type, strerror(errno));
-            }
+            if (rc != 0) { LOG_WARN(LOG_MODULE, "send failed fd=%d type=0x%04x err=%s", fd, f.type, strerror(errno)); }
         }
 
         frame_dispose(&f);
@@ -510,7 +514,7 @@ static int try_connect_once(void) {
      * select() in server) cannot pin the iAP2 dispatch thread inside
      * send().  send() returns -1/EWOULDBLOCK after the timeout; the
      * writer thread drops the message and we close+reconnect. */
-    struct timeval tv = { .tv_sec = 0, .tv_usec = 500 * 1000 };
+    struct timeval tv = {.tv_sec = 0, .tv_usec = 500 * 1000};
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_in addr;
@@ -555,9 +559,9 @@ static int read_frame(int fd, uint32_t gen) {
         LOG_WARN(LOG_MODULE, "inbound bad magic - desync, dropping link");
         return -1;                             /* can't resync a stream → reconnect */
     }
-    uint16_t type  = read_be16(hdr + 8);
-    uint8_t  flags = hdr[10];
-    uint32_t len   = read_be32(hdr + 12);
+    uint16_t type = read_be16(hdr + 8);
+    uint8_t flags = hdr[10];
+    uint32_t len = read_be32(hdr + 12);
     if (len > BUS_MAX_PAYLOAD) {
         LOG_WARN(LOG_MODULE, "inbound len=%u > max - dropping link", len);
         return -1;
@@ -567,7 +571,10 @@ static int read_frame(int fd, uint32_t gen) {
     if (len > 0) {
         payload = (uint8_t*)malloc(len);
         if (!payload) return -1;               /* can't stay framed → reconnect */
-        if (read_all(fd, payload, len) != 0) { free(payload); return -1; }
+        if (read_all(fd, payload, len) != 0) {
+            free(payload);
+            return -1;
+        }
     }
 
     /* Listener catch-up.  Java starts before dio_manager, but on a connected-
@@ -635,8 +642,7 @@ static void* connector_main(void* arg) {
         while (!g_shutdown && fd < 0) {
             fd = try_connect_once();
             if (fd < 0) {
-                LOG_DEBUG(LOG_MODULE, "connect failed (%s), retrying in %d ms",
-                          strerror(errno), backoff_ms);
+                LOG_DEBUG(LOG_MODULE, "connect failed (%s), retrying in %d ms", strerror(errno), backoff_ms);
                 usleep(backoff_ms * 1000);
                 if (backoff_ms < 2000) backoff_ms *= 2;
             }
@@ -709,15 +715,11 @@ static void* connector_main(void* arg) {
             /* Blocking read+dispatch of inbound frames (bidirectional bus).
              * Wakes on a frame, on EOF (Java gone), or on error (writer thread
              * dropped this fd) → reconnect. */
-            if (read_frame(fd, gen) != 0) {
-                break;
-            }
+            if (read_frame(fd, gen) != 0) { break; }
         }
         release_connection(fd, gen);
 
-        if (!g_shutdown) {
-            LOG_INFO(LOG_MODULE, "disconnect detected; will reconnect");
-        }
+        if (!g_shutdown) { LOG_INFO(LOG_MODULE, "disconnect detected; will reconnect"); }
     }
 
     g_connector_up = false;
@@ -749,7 +751,6 @@ static void* timer_main(void* arg) {
          * thread; expected to be cheap (no blocking I/O). */
         bus_tick_cb_t cb = g_tick_cb;
         if (cb) cb();
-
     }
     g_timer_up = false;
     LOG_INFO(LOG_MODULE, "timer thread exiting");
@@ -783,42 +784,38 @@ static void bus_crash_handler(int sig) {
     size_t n;
     int savedErrno = errno;
     switch (sig) {
-        case SIGSEGV: msg = "[hook] FATAL SIGSEGV in dio_manager"; break;
-        case SIGBUS:  msg = "[hook] FATAL SIGBUS in dio_manager";  break;
-        case SIGILL:  msg = "[hook] FATAL SIGILL in dio_manager";  break;
-        case SIGFPE:  msg = "[hook] FATAL SIGFPE in dio_manager";  break;
-        case SIGABRT: msg = "[hook] FATAL SIGABRT in dio_manager"; break;
-        default:      msg = "[hook] FATAL signal in dio_manager";  break;
+    case SIGSEGV: msg = "[hook] FATAL SIGSEGV in dio_manager"; break;
+    case SIGBUS: msg = "[hook] FATAL SIGBUS in dio_manager"; break;
+    case SIGILL: msg = "[hook] FATAL SIGILL in dio_manager"; break;
+    case SIGFPE: msg = "[hook] FATAL SIGFPE in dio_manager"; break;
+    case SIGABRT: msg = "[hook] FATAL SIGABRT in dio_manager"; break;
+    default: msg = "[hook] FATAL signal in dio_manager"; break;
     }
     n = spa_signal_format_note(line, sizeof(line), msg);
     if (n != 0) {
-        if (write(STDERR_FILENO, line, n) < 0) { /* nothing more a signal handler can do */ }
+        if (write(STDERR_FILENO, line, n) < 0) { /* nothing more a signal handler can do */
+        }
         (void)spa_signal_append_note(BUS_CRASH_NOTE_PATH, line, n);
     }
     errno = savedErrno;
     spa_signal_guard_chain(&g_signal_guard, sig);
 }
 
-static int bus_install_signal_policy(void)
-{
-    static const int fatalSignals[] = {
-        SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE
-    };
+static int bus_install_signal_policy(void) {
+    static const int fatalSignals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE};
     struct sigaction action;
     unsigned i;
 
     memset(&action, 0, sizeof(action));
     action.sa_handler = SIG_IGN;
     sigemptyset(&action.sa_mask);
-    if (spa_signal_guard_install(&g_signal_guard, SIGPIPE, &action) != 0)
-        return -1;
+    if (spa_signal_guard_install(&g_signal_guard, SIGPIPE, &action) != 0) return -1;
 
     memset(&action, 0, sizeof(action));
     action.sa_handler = bus_crash_handler;
     sigemptyset(&action.sa_mask);
     for (i = 0; i < sizeof(fatalSignals) / sizeof(fatalSignals[0]); ++i) {
-        if (spa_signal_guard_install(&g_signal_guard, fatalSignals[i],
-                                     &action) != 0) {
+        if (spa_signal_guard_install(&g_signal_guard, fatalSignals[i], &action) != 0) {
             spa_signal_guard_restore(&g_signal_guard);
             return -1;
         }
@@ -909,9 +906,7 @@ void bus_shutdown(void) {
     /* Fork-safety: a dio_manager fork() inherits g_client_fd + the flags but not the threads.
      * Its __destructor calls us on exit — and shutdown(g_client_fd) would kill the OWNER's shared
      * socket.  Skip entirely unless we are the process that ran bus_init(). */
-    if (g_bus_owner_pid != 0 && (int)getpid() != g_bus_owner_pid) {
-        return;
-    }
+    if (g_bus_owner_pid != 0 && (int)getpid() != g_bus_owner_pid) { return; }
 
     g_shutdown = true;
 
@@ -923,10 +918,8 @@ void bus_shutdown(void) {
      * terminal flag first, exactly like the stream-111 reaper.  Never enter an
      * unbounded join from an ELF destructor: a wedged socket/stock callback
      * must not keep dio_manager alive until SI's 60 s watchdog fires. */
-    while (waited_ms < BUS_SHUTDOWN_WAIT_MS &&
-           ((g_connector_created && g_connector_up) ||
-            (g_writer_created && g_writer_up) ||
-            (g_timer_created && g_timer_up))) {
+    while (waited_ms < BUS_SHUTDOWN_WAIT_MS && ((g_connector_created && g_connector_up) ||
+                                                (g_writer_created && g_writer_up) || (g_timer_created && g_timer_up))) {
         usleep(10 * 1000);
         waited_ms += 10;
     }
@@ -949,12 +942,8 @@ void bus_shutdown(void) {
         /* Process-exit path: keep all queue/cache storage intact for any thread
          * still returning from a system/stock call.  The kernel will reclaim
          * it moments later; freeing it here would trade a watchdog hang for UAF. */
-        LOG_WARN(LOG_MODULE,
-                 "bus shutdown deferred after %d ms connector=%d writer=%d timer=%d",
-                 BUS_SHUTDOWN_WAIT_MS,
-                 g_connector_created ? 1 : 0,
-                 g_writer_created ? 1 : 0,
-                 g_timer_created ? 1 : 0);
+        LOG_WARN(LOG_MODULE, "bus shutdown deferred after %d ms connector=%d writer=%d timer=%d", BUS_SHUTDOWN_WAIT_MS,
+                 g_connector_created ? 1 : 0, g_writer_created ? 1 : 0, g_timer_created ? 1 : 0);
         return;
     }
 
@@ -981,8 +970,7 @@ void bus_shutdown(void) {
 /* ============================================================
  * Text builder
  * ============================================================ */
-void bus_text_begin_with(bus_text_builder_t* b, const char* object_name,
-                         uint8_t* buf, uint32_t cap) {
+void bus_text_begin_with(bus_text_builder_t* b, const char* object_name, uint8_t* buf, uint32_t cap) {
     b->buf = buf;
     b->cap = cap;
     b->len = 0;
@@ -1013,7 +1001,10 @@ void bus_text_free(bus_text_builder_t* b) {
 
 static void bt_append(bus_text_builder_t* b, const char* s, size_t n) {
     if (b->overflow) return;
-    if (b->len + n > b->cap) { b->overflow = true; return; }
+    if (b->len + n > b->cap) {
+        b->overflow = true;
+        return;
+    }
     memcpy(b->buf + b->len, s, n);
     b->len += (uint32_t)n;
 }
@@ -1039,11 +1030,13 @@ static void bt_append_sanitized(bus_text_builder_t* b, const char* s) {
 
 static void bt_kv_begin(bus_text_builder_t* b, const char* key, char type_ch) {
     bt_append(b, key, strlen(key));
-    char sep[3] = { ':', type_ch, ':' };
+    char sep[3] = {':', type_ch, ':'};
     bt_append(b, sep, 3);
 }
 
-static void bt_nl(bus_text_builder_t* b) { bt_append(b, "\n", 1); }
+static void bt_nl(bus_text_builder_t* b) {
+    bt_append(b, "\n", 1);
+}
 
 void bus_text_str(bus_text_builder_t* b, const char* key, const char* value) {
     if (!b || !key) return;
@@ -1080,8 +1073,7 @@ void bus_text_bool(bus_text_builder_t* b, const char* key, bool value) {
     bt_nl(b);
 }
 
-void bus_text_fmt(bus_text_builder_t* b, const char* key, char type,
-                  const char* fmt, ...) {
+void bus_text_fmt(bus_text_builder_t* b, const char* key, char type, const char* fmt, ...) {
     if (!b || !key || !fmt) return;
     char scratch[512];
     va_list ap;

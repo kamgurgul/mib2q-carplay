@@ -18,9 +18,9 @@
 
 DEFINE_LOG_MODULE(HOOK);
 
-#define MAX_MODULES 16
-#define INJECT_QUEUE_CAPACITY 8
-#define INJECT_FRAME_CAPACITY 512
+#define MAX_MODULES             16
+#define INJECT_QUEUE_CAPACITY   8
+#define INJECT_FRAME_CAPACITY   512
 #define INJECT_SHUTDOWN_WAIT_MS 500
 /* True only for the main dio_manager process.  dio_manager exec()s helper processes that
  * inherit the LD_PRELOAD; each loads the hook and, on its first hooked call, would open its
@@ -78,12 +78,7 @@ static struct {
     int (*real_iap_addref)(void*);
     int (*real_iap_release)(void*);
     int (*real_iap_send_iap2)(void*, int, const void*, int);
-} g_fw = {
-    .initialized = false,
-    .shutting_down = false,
-    .bus_started = false,
-    .bus_disabled = false
-};
+} g_fw = {.initialized = false, .shutting_down = false, .bus_started = false, .bus_disabled = false};
 
 /* ICinemoIAP::SendIAP2 is a synchronous stock call with no timeout.  It must
  * never run on NmeTransport's thread, the 1 Hz bus timer, or an ELF destructor:
@@ -167,8 +162,7 @@ static void* inject_worker_main(void* arg) {
         int ret;
 
         pthread_mutex_lock(&g_inject_lock);
-        while (!g_inject_shutdown && g_inject_count == 0)
-            pthread_cond_wait(&g_inject_cond, &g_inject_lock);
+        while (!g_inject_shutdown && g_inject_count == 0) pthread_cond_wait(&g_inject_cond, &g_inject_lock);
         if (g_inject_shutdown) {
             pthread_mutex_unlock(&g_inject_lock);
             break;
@@ -182,13 +176,10 @@ static void* inject_worker_main(void* arg) {
          * phone generation is simply discarded after Identify/reconnect. */
         ensure_fw_lock_init();
         pthread_mutex_lock(&g_fw.lock);
-        if (!g_fw.shutting_down && g_fw.initialized &&
-            g_fw.ctx.inject.valid &&
-            g_fw.ctx.inject.generation == item.generation &&
-            g_fw.ctx.inject.link_session == item.link_session &&
-            g_fw.cinemo_iap && g_fw.cinemo_iap_owner_pid == (int)getpid() &&
-            g_fw.real_iap_send_iap2 && g_fw.real_iap_addref &&
-            g_fw.real_iap_release) {
+        if (!g_fw.shutting_down && g_fw.initialized && g_fw.ctx.inject.valid &&
+            g_fw.ctx.inject.generation == item.generation && g_fw.ctx.inject.link_session == item.link_session &&
+            g_fw.cinemo_iap && g_fw.cinemo_iap_owner_pid == (int)getpid() && g_fw.real_iap_send_iap2 &&
+            g_fw.real_iap_addref && g_fw.real_iap_release) {
             iap = g_fw.cinemo_iap;
             g_fw.real_iap_addref(iap);
             send_iap2 = g_fw.real_iap_send_iap2;
@@ -199,10 +190,8 @@ static void* inject_worker_main(void* arg) {
         if (!iap) {
             /* WARN: never expected in a live session (a lost StartListUpdates
              * or call command), so it must reach the log without carplay_verbose. */
-            LOG_WARN(LOG_MODULE,
-                     "Dropped stale semantic frame gen=%u session=%u len=%u",
-                     (unsigned)item.generation, (unsigned)item.link_session,
-                     (unsigned)item.len);
+            LOG_WARN(LOG_MODULE, "Dropped stale semantic frame gen=%u session=%u len=%u", (unsigned)item.generation,
+                     (unsigned)item.link_session, (unsigned)item.len);
             continue;
         }
 
@@ -210,12 +199,10 @@ static void* inject_worker_main(void* arg) {
         ret = send_iap2(iap, (int)item.link_session, item.frame, (int)item.len);
         release_iap(iap);
         if (ret != 0) {
-            LOG_WARN(LOG_MODULE,
-                     "Stock ICinemoIAP::SendIAP2 failed session=%u len=%u rc=%d",
+            LOG_WARN(LOG_MODULE, "Stock ICinemoIAP::SendIAP2 failed session=%u len=%u rc=%d",
                      (unsigned)item.link_session, (unsigned)item.len, ret);
         } else {
-            LOG_INFO(LOG_MODULE,
-                     "Injected semantic frame via stock SendIAP2 session=%u len=%u",
+            LOG_INFO(LOG_MODULE, "Injected semantic frame via stock SendIAP2 session=%u len=%u",
                      (unsigned)item.link_session, (unsigned)item.len);
         }
     }
@@ -228,8 +215,7 @@ static void* inject_worker_main(void* arg) {
     return NULL;
 }
 
-static hook_result_t inject_worker_enqueue(const uint8_t* frame, size_t frame_len,
-                                           uint8_t link_session,
+static hook_result_t inject_worker_enqueue(const uint8_t* frame, size_t frame_len, uint8_t link_session,
                                            uint32_t generation) {
     hook_result_t result = HOOK_OK;
 
@@ -282,8 +268,7 @@ static void inject_worker_shutdown(void) {
         tid = g_inject_tid;
         inject_deadline_after_ms(&deadline, INJECT_SHUTDOWN_WAIT_MS);
         while (!g_inject_exited && wait_rc != ETIMEDOUT)
-            wait_rc = pthread_cond_timedwait(&g_inject_cond, &g_inject_lock,
-                                             &deadline);
+            wait_rc = pthread_cond_timedwait(&g_inject_cond, &g_inject_lock, &deadline);
         exited = g_inject_exited;
         join_worker = exited;
         if (exited) g_inject_created = false;
@@ -293,29 +278,26 @@ static void inject_worker_shutdown(void) {
     if (join_worker) {
         pthread_join(tid, NULL);
     } else if (g_inject_created) {
-        LOG_WARN(LOG_MODULE,
-                 "iAP2 injection worker did not exit within %d ms; process-exit cleanup will reclaim it",
+        LOG_WARN(LOG_MODULE, "iAP2 injection worker did not exit within %d ms; process-exit cleanup will reclaim it",
                  INJECT_SHUTDOWN_WAIT_MS);
     }
 }
 
 static void resolve_functions(void) {
     if (!g_fw.real_decode)
-        g_fw.real_decode = (int(*)(void*, const uint8_t*, int))dlsym(RTLD_NEXT, "_ZN14NmeIAP2Message6DecodeEPKhi");
+        g_fw.real_decode = (int (*)(void*, const uint8_t*, int))dlsym(RTLD_NEXT, "_ZN14NmeIAP2Message6DecodeEPKhi");
     if (!g_fw.real_encode)
-        g_fw.real_encode = (int(*)(const void*, void*))dlsym(RTLD_NEXT, "_ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE");
+        g_fw.real_encode = (int (*)(const void*, void*))dlsym(RTLD_NEXT, "_ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE");
     if (!g_fw.real_transport_send)
-        g_fw.real_transport_send = (int(*)(void*, const uint8_t*, unsigned int, unsigned int*))dlsym(RTLD_NEXT, "_ZN12NmeTransport4SendEPKhjPj");
+        g_fw.real_transport_send = (int (*)(void*, const uint8_t*, unsigned int, unsigned int*))dlsym(
+            RTLD_NEXT, "_ZN12NmeTransport4SendEPKhjPj");
     if (!g_fw.real_transport_recv)
-        g_fw.real_transport_recv = (int(*)(void*, void*))dlsym(RTLD_NEXT, "_ZN12NmeTransport4RecvER8NmeArrayIhE");
-    if (!g_fw.real_cinemo_create_iap)
-        g_fw.real_cinemo_create_iap = (int(*)(void*))dlsym(RTLD_NEXT, "CinemoCreateIAP");
-    if (!g_fw.real_iap_addref)
-        g_fw.real_iap_addref = (int(*)(void*))dlsym(RTLD_NEXT, "ICinemoIAP_AddRef");
-    if (!g_fw.real_iap_release)
-        g_fw.real_iap_release = (int(*)(void*))dlsym(RTLD_NEXT, "ICinemoIAP_Release");
+        g_fw.real_transport_recv = (int (*)(void*, void*))dlsym(RTLD_NEXT, "_ZN12NmeTransport4RecvER8NmeArrayIhE");
+    if (!g_fw.real_cinemo_create_iap) g_fw.real_cinemo_create_iap = (int (*)(void*))dlsym(RTLD_NEXT, "CinemoCreateIAP");
+    if (!g_fw.real_iap_addref) g_fw.real_iap_addref = (int (*)(void*))dlsym(RTLD_NEXT, "ICinemoIAP_AddRef");
+    if (!g_fw.real_iap_release) g_fw.real_iap_release = (int (*)(void*))dlsym(RTLD_NEXT, "ICinemoIAP_Release");
     if (!g_fw.real_iap_send_iap2)
-        g_fw.real_iap_send_iap2 = (int(*)(void*, int, const void*, int))dlsym(RTLD_NEXT, "ICinemoIAP_SendIAP2");
+        g_fw.real_iap_send_iap2 = (int (*)(void*, int, const void*, int))dlsym(RTLD_NEXT, "ICinemoIAP_SendIAP2");
 }
 
 /* Raw link bytes from NmeTransport::Recv, to every module that asked for them.
@@ -325,29 +307,25 @@ static void resolve_functions(void) {
 static void notify_transport_recv(const uint8_t* data, unsigned int len) {
     for (int i = 0; i < g_fw.module_count; i++) {
         hook_module_t* mod = &g_fw.modules[i];
-        if (mod->active && mod->def.on_transport_recv)
-            mod->def.on_transport_recv(data, len);
+        if (mod->active && mod->def.on_transport_recv) mod->def.on_transport_recv(data, len);
     }
 }
 
 static void notify_transport_recv_reset(void) {
     for (int i = 0; i < g_fw.module_count; i++) {
         hook_module_t* mod = &g_fw.modules[i];
-        if (mod->active && mod->def.on_transport_recv_reset)
-            mod->def.on_transport_recv_reset();
+        if (mod->active && mod->def.on_transport_recv_reset) mod->def.on_transport_recv_reset();
     }
 }
 
 static bool is_known_52xx_msg(uint16_t msgid) {
     switch (msgid) {
-        case IAP2_MSG_ROUTE_GUIDANCE_START:
-        case IAP2_MSG_ROUTE_GUIDANCE_UPDATE:
-        case IAP2_MSG_ROUTE_GUIDANCE_MANEUVER:
-        case IAP2_MSG_ROUTE_GUIDANCE_STOP:
-        case IAP2_MSG_ROUTE_GUIDANCE_LANE:
-            return true;
-        default:
-            return false;
+    case IAP2_MSG_ROUTE_GUIDANCE_START:
+    case IAP2_MSG_ROUTE_GUIDANCE_UPDATE:
+    case IAP2_MSG_ROUTE_GUIDANCE_MANEUVER:
+    case IAP2_MSG_ROUTE_GUIDANCE_STOP:
+    case IAP2_MSG_ROUTE_GUIDANCE_LANE: return true;
+    default: return false;
     }
 }
 
@@ -364,21 +342,18 @@ static void log_unknown_52xx_msg(const uint8_t* buf, size_t len, uint16_t msgid,
 /* Capture only the active iAP2 link-session id.  We intentionally do NOT copy
  * the FF5A prefix: its seq/ack belong to the stock link state machine and may
  * already be stale by the time the bus heartbeat emits 0x5200. */
-static void store_injection_context(const uint8_t* buf, size_t len,
-                                    size_t frame_offset) {
+static void store_injection_context(const uint8_t* buf, size_t len, size_t frame_offset) {
     injection_ctx_t* inj = &g_fw.ctx.inject;
     iap2_link_header_t hdr;
     bool have_link = false;
 
-    if (buf && frame_offset >= 9 && frame_offset <= len)
-        have_link = iap2_parse_link_header(buf, frame_offset, &hdr);
+    if (buf && frame_offset >= 9 && frame_offset <= len) have_link = iap2_parse_link_header(buf, frame_offset, &hdr);
 
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
     if (have_link) {
         inject_note_link(inj, hdr.session);
-        inj->valid = (g_fw.cinemo_iap != NULL &&
-                      g_fw.cinemo_iap_owner_pid == (int)getpid());
+        inj->valid = (g_fw.cinemo_iap != NULL && g_fw.cinemo_iap_owner_pid == (int)getpid());
     }
     pthread_mutex_unlock(&g_fw.lock);
 }
@@ -426,8 +401,8 @@ static bool module_wants_message(hook_module_t* mod, uint16_t msgid) {
 /* Per-call metadata: Encode and Decode can overlap or re-enter through a callback.
  * A shared direction/raw buffer let an outgoing frame corrupt an incoming parser.
  * Adapted from luka-dev MHI2Q-2026-10-29. */
-static bool dispatch_message(const iap2_frame_t* frame, msg_direction_t direction,
-                             const uint8_t* raw_buf, size_t raw_len) {
+static bool dispatch_message(const iap2_frame_t* frame, msg_direction_t direction, const uint8_t* raw_buf,
+                             size_t raw_len) {
     bool consumed = false;
     hook_context_t ctx = g_fw.ctx;
     ctx.direction = direction;
@@ -447,45 +422,42 @@ static bool dispatch_message(const iap2_frame_t* frame, msg_direction_t directio
 
 static void handle_state_messages(uint16_t msgid) {
     switch (msgid) {
-        case IAP2_MSG_IDENTIFY_START:
-            /* A new phone/session may reuse the same dio_manager process.
+    case IAP2_MSG_IDENTIFY_START:
+        /* A new phone/session may reuse the same dio_manager process.
              * Re-arm Identify patching and discard any request queued for the
              * previous iAP2 link before modules observe the boundary. */
-            g_fw.ctx.identify_patched = false;
-            g_fw.ctx.identify_accepted = false;
-            g_fw.ctx.auth_done = false;
-            g_fw.ctx.session_active = false;
-            g_fw.ctx.rgd_component_valid = false;
+        g_fw.ctx.identify_patched = false;
+        g_fw.ctx.identify_accepted = false;
+        g_fw.ctx.auth_done = false;
+        g_fw.ctx.session_active = false;
+        g_fw.ctx.rgd_component_valid = false;
 #if ENABLE_STATE_TRACE
-            g_fw.ctx.lifecycle_generation = state_trace_begin_generation();
+        g_fw.ctx.lifecycle_generation = state_trace_begin_generation();
 #endif
-            clear_injection_context();
-            /* New session boundary — let the transport-recv sink (cover art)
+        clear_injection_context();
+        /* New session boundary — let the transport-recv sink (cover art)
              * drop any half-reassembled stream from a prior session. */
-            notify_transport_recv_reset();
-            notify_state(HOOK_EVENT_IDENTIFY_START, NULL);
-            break;
-        case IAP2_MSG_IDENTIFY_ACCEPTED:
-            g_fw.ctx.identify_accepted = true;
-            LOG_INFO(LOG_MODULE, "Identify accepted (0x1D02)");
-            STATE_TRACE("IAP_IDENTIFY_ACCEPTED", "msg=0x1d02");
-            notify_state(HOOK_EVENT_IDENTIFY_OK, NULL);
-            break;
-        case IAP2_MSG_IDENTIFY_END:
-            STATE_TRACE("IAP_IDENTIFY_END", "msg=0x1d03 session_active=%d",
-                        g_fw.ctx.session_active ? 1 : 0);
-            if (!g_fw.ctx.session_active) {
-                notify_state(HOOK_EVENT_IDENTIFY_END, NULL);
-            }
-            break;
-        case IAP2_MSG_AUTH_COMPLETE:
-            g_fw.ctx.auth_done = true;
-            LOG_INFO(LOG_MODULE, "Auth complete (0xAA05)");
-            STATE_TRACE("IAP_AUTH_COMPLETE", "msg=0xaa05");
-            notify_state(HOOK_EVENT_AUTH_DONE, NULL);
-            break;
-        case IAP2_MSG_STOP_LOCATION:
-            /*
+        notify_transport_recv_reset();
+        notify_state(HOOK_EVENT_IDENTIFY_START, NULL);
+        break;
+    case IAP2_MSG_IDENTIFY_ACCEPTED:
+        g_fw.ctx.identify_accepted = true;
+        LOG_INFO(LOG_MODULE, "Identify accepted (0x1D02)");
+        STATE_TRACE("IAP_IDENTIFY_ACCEPTED", "msg=0x1d02");
+        notify_state(HOOK_EVENT_IDENTIFY_OK, NULL);
+        break;
+    case IAP2_MSG_IDENTIFY_END:
+        STATE_TRACE("IAP_IDENTIFY_END", "msg=0x1d03 session_active=%d", g_fw.ctx.session_active ? 1 : 0);
+        if (!g_fw.ctx.session_active) { notify_state(HOOK_EVENT_IDENTIFY_END, NULL); }
+        break;
+    case IAP2_MSG_AUTH_COMPLETE:
+        g_fw.ctx.auth_done = true;
+        LOG_INFO(LOG_MODULE, "Auth complete (0xAA05)");
+        STATE_TRACE("IAP_AUTH_COMPLETE", "msg=0xaa05");
+        notify_state(HOOK_EVENT_AUTH_DONE, NULL);
+        break;
+    case IAP2_MSG_STOP_LOCATION:
+        /*
              * IAP2_MSG_STOP_LOCATION (0xFFFC) tells the accessory to stop
              * dispatching location updates — it is NOT a session-end signal.
              * iOS sends it for many transient reasons:
@@ -501,10 +473,9 @@ static void handle_state_messages(uint16_t msgid) {
              * STOP_LOCATION fires again → ...), which made native nav
              * BAP cancel commands get blocked during our active windows.
              */
-            LOG_INFO(LOG_MODULE,
-                     "iAP2 STOP_LOCATION received (location stream paused — "
-                     "not a disconnect, ignoring)");
-            break;
+        LOG_INFO(LOG_MODULE, "iAP2 STOP_LOCATION received (location stream paused — "
+                             "not a disconnect, ignoring)");
+        break;
     }
 }
 
@@ -547,8 +518,7 @@ static void framework_try_start_bus(void) {
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
     if (g_fw.shutting_down || g_fw.bus_started || g_fw.bus_disabled || g_fw.bus_starting ||
-        (now != 0 && g_fw.bus_retry_after_ms != 0 &&
-         now < g_fw.bus_retry_after_ms)) {
+        (now != 0 && g_fw.bus_retry_after_ms != 0 && now < g_fw.bus_retry_after_ms)) {
         pthread_mutex_unlock(&g_fw.lock);
         return;
     }
@@ -569,8 +539,7 @@ static void framework_try_start_bus(void) {
     }
     pthread_mutex_unlock(&g_fw.lock);
 
-    if (rc != HOOK_OK && rc != HOOK_ERR_BUSY)
-        LOG_WARN(LOG_MODULE, "bus_init failed rc=%d; retrying after 1000 ms", rc);
+    if (rc != HOOK_OK && rc != HOOK_ERR_BUSY) LOG_WARN(LOG_MODULE, "bus_init failed rc=%d; retrying after 1000 ms", rc);
 }
 
 /* Public API */
@@ -603,10 +572,8 @@ hook_result_t hook_framework_init(void) {
      * boundary was ever reached; presence proves ldqnx completed the preload
      * and the hook entered only after normal dio runtime began. */
     if (!already_initialized)
-        LOG_WARN(LOG_MODULE,
-                 "lazy runtime init complete (constructor-free; first Cinemo boundary)");
-    if (!already_initialized)
-        STATE_TRACE("HOOK_RUNTIME_INIT", "pid=%d", (int)getpid());
+        LOG_WARN(LOG_MODULE, "lazy runtime init complete (constructor-free; first Cinemo boundary)");
+    if (!already_initialized) STATE_TRACE("HOOK_RUNTIME_INIT", "pid=%d", (int)getpid());
 
     /* Start/retry the TCP bus only in dio_manager.  Safe here: init is lazy on
      * a real Cinemo call, not in the LD_PRELOAD constructor. */
@@ -664,9 +631,7 @@ void hook_framework_shutdown(void) {
     bus_shutdown();
 
     pthread_mutex_lock(&g_fw.lock);
-    for (int i = 0; i < g_fw.module_count; i++) {
-        g_fw.modules[i].active = false;
-    }
+    for (int i = 0; i < g_fw.module_count; i++) { g_fw.modules[i].active = false; }
     g_fw.module_count = 0;
     g_fw.bus_started = false;
     g_fw.bus_starting = false;
@@ -711,9 +676,7 @@ hook_result_t hook_framework_register_module(const hook_module_def_t* def) {
         }
     }
 
-    for (int i = g_fw.module_count; i > insert_idx; i--) {
-        g_fw.modules[i] = g_fw.modules[i - 1];
-    }
+    for (int i = g_fw.module_count; i > insert_idx; i--) { g_fw.modules[i] = g_fw.modules[i - 1]; }
 
     g_fw.modules[insert_idx].def = *def;
     g_fw.modules[insert_idx].active = true;
@@ -760,22 +723,19 @@ hook_result_t hook_inject_frame(const uint8_t* frame, size_t frame_len) {
     uint32_t generation;
     hook_result_t queued;
 
-    if (!frame || frame_len < 6 || frame_len > 512 ||
-        !iap2_validate_frame(frame, frame_len) ||
+    if (!frame || frame_len < 6 || frame_len > 512 || !iap2_validate_frame(frame, frame_len) ||
         read_be16(frame + 2) != frame_len)
         return HOOK_ERR_PARAM;
     if (!g_fw.initialized || g_fw.shutting_down) return HOOK_ERR_INIT;
 
     resolve_functions();
-    if (!g_fw.real_iap_send_iap2 || !g_fw.real_iap_addref || !g_fw.real_iap_release)
-        return HOOK_ERR_INIT;
+    if (!g_fw.real_iap_send_iap2 || !g_fw.real_iap_addref || !g_fw.real_iap_release) return HOOK_ERR_INIT;
 
     /* Snapshot only immutable routing state.  The injection worker revalidates
      * it and acquires the transient COM reference immediately before sending. */
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
-    if (g_fw.shutting_down || !g_fw.initialized ||
-        !g_fw.ctx.inject.valid || !g_fw.cinemo_iap ||
+    if (g_fw.shutting_down || !g_fw.initialized || !g_fw.ctx.inject.valid || !g_fw.cinemo_iap ||
         g_fw.cinemo_iap_owner_pid != (int)getpid()) {
         pthread_mutex_unlock(&g_fw.lock);
         LOG_WARN(LOG_MODULE, "No valid stock ICinemoIAP/link-session context");
@@ -787,10 +747,8 @@ hook_result_t hook_inject_frame(const uint8_t* frame, size_t frame_len) {
 
     queued = inject_worker_enqueue(frame, frame_len, link_session, generation);
     if (queued != HOOK_OK) {
-        LOG_WARN(LOG_MODULE,
-                 "Semantic injection queue rejected session=%u gen=%u len=%zu rc=%d",
-                 (unsigned)link_session, (unsigned)generation, frame_len,
-                 queued);
+        LOG_WARN(LOG_MODULE, "Semantic injection queue rejected session=%u gen=%u len=%zu rc=%d",
+                 (unsigned)link_session, (unsigned)generation, frame_len, queued);
     }
     return queued;
 }
@@ -821,7 +779,10 @@ uint8_t* hook_identify_grow(hook_context_t* ctx, size_t len, size_t new_len, siz
                  (void*)base, arr_len, cap, new_len);
         return NULL;
     }
-    if (cap >= new_len) { if (out_cap) *out_cap = cap; return base; }
+    if (cap >= new_len) {
+        if (out_cap) *out_cap = cap;
+        return base;
+    }
     size_t alloc = new_len + 64;
     uint8_t* new_buf = (uint8_t*)realloc(base, alloc);
     if (!new_buf) {
@@ -844,9 +805,7 @@ hook_result_t hook_inject_message(uint16_t msgid, const uint8_t* payload, size_t
 }
 
 bool hook_is_ready(void) {
-    return g_fw.ctx.identify_patched &&
-           g_fw.ctx.identify_accepted &&
-           g_fw.ctx.auth_done &&
+    return g_fw.ctx.identify_patched && g_fw.ctx.identify_accepted && g_fw.ctx.auth_done &&
            g_fw.ctx.rgd_component_valid;
 }
 
@@ -879,10 +838,8 @@ HOOK_EXPORT int CinemoCreateIAP(void* args) {
     }
 
     ret = g_fw.real_cinemo_create_iap(args);
-    STATE_TRACE("CINEMO_CREATE_IAP", "result=%d object_present=%d",
-                ret, (ret == 0 && args && *(void**)args) ? 1 : 0);
-    if (ret != 0 || !args || !g_fw.real_iap_addref || !g_fw.real_iap_release)
-        return ret;
+    STATE_TRACE("CINEMO_CREATE_IAP", "result=%d object_present=%d", ret, (ret == 0 && args && *(void**)args) ? 1 : 0);
+    if (ret != 0 || !args || !g_fw.real_iap_addref || !g_fw.real_iap_release) return ret;
 
     new_iap = *(void**)args; /* CinemoIAPArgs::iapOut @ +0x00 */
     if (!new_iap) return ret;
@@ -895,22 +852,19 @@ HOOK_EXPORT int CinemoCreateIAP(void* args) {
     old_owner_pid = g_fw.cinemo_iap_owner_pid;
     g_fw.cinemo_iap = new_iap;
     g_fw.cinemo_iap_owner_pid = (int)getpid();
-    if (g_fw.ctx.inject.linked)
-        g_fw.ctx.inject.valid = true;
+    if (g_fw.ctx.inject.linked) g_fw.ctx.inject.valid = true;
     pthread_mutex_unlock(&g_fw.lock);
 
     /* Drop the previous persistent capture ref after the atomic swap.  In a
      * forked child, never mutate the parent's duplicated COM refcount state. */
-    if (old_iap && old_owner_pid == (int)getpid())
-        g_fw.real_iap_release(old_iap);
+    if (old_iap && old_owner_pid == (int)getpid()) g_fw.real_iap_release(old_iap);
 
     LOG_INFO(LOG_MODULE, "Captured stock ICinemoIAP=%p via CinemoCreateIAP", new_iap);
     return ret;
 }
 
 HOOK_EXPORT int _ZN14NmeIAP2Message6DecodeEPKhi(void* self, const uint8_t* buf, int len) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled))
-        hook_framework_init();
+    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
     resolve_functions();
 
     int ret = 0;
@@ -924,7 +878,6 @@ HOOK_EXPORT int _ZN14NmeIAP2Message6DecodeEPKhi(void* self, const uint8_t* buf, 
 
     uint16_t msgid = read_be16(buf + 4);
 
-
     {
         size_t dump_len = (frame_len <= (uint16_t)len) ? (size_t)frame_len : (size_t)len;
         log_unknown_52xx_msg(buf, dump_len, msgid, MSG_DIR_INCOMING);
@@ -932,23 +885,19 @@ HOOK_EXPORT int _ZN14NmeIAP2Message6DecodeEPKhi(void* self, const uint8_t* buf, 
 
     handle_state_messages(msgid);
 
-    iap2_frame_t frame = {
-        .offset = 0,
-        .frame_len = frame_len,
-        .msgid = msgid,
-        .payload = (frame_len > 6) ? (buf + 6) : NULL,
-        .payload_len = (frame_len > 6) ? (frame_len - 6) : 0
-    };
-    state_trace_note_iap_semantic(MSG_DIR_INCOMING, msgid,
-                                  frame.payload, frame.payload_len);
+    iap2_frame_t frame = {.offset = 0,
+                          .frame_len = frame_len,
+                          .msgid = msgid,
+                          .payload = (frame_len > 6) ? (buf + 6) : NULL,
+                          .payload_len = (frame_len > 6) ? (frame_len - 6) : 0};
+    state_trace_note_iap_semantic(MSG_DIR_INCOMING, msgid, frame.payload, frame.payload_len);
     dispatch_message(&frame, MSG_DIR_INCOMING, buf, (size_t)len);
 
     return ret;
 }
 
 HOOK_EXPORT int _ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE(const void* self, void* out_array) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled))
-        hook_framework_init();
+    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
     resolve_functions();
 
     int ret = -1;
@@ -987,19 +936,14 @@ HOOK_EXPORT int _ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE(const void* self, void
 
         g_fw.ctx.current_module = NULL;
         g_fw.ctx._priv = NULL;
-        if (patched) {
-            g_fw.ctx.identify_patched = true;
-        }
+        if (patched) { g_fw.ctx.identify_patched = true; }
     }
 
-    iap2_frame_t frame = {
-        .offset = 0,
-        .frame_len = read_be16(data + 2),
-        .msgid = (uint16_t)msgid,
-        .payload = (len > 6) ? (data + 6) : NULL,
-        .payload_len = (len > 6) ? (len - 6) : 0
-    };
-
+    iap2_frame_t frame = {.offset = 0,
+                          .frame_len = read_be16(data + 2),
+                          .msgid = (uint16_t)msgid,
+                          .payload = (len > 6) ? (data + 6) : NULL,
+                          .payload_len = (len > 6) ? (len - 6) : 0};
 
     {
         size_t dump_len = (frame.frame_len <= len) ? frame.frame_len : len;
@@ -1007,12 +951,9 @@ HOOK_EXPORT int _ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE(const void* self, void
     }
 
     if (frame.msgid == IAP2_MSG_IDENTIFY)
-        STATE_TRACE("IAP_IDENTIFY_PAYLOAD",
-                    "msg=0x1d01 bytes=%u patched=%d",
-                    (unsigned)frame.frame_len,
+        STATE_TRACE("IAP_IDENTIFY_PAYLOAD", "msg=0x1d01 bytes=%u patched=%d", (unsigned)frame.frame_len,
                     g_fw.ctx.identify_patched ? 1 : 0);
-    state_trace_note_iap_semantic(MSG_DIR_OUTGOING, frame.msgid,
-                                  frame.payload, frame.payload_len);
+    state_trace_note_iap_semantic(MSG_DIR_OUTGOING, frame.msgid, frame.payload, frame.payload_len);
 
     dispatch_message(&frame, MSG_DIR_OUTGOING, data, len);
 
@@ -1026,28 +967,22 @@ HOOK_EXPORT int _ZN12NmeTransport4SendEPKhjPj(void* self, const uint8_t* buf, un
     bool have_header = false;
     int ret;
 
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled))
-        hook_framework_init();
+    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
     resolve_functions();
 
     if (!g_fw.real_transport_send) return -1;
 
-    if (buf && len >= 6)
-        have_frame = iap2_find_frame(buf, (size_t)len, &frame);
-    if (have_frame && frame.offset >= 9u)
-        have_header = iap2_parse_link_header(buf, frame.offset, &header);
+    if (buf && len >= 6) have_frame = iap2_find_frame(buf, (size_t)len, &frame);
+    if (have_frame && frame.offset >= 9u) have_header = iap2_parse_link_header(buf, frame.offset, &header);
 
     /* The stock message must be committed first.  In particular LocationInfo
      * is never consumed or delayed as an injection carrier. */
     ret = g_fw.real_transport_send(self, buf, len, sent);
     if (have_frame)
-        state_trace_note_iap_transport_tx(
-            frame.msgid, ret, sent ? (int)*sent : -1, have_header ? 1 : 0,
-            have_header ? header.ctrl : 0,
-            have_header ? header.seq : 0,
-            have_header ? header.ack : 0,
-            have_header ? header.session : 0,
-            have_header ? header.length : (uint16_t)len);
+        state_trace_note_iap_transport_tx(frame.msgid, ret, sent ? (int)*sent : -1, have_header ? 1 : 0,
+                                          have_header ? header.ctrl : 0, have_header ? header.seq : 0,
+                                          have_header ? header.ack : 0, have_header ? header.session : 0,
+                                          have_header ? header.length : (uint16_t)len);
     if (ret != 0 || !have_frame) return ret;
 
     store_injection_context(buf, (size_t)len, frame.offset);
@@ -1063,8 +998,7 @@ HOOK_EXPORT int _ZN12NmeTransport4SendEPKhjPj(void* self, const uint8_t* buf, un
  * Fail-safe mirrors the Send hook: if the real symbol didn't resolve we return
  * -1 (same behaviour already deployed for Send). */
 HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled))
-        hook_framework_init();
+    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
     resolve_functions();
 
     if (!g_fw.real_transport_recv) {
@@ -1073,7 +1007,10 @@ HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array
          * -1 will likely wedge the Cinemo transport.  Log once so this is
          * diagnosable rather than a silent dead CarPlay. */
         static volatile int warned = 0;
-        if (!warned) { warned = 1; LOG_ERROR(LOG_MODULE, "NmeTransport::Recv real symbol UNRESOLVED — transport receive will fail"); }
+        if (!warned) {
+            warned = 1;
+            LOG_ERROR(LOG_MODULE, "NmeTransport::Recv real symbol UNRESOLVED — transport receive will fail");
+        }
         return -1;
     }
     int ret = g_fw.real_transport_recv(self, out_array);
@@ -1089,8 +1026,8 @@ HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array
     static volatile int logged = 0;
     if (!logged && have && len >= 4) {
         logged = 1;
-        LOG_INFO(LOG_MODULE, "NmeTransport::Recv ret=%d len=%u [%02X %02X %02X %02X]",
-                 ret, len, data[0], data[1], data[2], data[3]);
+        LOG_INFO(LOG_MODULE, "NmeTransport::Recv ret=%d len=%u [%02X %02X %02X %02X]", ret, len, data[0], data[1],
+                 data[2], data[3]);
     }
 
     /* Tap only on success.  On an error return the array may hold stale bytes;
@@ -1111,7 +1048,6 @@ HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array
  * dio_manager's dlopen/link, before dio has initialised itself.  Every hooked Cinemo/NME
  * boundary lazily calls hook_framework_init() on its first invocation, so all hook-owned
  * work starts on the first real iAP2 call. */
-__attribute__((destructor))
-static void hook_lib_fini(void) {
+__attribute__((destructor)) static void hook_lib_fini(void) {
     hook_framework_shutdown();
 }

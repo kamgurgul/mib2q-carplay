@@ -4,11 +4,10 @@ package com.luka.carplay.aa;
 import java.io.RandomAccessFile;
 
 /**
- * aa_trip.c -> Java. AAT1, 320 bytes, big-endian:
- * magic[0], sequence u32[4], state/position system milliseconds u64[8/16],
- * final-destination meters/seconds i32[24/28] (-1 unknown), NUL-terminated
- * UTF-8 destination[32..287], reserved zero bytes[288..315], FNV-1a u32[316].
- * Independent sample times stop fresh road/name messages reviving old estimates.
+ * aa_trip.c -> Java. AAT1, 320 bytes, big-endian: magic[0], sequence u32[4], state/position system milliseconds
+ * u64[8/16], final-destination meters/seconds i32[24/28] (-1 unknown), NUL-terminated UTF-8 destination[32..287],
+ * reserved zero bytes[288..315], FNV-1a u32[316]. Independent sample times stop fresh road/name messages reviving old
+ * estimates.
  */
 public final class AaTripFeed {
     public static final String PATH = "/tmp/aa_trip";
@@ -29,7 +28,7 @@ public final class AaTripFeed {
         }
     }
 
-    private AaTripFeed() { }
+    private AaTripFeed() {}
 
     private static int u32(byte[] b, int p) {
         return (b[p] & 255) << 24 | (b[p + 1] & 255) << 16 | (b[p + 2] & 255) << 8 | (b[p + 3] & 255);
@@ -57,7 +56,9 @@ public final class AaTripFeed {
             if (utf8.length != end - 32) return null;
             for (int i = 0; i < utf8.length; i++) if (utf8[i] != b[32 + i]) return null;
             return new Trip(destination, meters, seconds, state, position);
-        } catch (Exception e) { return null; }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public static Trip read(String path) {
@@ -68,8 +69,15 @@ public final class AaTripFeed {
             byte[] b = new byte[RECORD_SIZE];
             f.readFully(b);
             return parse(b);
-        } catch (Exception e) { return null; }
-        finally { if (f != null) try { f.close(); } catch (Exception e) { } }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (f != null)
+                try {
+                    f.close();
+                } catch (Exception e) {
+                }
+        }
     }
 
     static boolean fresh(long sample, long now, long after) {

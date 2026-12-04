@@ -49,16 +49,22 @@
 #include <sys/procfs.h>
 #include <unistd.h>
 
-typedef struct { int pid; unsigned long long start; int from, to; } proc_rec;
-typedef struct { int pid, tid; unsigned long long start; } native_rec;
+typedef struct {
+    int pid;
+    unsigned long long start;
+    int from, to;
+} proc_rec;
+typedef struct {
+    int pid, tid;
+    unsigned long long start;
+} native_rec;
 
 static proc_rec *procs;
 static int nprocs, procs_cap;
 static native_rec *natives;
 static int nnatives, natives_cap;
 
-static int parse_prio(const char *s, int *out)
-{
+static int parse_prio(const char *s, int *out) {
     char *end;
     long v = strtol(s, &end, 10);
     if (*s == '\0' || *end != '\0' || v < 1 || v > 63) return -1;
@@ -66,14 +72,12 @@ static int parse_prio(const char *s, int *out)
     return 0;
 }
 
-static const char *base_name(const char *path)
-{
+static const char *base_name(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
 }
 
-static int wanted(const char *path, char **names, int count)
-{
+static int wanted(const char *path, char **names, int count) {
     const char *b = base_name(path);
     int i;
     for (i = 0; i < count; i++)
@@ -81,8 +85,7 @@ static int wanted(const char *path, char **names, int count)
     return 0;
 }
 
-static int add_proc(int pid, unsigned long long start, int from, int to)
-{
+static int add_proc(int pid, unsigned long long start, int from, int to) {
     if (nprocs == procs_cap) {
         int cap = procs_cap ? procs_cap * 2 : 16;
         proc_rec *p = realloc(procs, cap * sizeof *p);
@@ -98,8 +101,7 @@ static int add_proc(int pid, unsigned long long start, int from, int to)
     return 0;
 }
 
-static int add_native(int pid, int tid, unsigned long long start)
-{
+static int add_native(int pid, int tid, unsigned long long start) {
     if (nnatives == natives_cap) {
         int cap = natives_cap ? natives_cap * 2 : 64;
         native_rec *n = realloc(natives, cap * sizeof *n);
@@ -114,16 +116,14 @@ static int add_native(int pid, int tid, unsigned long long start)
     return 0;
 }
 
-static int known_proc(int pid, unsigned long long start)
-{
+static int known_proc(int pid, unsigned long long start) {
     int i;
     for (i = 0; i < nprocs; i++)
         if (procs[i].pid == pid && procs[i].start == start) return 1;
     return 0;
 }
 
-static int is_native(int pid, int tid, unsigned long long start)
-{
+static int is_native(int pid, int tid, unsigned long long start) {
     int i;
     for (i = 0; i < nnatives; i++)
         if (natives[i].pid == pid && natives[i].tid == tid && natives[i].start == start) return 1;
@@ -131,8 +131,7 @@ static int is_native(int pid, int tid, unsigned long long start)
 }
 
 /* Whole lines only: a line cut short by a failed write does not parse and is skipped. */
-static int load_state(const char *path)
-{
+static int load_state(const char *path) {
     char line[128];
     FILE *f = fopen(path, "r");
     if (f == NULL) return -1;
@@ -151,8 +150,7 @@ static int load_state(const char *path)
     return 0;
 }
 
-static int proc_start(int fd, unsigned long long *start, int *parent)
-{
+static int proc_start(int fd, unsigned long long *start, int *parent) {
     procfs_info info;
     memset(&info, 0, sizeof info);
     if (devctl(fd, DCMD_PROC_INFO, &info, sizeof info, NULL) != EOK) return -1;
@@ -164,8 +162,7 @@ static int proc_start(int fd, unsigned long long *start, int *parent)
 /* Processes recorded by an earlier run (loaded from <state>); this run records after them. */
 static int nprocs_loaded;
 
-static int boosted_pid(int pid)
-{
+static int boosted_pid(int pid) {
     int i;
     for (i = 0; i < nprocs_loaded; i++)
         if (procs[i].pid == pid) return 1;
@@ -178,9 +175,7 @@ static int boosted_pid(int pid)
  * parent was boosted (navStartup relaunching a child): it started at the raised priority, so none
  * of its threads is recorded as already at <to>.  A short or failed write is cut back to where
  * this record began. */
-static int record_proc(int sfd, int pid, int fd, unsigned long long start, int parent,
-                       int from, int to)
-{
+static int record_proc(int sfd, int pid, int fd, unsigned long long start, int parent, int from, int to) {
     char buf[8192];
     procfs_status st;
     off_t off;
@@ -192,8 +187,8 @@ static int record_proc(int sfd, int pid, int fd, unsigned long long start, int p
     st.tid = 1;
     while (!inherited && devctl(fd, DCMD_PROC_TIDSTATUS, &st, sizeof st, NULL) == EOK) {
         if (st.real_priority == to) {
-            n = snprintf(buf + len, sizeof buf - len, "N %d %d %llu\n",
-                         pid, (int)st.tid, (unsigned long long)st.start_time);
+            n = snprintf(buf + len, sizeof buf - len, "N %d %d %llu\n", pid, (int)st.tid,
+                         (unsigned long long)st.start_time);
             if (n < 0 || n >= (int)sizeof buf - len) return -1;     /* too many to record */
             len += n;
         }
@@ -209,8 +204,7 @@ static int record_proc(int sfd, int pid, int fd, unsigned long long start, int p
 }
 
 /* Threads of one process moved from -> to. */
-static int retune(pid_t pid, int fd, int from, int to)
-{
+static int retune(pid_t pid, int fd, int from, int to) {
     procfs_status st;
     int changed = 0;
     memset(&st, 0, sizeof st);
@@ -229,9 +223,12 @@ static int retune(pid_t pid, int fd, int from, int to)
 
 #define MAX_MATCHED 64
 
-static int boost(int from, int to, const char *state_path, char **names, int count)
-{
-    struct { pid_t pid; int fd, parent; unsigned long long start; } m[MAX_MATCHED];
+static int boost(int from, int to, const char *state_path, char **names, int count) {
+    struct {
+        pid_t pid;
+        int fd, parent;
+        unsigned long long start;
+    } m[MAX_MATCHED];
     int changed = 0, matched = 0, failed = 0, nm = 0, ok, i;
     DIR *proc;
     struct dirent *de;
@@ -266,9 +263,8 @@ static int boost(int from, int to, const char *state_path, char **names, int cou
         fd = open(path, O_RDONLY);
         if (fd < 0) continue;
         memset(&name, 0, sizeof name);
-        if (devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &name, sizeof name, NULL) == EOK
-                && wanted(name.info.path, names, count)
-                && proc_start(fd, &m[nm].start, &m[nm].parent) == 0) {
+        if (devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &name, sizeof name, NULL) == EOK &&
+            wanted(name.info.path, names, count) && proc_start(fd, &m[nm].start, &m[nm].parent) == 0) {
             m[nm].pid = pid;
             m[nm].fd = fd;
             nm++;
@@ -281,11 +277,9 @@ static int boost(int from, int to, const char *state_path, char **names, int cou
     /* Record every new process first, then raise: a parent recorded in this same scan says
      * nothing about how its already running children got their priority. */
     for (ok = 0; ok < nm; ok++) {
-        if (!known_proc((int)m[ok].pid, m[ok].start)
-                && record_proc(sfd, (int)m[ok].pid, m[ok].fd, m[ok].start, m[ok].parent,
-                               from, to) != 0) {
-            fprintf(stderr, "nav_boost: cannot record %d in %s, boost stopped\n",
-                    (int)m[ok].pid, state_path);
+        if (!known_proc((int)m[ok].pid, m[ok].start) &&
+            record_proc(sfd, (int)m[ok].pid, m[ok].fd, m[ok].start, m[ok].parent, from, to) != 0) {
+            fprintf(stderr, "nav_boost: cannot record %d in %s, boost stopped\n", (int)m[ok].pid, state_path);
             failed = 1;
             break;
         }
@@ -302,8 +296,7 @@ static int boost(int from, int to, const char *state_path, char **names, int cou
     return failed;
 }
 
-static int restore(const char *state_path)
-{
+static int restore(const char *state_path) {
     int restored = 0, i;
 
     if (load_state(state_path) != 0) {
@@ -323,9 +316,8 @@ static int restore(const char *state_path)
             memset(&st, 0, sizeof st);
             st.tid = 1;
             while (devctl(fd, DCMD_PROC_TIDSTATUS, &st, sizeof st, NULL) == EOK) {
-                if (st.real_priority == procs[i].to
-                        && !is_native(procs[i].pid, (int)st.tid,
-                                      (unsigned long long)st.start_time)) {
+                if (st.real_priority == procs[i].to &&
+                    !is_native(procs[i].pid, (int)st.tid, (unsigned long long)st.start_time)) {
                     struct sched_param sp;
                     memset(&sp, 0, sizeof sp);
                     sp.sched_priority = procs[i].from;
@@ -341,13 +333,11 @@ static int restore(const char *state_path)
     return 0;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     int from, to;
 
     nprocs = nnatives = nprocs_loaded = 0;              /* one run per process; reset for the host test */
-    if (argc == 3 && strcmp(argv[1], "-r") == 0)
-        return restore(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "-r") == 0) return restore(argv[2]);
     if (argc < 5 || parse_prio(argv[1], &from) != 0 || parse_prio(argv[2], &to) != 0) {
         fprintf(stderr, "usage: nav_boost <from 1-63> <to 1-63> <state> <name>...\n"
                         "       nav_boost -r <state>\n");

@@ -3,6 +3,7 @@
 package com.luka.carplay.core;
 
 import com.luka.carplay.telephony.GatedPhoneService;
+
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPhoneMobileBatteryLevel;
 
 public final class VehicleDataEncodingTest {
@@ -16,7 +17,7 @@ public final class VehicleDataEncodingTest {
 
     public static void main(String[] args) {
         byte[] p = VehicleDataModule.encode(0x1F, 1389, VehicleDataModule.GEAR_REVERSE, 412, -6, 1, 0x01020304L);
-        byte[] want = { 1, 0x1F, 0x6D, 0x05, 2, (byte)0x9C, 0x01, (byte)0xFA, (byte)0xFF, 1, 4, 3, 2, 1 };
+        byte[] want = {1, 0x1F, 0x6D, 0x05, 2, (byte) 0x9C, 0x01, (byte) 0xFA, (byte) 0xFF, 1, 4, 3, 2, 1};
         check(p.length == want.length, "length");
         for (int i = 0; i < want.length; i++) check(p[i] == want[i], "byte " + i);
 

@@ -8,15 +8,18 @@ import java.lang.reflect.Field;
 import java.net.Socket;
 
 /**
- * Issue #68: a new phone session's hook (bus HELLO) gets the cockpit layout at once, before
- * the phone reads /info, so initialViewArea is the visible map's view. Runs the shipping
- * ClusterLayerController against the real CarplayBus on a loopback peer.
+ * Issue #68: a new phone session's hook (bus HELLO) gets the cockpit layout at once, before the phone reads /info, so
+ * initialViewArea is the visible map's view. Runs the shipping ClusterLayerController against the real CarplayBus on a
+ * loopback peer.
  */
 public final class AltZoneHelloTest {
     private static int failures;
 
     private static void check(boolean ok, String why) {
-        if (!ok) { System.out.println("FAIL: " + why); failures++; }
+        if (!ok) {
+            System.out.println("FAIL: " + why);
+            failures++;
+        }
     }
 
     private static Field field(String name) throws Exception {
@@ -25,7 +28,9 @@ public final class AltZoneHelloTest {
         return f;
     }
 
-    private static void set(String name, Object value) throws Exception { field(name).set(null, value); }
+    private static void set(String name, Object value) throws Exception {
+        field(name).set(null, value);
+    }
 
     private static Object geometry(int smallStageDX) throws Exception {
         Class g = Class.forName("com.luka.carplay.cluster.ClusterLayerController$Geometry");
@@ -38,8 +43,9 @@ public final class AltZoneHelloTest {
         return c.newInstance(args);
     }
 
-    private static void state(boolean haveVcStage, boolean vcPopup, boolean stockPopup,
-                              boolean haveLayout, int smallStageDX) throws Exception {
+    private static void state(
+            boolean haveVcStage, boolean vcPopup, boolean stockPopup, boolean haveLayout, int smallStageDX)
+            throws Exception {
         set("haveVcStage", Boolean.valueOf(haveVcStage));
         set("vcPopup", Boolean.valueOf(vcPopup));
         set("lastStockPopup", Boolean.valueOf(stockPopup));
@@ -63,8 +69,9 @@ public final class AltZoneHelloTest {
     private static void expectZone(DataInputStream in, int zone, String why) throws Exception {
         ClusterLayerController.sendAltViewAreaToNewHook();
         int[] f = frame(in);
-        check(f[0] == CarplayBus.CMD_ALT_ZONE && f[2] == 3 && f[1] == zone,
-              why + ": CMD_ALT_ZONE " + zone + " (got type 0x" + Integer.toHexString(f[0]) + " zone " + f[1] + ")");
+        check(
+                f[0] == CarplayBus.CMD_ALT_ZONE && f[2] == 3 && f[1] == zone,
+                why + ": CMD_ALT_ZONE " + zone + " (got type 0x" + Integer.toHexString(f[0]) + " zone " + f[1] + ")");
     }
 
     public static void main(String[] args) throws Exception {
@@ -72,8 +79,11 @@ public final class AltZoneHelloTest {
         bus.start();
         Socket peer = null;
         for (int i = 0; i < 300 && peer == null; ++i) {
-            try { peer = new Socket("127.0.0.1", CarplayBus.PORT); }
-            catch (java.io.IOException e) { Thread.sleep(10); }
+            try {
+                peer = new Socket("127.0.0.1", CarplayBus.PORT);
+            } catch (java.io.IOException e) {
+                Thread.sleep(10);
+            }
         }
         check(peer != null, "bus listening");
         for (int i = 0; i < 300 && !bus.isConnected(); ++i) Thread.sleep(10);
@@ -109,7 +119,8 @@ public final class AltZoneHelloTest {
             System.out.println("AltZoneHelloTest: " + failures + " failure(s)");
             System.exit(1);
         }
-        System.out.println("AltZoneHelloTest: wide/classic/Sport zone at bus HELLO, stock-stage fallback, "
-            + "unknown skin left at wide, video-start resend kept PASS");
+        System.out.println(
+                "AltZoneHelloTest: wide/classic/Sport zone at bus HELLO, stock-stage fallback, "
+                        + "unknown skin left at wide, video-start resend kept PASS");
     }
 }

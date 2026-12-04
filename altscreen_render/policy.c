@@ -12,30 +12,28 @@
 #include <string.h>
 #include <unistd.h>
 
-struct hw_starts { unsigned starts, rounds; unsigned long long until_ms; };
+struct hw_starts {
+    unsigned starts, rounds;
+    unsigned long long until_ms;
+};
 
-static void starts_load(const char *record, struct hw_starts *st)
-{
+static void starts_load(const char *record, struct hw_starts *st) {
     FILE *f;
     memset(st, 0, sizeof(*st));
     f = fopen(record, "r");
     if (!f) return;
-    if (fscanf(f, "%u %u %llu", &st->starts, &st->rounds, &st->until_ms) != 3)
-        memset(st, 0, sizeof(*st));
+    if (fscanf(f, "%u %u %llu", &st->starts, &st->rounds, &st->until_ms) != 3) memset(st, 0, sizeof(*st));
     fclose(f);
 }
 
-static void starts_save(const char *record, const struct hw_starts *st)
-{
+static void starts_save(const char *record, const struct hw_starts *st) {
     FILE *f = fopen(record, "w");
     if (!f) return;
     fprintf(f, "%u %u %llu\n", st->starts, st->rounds, st->until_ms);
     fclose(f);
 }
 
-int altr_hw_starts_begin(const char *record, const char *off_boot, uint64_t now_ms,
-                         uint64_t *defer_until)
-{
+int altr_hw_starts_begin(const char *record, const char *off_boot, uint64_t now_ms, uint64_t *defer_until) {
     struct hw_starts st;
     starts_load(record, &st);
     if (st.until_ms && now_ms < st.until_ms) {
@@ -61,20 +59,17 @@ int altr_hw_starts_begin(const char *record, const char *off_boot, uint64_t now_
     return ALTR_HW_GO;
 }
 
-void altr_hw_starts_clear(const char *record)
-{
+void altr_hw_starts_clear(const char *record) {
     unlink(record);
 }
 
-uint64_t altr_yield_parse(const char *text, uint64_t hold_ms)
-{
+uint64_t altr_yield_parse(const char *text, uint64_t hold_ms) {
     unsigned long long t = 0;
     if (!text || sscanf(text, "%llu", &t) != 1 || !t) return 0;
     return (uint64_t)t + hold_ms;
 }
 
-uint64_t altr_yield_until(const char *path, uint64_t hold_ms, uint64_t now_ms)
-{
+uint64_t altr_yield_until(const char *path, uint64_t hold_ms, uint64_t now_ms) {
     char b[32];
     ssize_t n;
     uint64_t until;
@@ -88,19 +83,16 @@ uint64_t altr_yield_until(const char *path, uint64_t hold_ms, uint64_t now_ms)
     return until > now_ms ? until : 0;
 }
 
-int altr_hw_fail_persists(int source_keeps_hangs, int video_core_hung)
-{
+int altr_hw_fail_persists(int source_keeps_hangs, int video_core_hung) {
     return source_keeps_hangs && video_core_hung;
 }
 
-int altr_keyframe_due(uint64_t now_ms, uint64_t *last_ms, uint64_t min_gap_ms)
-{
+int altr_keyframe_due(uint64_t now_ms, uint64_t *last_ms, uint64_t min_gap_ms) {
     if (*last_ms && now_ms - *last_ms < min_gap_ms) return 0;
     *last_ms = now_ms ? now_ms : 1;
     return 1;
 }
 
-int altr_freeze_on_connect(int frozen, int same_source)
-{
+int altr_freeze_on_connect(int frozen, int same_source) {
     return frozen && !same_source ? ALTR_FREEZE_CLOSE : ALTR_FREEZE_KEEP;
 }

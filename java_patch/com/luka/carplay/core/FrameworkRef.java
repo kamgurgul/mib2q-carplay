@@ -31,13 +31,29 @@ public final class FrameworkRef {
         this.fw = (ctx != null) ? ctx.getFramework() : null;
     }
 
-    public boolean isReady() { return ctx != null && fw != null; }
+    public boolean isReady() {
+        return ctx != null && fw != null;
+    }
 
-    public IContext context()               { return ctx; }
-    public IFrameworkAccess framework()      { return fw; }
-    public IServiceManager serviceManager()  { return ctx != null ? ctx.getServiceManager() : null; }
-    public IDeviceManager deviceManager()    { return ctx != null ? ctx.getDeviceManager() : null; }
-    public IHMIServiceApp hmiServiceApp()    { return fw != null ? fw.getHmiServiceApp() : null; }
+    public IContext context() {
+        return ctx;
+    }
+
+    public IFrameworkAccess framework() {
+        return fw;
+    }
+
+    public IServiceManager serviceManager() {
+        return ctx != null ? ctx.getServiceManager() : null;
+    }
+
+    public IDeviceManager deviceManager() {
+        return ctx != null ? ctx.getDeviceManager() : null;
+    }
+
+    public IHMIServiceApp hmiServiceApp() {
+        return fw != null ? fw.getHmiServiceApp() : null;
+    }
 
     /** Paired lookup handle: callers with a session lifecycle must release it. */
     public ServiceHandle getServiceHandle(Class iface) {
@@ -65,11 +81,16 @@ public final class FrameworkRef {
             this.service = service;
         }
 
-        public synchronized Object service() { return service; }
+        public synchronized Object service() {
+            return service;
+        }
 
         public synchronized void release() {
             if (manager != null && reference != null) {
-                try { manager.releaseService(reference); } catch (Throwable t) { }
+                try {
+                    manager.releaseService(reference);
+                } catch (Throwable t) {
+                }
             }
             manager = null;
             reference = null;

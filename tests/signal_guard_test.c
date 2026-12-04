@@ -10,20 +10,17 @@ static spa_signal_guard_t guard;
 static volatile sig_atomic_t hookCalls;
 static volatile sig_atomic_t ownerCalls;
 
-static void owner_handler(int signalNumber)
-{
+static void owner_handler(int signalNumber) {
     (void)signalNumber;
     ownerCalls++;
 }
 
-static void hook_handler(int signalNumber)
-{
+static void hook_handler(int signalNumber) {
     hookCalls++;
     spa_signal_guard_chain(&guard, signalNumber);
 }
 
-static int set_handler(void (*handler)(int))
-{
+static int set_handler(void (*handler)(int)) {
     struct sigaction action;
 
     memset(&action, 0, sizeof(action));
@@ -33,8 +30,7 @@ static int set_handler(void (*handler)(int))
 }
 
 /* "t=<digits>.<3 digits> <msg> pid=<pid>\n", or a cut msg with the pid tail kept. */
-static int note_format(void)
-{
+static int note_format(void) {
     char line[SPA_SIGNAL_NOTE_MAX], tail[32], small[24];
     const char *p;
     size_t n, tailLen;
@@ -46,17 +42,16 @@ static int note_format(void)
     if (strncmp(line, "t=", 2) != 0) return 11;
     p = line + 2;
     while (*p >= '0' && *p <= '9') p++;
-    if (p == line + 2 || p[0] != '.' || p[1] < '0' || p[1] > '9' || p[2] < '0' || p[2] > '9'
-        || p[3] < '0' || p[3] > '9' || p[4] != ' ') return 12;
+    if (p == line + 2 || p[0] != '.' || p[1] < '0' || p[1] > '9' || p[2] < '0' || p[2] > '9' || p[3] < '0' ||
+        p[3] > '9' || p[4] != ' ')
+        return 12;
     if (strncmp(p + 5, "[hook] FATAL SIGSEGV in dio_manager", 35) != 0) return 13;
     if (n < tailLen || strcmp(line + n - tailLen, tail) != 0) return 14;
 
     /* A long message is cut, the pid and newline stay. */
-    n = spa_signal_format_note(small, sizeof(small),
-                               "a message far longer than the twenty-four byte buffer");
+    n = spa_signal_format_note(small, sizeof(small), "a message far longer than the twenty-four byte buffer");
     if (n == 0 || n > sizeof(small)) return 15;
-    if (tailLen < sizeof(small) - 8u
-        && (n < tailLen || memcmp(small + n - tailLen, tail, tailLen) != 0)) return 16;
+    if (tailLen < sizeof(small) - 8u && (n < tailLen || memcmp(small + n - tailLen, tail, tailLen) != 0)) return 16;
     if (small[n - 1] != '\n') return 17;
 
     /* Too small for the tail: still one terminated line; unusable buffers give 0. */
@@ -68,8 +63,7 @@ static int note_format(void)
 }
 
 /* Two appends give two lines; a missing directory fails without crashing. */
-static int note_append(void)
-{
+static int note_append(void) {
     char path[] = "/tmp/signal_note_XXXXXX";
     char buf[64];
     FILE *f;
@@ -92,8 +86,7 @@ static int note_append(void)
     return 0;
 }
 
-int main(void)
-{
+int main(void) {
     struct sigaction action;
     int rc;
 

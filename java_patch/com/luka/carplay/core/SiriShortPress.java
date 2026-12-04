@@ -13,10 +13,13 @@ import java.io.File;
 public final class SiriShortPress {
     public static final String ON_MARKER = "/mnt/app/carplay_siri_short.on";
 
-    private SiriShortPress() { }
+    private SiriShortPress() {}
 
     public static boolean isEnabled() {
-        try { return new File(ON_MARKER).exists(); }
-        catch (Throwable t) { return false; }
+        try {
+            return new File(ON_MARKER).exists();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 }

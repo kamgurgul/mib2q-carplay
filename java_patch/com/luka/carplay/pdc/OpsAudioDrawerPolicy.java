@@ -1,13 +1,15 @@
 package com.luka.carplay.pdc;
 
 import com.luka.carplay.framework.Log;
+
 import de.audi.atip.hmi.model.IntegerListCell;
 import de.audi.atip.hmi.modelaccess.ListModelApp;
 import de.audi.atip.interapp.audio.drawer.AudioDrawerContext;
 
-/** Masks only the visual APS request in audio-drawer model 538. The parking
- * controller and its latest requested state remain authoritative. No audio
- * resource, parking component, or other drawer column is changed. */
+/**
+ * Masks only the visual APS request in audio-drawer model 538. The parking controller and its latest requested state
+ * remain authoritative. No audio resource, parking component, or other drawer column is changed.
+ */
 public final class OpsAudioDrawerPolicy {
     private static volatile boolean suppressed;
     private static OpsAudioDrawerPolicy current;
@@ -52,7 +54,7 @@ public final class OpsAudioDrawerPolicy {
         }
         boolean released = false;
         try {
-            for (;;) {
+            for (; ; ) {
                 IntegerListCell snapshot;
                 boolean hidden;
                 synchronized (this) {

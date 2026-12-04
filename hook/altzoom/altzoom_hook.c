@@ -43,10 +43,11 @@ static void resolve(void) {
     g_resolved = 1;
 }
 
-static void on_alt_zoom(uint16_t type, uint8_t flags, const uint8_t* payload,
-                        uint32_t len, void* ctx) {
+static void on_alt_zoom(uint16_t type, uint8_t flags, const uint8_t* payload, uint32_t len, void* ctx) {
     int steps;
-    (void)type; (void)flags; (void)ctx;
+    (void)type;
+    (void)flags;
+    (void)ctx;
     if (!payload || len < 1) return;
     steps = (int)(int8_t)payload[0];
     if (!steps) return;
@@ -65,10 +66,11 @@ static void on_alt_zoom(uint16_t type, uint8_t flags, const uint8_t* payload,
 /* CMD_ALT_ZONE [u8 mode 0=full/1=sport/2=classic][u16 LE ms]: the VC layout.
  * full = wide map -> ViewArea 0; classic small map window -> ViewArea 1;
  * Sport skin small map (shifted left of the rev counter) -> ViewArea 2. */
-static void on_alt_zone(uint16_t type, uint8_t flags, const uint8_t* payload,
-                        uint32_t len, void* ctx) {
+static void on_alt_zone(uint16_t type, uint8_t flags, const uint8_t* payload, uint32_t len, void* ctx) {
     int view;
-    (void)type; (void)flags; (void)ctx;
+    (void)type;
+    (void)flags;
+    (void)ctx;
     if (!payload || len < 1) return;
     view = payload[0] == 0 ? 0 : (payload[0] == 1 ? 2 : 1);
     resolve();
@@ -85,9 +87,10 @@ static void on_alt_zone(uint16_t type, uint8_t flags, const uint8_t* payload,
 /* CMD_ALT_RGI [u8 0=off 1=on]: Java's confirmed route-guidance presentation. The AltScreen
  * hook picks the cluster URL from it: bare map while our BAP/KDK path draws the guidance,
  * map + the app's own cards otherwise (Waze, or no route). */
-static void on_alt_rgi(uint16_t type, uint8_t flags, const uint8_t* payload,
-                       uint32_t len, void* ctx) {
-    (void)type; (void)flags; (void)ctx;
+static void on_alt_rgi(uint16_t type, uint8_t flags, const uint8_t* payload, uint32_t len, void* ctx) {
+    (void)type;
+    (void)flags;
+    (void)ctx;
     if (!payload || len < 1) return;
     resolve();
     if (!g_set_rgi) return;   /* base install: no AltScreen, nothing to switch */
@@ -96,9 +99,10 @@ static void on_alt_rgi(uint16_t type, uint8_t flags, const uint8_t* payload,
 
 /* CMD_ALT_HIDDEN [u8 0=shown 1=hidden]: whether the cockpit shows the phone's map. The
  * AltScreen hook pauses stream 111 for a hidden map only with its opt-in marker. */
-static void on_alt_hidden(uint16_t type, uint8_t flags, const uint8_t* payload,
-                          uint32_t len, void* ctx) {
-    (void)type; (void)flags; (void)ctx;
+static void on_alt_hidden(uint16_t type, uint8_t flags, const uint8_t* payload, uint32_t len, void* ctx) {
+    (void)type;
+    (void)flags;
+    (void)ctx;
     if (!payload || len < 1) return;
     resolve();
     if (!g_set_hidden) return;   /* base install or an older AltScreen hook */
@@ -120,8 +124,4 @@ static void altzoom_shutdown(void) {
 }
 
 const hook_module_def_t altzoom_module_def = {
-    .name = "altzoom",
-    .priority = HOOK_PRIORITY_LOW,
-    .on_init = altzoom_init,
-    .on_shutdown = altzoom_shutdown
-};
+    .name = "altzoom", .priority = HOOK_PRIORITY_LOW, .on_init = altzoom_init, .on_shutdown = altzoom_shutdown};

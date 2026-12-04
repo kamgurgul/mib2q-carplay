@@ -41,15 +41,13 @@ import de.audi.app.terminalmode.device.TMDevice;
 import de.audi.app.terminalmode.dsi.androidauto2.DSIAndroidAuto2DefaultListener;
 import de.audi.app.terminalmode.smartphone.androidauto2.AndroidAuto2ListenerDistributor;
 
-import java.io.File;
-
 import org.dsi.ifc.androidauto2.DSIAndroidAuto2;
+
+import java.io.File;
 
 public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IActiveDeviceStateListener {
     private static final String TAG = "AA";
-    private static final String[] DISABLE_MARKERS = {
-        "/mnt/app/carplay_aa.disabled", "/tmp/carplay_aa.disabled"
-    };
+    private static final String[] DISABLE_MARKERS = {"/mnt/app/carplay_aa.disabled", "/tmp/carplay_aa.disabled"};
     /* Safety net: end a route Android Auto stopped talking about. */
     private static final long WATCHDOG_MS = 15L * 60L * 1000L;
     private static final long LANE_POLL_MS = 500L;
@@ -60,7 +58,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     private final AaRgState rg = new AaRgState();
     private final Object queueLock = new Object();
     private byte[] queued;
-    private boolean sessionActive;          /* guarded by this */
+    private boolean sessionActive; /* guarded by this */
     private volatile long lastNavUpdateMs;
     private volatile int nTurn, nDist, nFrames, nDelivered;
 
@@ -70,8 +68,11 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
 
     static boolean disabled() {
         for (int i = 0; i < DISABLE_MARKERS.length; i++) {
-            try { if (new File(DISABLE_MARKERS[i]).exists()) return true; }
-            catch (Throwable t) { /* never let a marker probe break Android Auto */ }
+            try {
+                if (new File(DISABLE_MARKERS[i]).exists()) return true;
+            } catch (Throwable t) {
+                /* never let a marker probe break Android Auto */
+            }
         }
         return false;
     }
@@ -105,9 +106,9 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     }
 
     /**
-     * Called from the AndroidAuto2NavHandler constructor.  The stock handler subscribes only a
-     * few Android Auto attributes, and gal forwards next-turn data only when subscribed.  The
-     * constants are read from the unit's own DSIAndroidAuto2 at runtime (getstatic). Never throws.
+     * Called from the AndroidAuto2NavHandler constructor. The stock handler subscribes only a few Android Auto
+     * attributes, and gal forwards next-turn data only when subscribed. The constants are read from the unit's own
+     * DSIAndroidAuto2 at runtime (getstatic). Never throws.
      */
     public static void subscribeNavigation(DSIAndroidAuto2 dsi) {
         try {
@@ -119,15 +120,17 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                 Log.w(TAG, "disabled by marker; navigation subscription skipped");
                 return;
             }
-            int[] attrs = new int[]{
-                    DSIAndroidAuto2.ATTR_CALLSTATE,
-                    DSIAndroidAuto2.ATTR_TELEPHONYSTATE,
-                    DSIAndroidAuto2.ATTR_NOWPLAYINGDATA,
-                    DSIAndroidAuto2.ATTR_PLAYBACKSTATE,
-                    DSIAndroidAuto2.ATTR_PLAYPOSITION,
-                    DSIAndroidAuto2.ATTR_COVERARTURL,
-                    DSIAndroidAuto2.ATTR_NAVIGATIONNEXTTURNEVENT,
-                    DSIAndroidAuto2.ATTR_NAVIGATIONNEXTTURNDISTANCE};
+            int[] attrs =
+                    new int[] {
+                        DSIAndroidAuto2.ATTR_CALLSTATE,
+                        DSIAndroidAuto2.ATTR_TELEPHONYSTATE,
+                        DSIAndroidAuto2.ATTR_NOWPLAYINGDATA,
+                        DSIAndroidAuto2.ATTR_PLAYBACKSTATE,
+                        DSIAndroidAuto2.ATTR_PLAYPOSITION,
+                        DSIAndroidAuto2.ATTR_COVERARTURL,
+                        DSIAndroidAuto2.ATTR_NAVIGATIONNEXTTURNEVENT,
+                        DSIAndroidAuto2.ATTR_NAVIGATIONNEXTTURNDISTANCE
+                    };
             dsi.setNotification(attrs, null);
             StringBuffer sb = new StringBuffer();
             for (int i = 0; i < attrs.length; i++) sb.append(i == 0 ? "" : ",").append(attrs[i]);
@@ -148,8 +151,10 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     private static boolean sessionGone(TMDevice d) {
         if (d == null || !d.isAndroidAutoDevice()) return true;
         TMDevice.ConnectionState s = d.connectionState();
-        return s == null || s.is(TMDevice.ConnectionState.INVALID) || s.is(TMDevice.ConnectionState.NOT_ATTACHED)
-            || s.is(TMDevice.ConnectionState.ATTACHED);
+        return s == null
+                || s.is(TMDevice.ConnectionState.INVALID)
+                || s.is(TMDevice.ConnectionState.NOT_ATTACHED)
+                || s.is(TMDevice.ConnectionState.ATTACHED);
     }
 
     public void updateActiveDeviceState(TMDevice d) {
@@ -172,8 +177,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                 AaCoverArt.sessionStart();
                 CarPlayApp.onActivateAndroidAuto(context);
             } else if (stop) {
-                Log.i(TAG, "device " + (d == null ? "null" : String.valueOf(d.connectionState()))
-                    + " -> session end");
+                Log.i(TAG, "device " + (d == null ? "null" : String.valueOf(d.connectionState())) + " -> session end");
                 /* clean route end first (RouteGuidance may still be running for ~400 ms) */
                 rg.resetSession();
                 publish();
@@ -187,15 +191,30 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
 
     /* ------------------------------------------------------------------ Android Auto events */
 
-    public void updateNavigationNextTurnEvent(String road, int turnSide, int event, int turnAngle,
-                                              int turnNumber, int valid) {
+    public void updateNavigationNextTurnEvent(
+            String road, int turnSide, int event, int turnAngle, int turnNumber, int valid) {
         try {
             nTurn++;
             lastNavUpdateMs = System.currentTimeMillis();
             boolean changed = rg.onTurn(road, turnSide, event, turnAngle, turnNumber, valid);
             /* verbose (Info) only for events that change something; repeats are ~1 Hz */
-            if (changed || nTurn <= 3) Log.i(TAG, "turn road='" + road + "' side=" + turnSide + " event=" + event
-                + " angle=" + turnAngle + " number=" + turnNumber + " valid=" + valid + " -> " + rg.lastAction());
+            if (changed || nTurn <= 3)
+                Log.i(
+                        TAG,
+                        "turn road='"
+                                + road
+                                + "' side="
+                                + turnSide
+                                + " event="
+                                + event
+                                + " angle="
+                                + turnAngle
+                                + " number="
+                                + turnNumber
+                                + " valid="
+                                + valid
+                                + " -> "
+                                + rg.lastAction());
             if (changed) publish();
         } catch (Throwable t) {
             Log.w(TAG, "turn handler failed: " + t);
@@ -207,8 +226,17 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
             nDist++;
             lastNavUpdateMs = System.currentTimeMillis();
             boolean changed = rg.onDistance(distanceMeters, timeSeconds, valid);
-            if (nDist <= 3 || nDist % 20 == 0) Log.i(TAG, "distance m=" + distanceMeters
-                + " s=" + timeSeconds + " valid=" + valid + " -> " + rg.lastAction());
+            if (nDist <= 3 || nDist % 20 == 0)
+                Log.i(
+                        TAG,
+                        "distance m="
+                                + distanceMeters
+                                + " s="
+                                + timeSeconds
+                                + " valid="
+                                + valid
+                                + " -> "
+                                + rg.lastAction());
             if (changed) publish();
         } catch (Throwable t) {
             Log.w(TAG, "distance handler failed: " + t);
@@ -251,85 +279,115 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     }
 
     private void startWorker() {
-        Thread t = new Thread("carplay-aa-rgd") {
-            public void run() {
-                while (true) {
-                    byte[] p;
-                    try {
-                        synchronized (queueLock) {
-                            while (queued == null) queueLock.wait();
-                            p = queued;
-                            queued = null;
+        Thread t =
+                new Thread("carplay-aa-rgd") {
+                    public void run() {
+                        while (true) {
+                            byte[] p;
+                            try {
+                                synchronized (queueLock) {
+                                    while (queued == null) queueLock.wait();
+                                    p = queued;
+                                    queued = null;
+                                }
+                                if (CarplayBus.getInstance()
+                                        .injectLocal(CarplayBus.EVT_RGD_UPDATE, CarplayBus.FLAG_STICKY, p))
+                                    nDelivered++;
+                            } catch (Throwable e) {
+                                Log.w(TAG, "rgd worker: " + e);
+                            }
                         }
-                        if (CarplayBus.getInstance().injectLocal(CarplayBus.EVT_RGD_UPDATE,
-                                CarplayBus.FLAG_STICKY, p)) nDelivered++;
-                    } catch (Throwable e) {
-                        Log.w(TAG, "rgd worker: " + e);
                     }
-                }
-            }
-        };
+                };
         t.setDaemon(true);
         t.start();
     }
 
     /* Rich metadata absent from the legacy DSI; polled off the DSI dispatcher. */
     private void startLanePoller() {
-        Thread t = new Thread("carplay-aa-metadata") {
-            public void run() {
-                while (true) {
-                    try {
-                        Thread.sleep(LANE_POLL_MS);
-                        if (!rg.isRouteActive()) continue;       /* route end already cleared the lanes */
-                        boolean changed = rg.onLanes(AaLaneFeed.read(AaLaneFeed.PATH));
-                        if (changed) {
-                            Log.i(TAG, "lanes " + (rg.lanes().length() == 0 ? "none" : rg.lanes())
-                                + " event=" + rg.laneEvent());
+        Thread t =
+                new Thread("carplay-aa-metadata") {
+                    public void run() {
+                        while (true) {
+                            try {
+                                Thread.sleep(LANE_POLL_MS);
+                                if (!rg.isRouteActive()) continue; /* route end already cleared the lanes */
+                                boolean changed = rg.onLanes(AaLaneFeed.read(AaLaneFeed.PATH));
+                                if (changed) {
+                                    Log.i(
+                                            TAG,
+                                            "lanes "
+                                                    + (rg.lanes().length() == 0 ? "none" : rg.lanes())
+                                                    + " event="
+                                                    + rg.laneEvent());
+                                }
+                                AaTripFeed.Trip trip = AaTripFeed.read(AaTripFeed.PATH);
+                                long systemMs = System.currentTimeMillis(), utcMs = systemMs;
+                                try {
+                                    if (CarPlayApp.framework() != null) utcMs = CarPlayApp.framework().getUTCTime();
+                                } catch (Exception e) {
+                                    /* same system-clock fallback as BAPBridge */
+                                }
+                                if (rg.onTrip(trip, systemMs, utcMs)) changed = true;
+                                if (changed) publish();
+                            } catch (Throwable e) {
+                                Log.w(TAG, "metadata: " + e);
+                            }
                         }
-                        AaTripFeed.Trip trip = AaTripFeed.read(AaTripFeed.PATH);
-                        long systemMs = System.currentTimeMillis(), utcMs = systemMs;
-                        try {
-                            if (CarPlayApp.framework() != null) utcMs = CarPlayApp.framework().getUTCTime();
-                        } catch (Exception e) { /* same system-clock fallback as BAPBridge */ }
-                        if (rg.onTrip(trip, systemMs, utcMs)) changed = true;
-                        if (changed) publish();
-                    } catch (Throwable e) {
-                        Log.w(TAG, "metadata: " + e);
                     }
-                }
-            }
-        };
+                };
         t.setDaemon(true);
         t.start();
     }
 
     private void startWatchdog() {
-        Thread t = new Thread("carplay-aa-watchdog") {
-            private long lastHb;
-            public void run() {
-                while (true) {
-                    try {
-                        Thread.sleep(5000L);
-                        long now = System.currentTimeMillis();
-                        if (rg.isRouteActive() && now - lastHb >= 30000L) {
-                            lastHb = now;
-                            Log.i(TAG, "hb route gen=" + rg.routeGeneration() + " v=" + rg.maneuverVersion()
-                                + " maneuver=" + rg.current() + " m=" + rg.distance() + " turns=" + nTurn
-                                + " dists=" + nDist + " frames=" + nFrames + " delivered=" + nDelivered
-                                + " lastUpdateAgoS=" + ((now - lastNavUpdateMs) / 1000));
+        Thread t =
+                new Thread("carplay-aa-watchdog") {
+                    private long lastHb;
+
+                    public void run() {
+                        while (true) {
+                            try {
+                                Thread.sleep(5000L);
+                                long now = System.currentTimeMillis();
+                                if (rg.isRouteActive() && now - lastHb >= 30000L) {
+                                    lastHb = now;
+                                    Log.i(
+                                            TAG,
+                                            "hb route gen="
+                                                    + rg.routeGeneration()
+                                                    + " v="
+                                                    + rg.maneuverVersion()
+                                                    + " maneuver="
+                                                    + rg.current()
+                                                    + " m="
+                                                    + rg.distance()
+                                                    + " turns="
+                                                    + nTurn
+                                                    + " dists="
+                                                    + nDist
+                                                    + " frames="
+                                                    + nFrames
+                                                    + " delivered="
+                                                    + nDelivered
+                                                    + " lastUpdateAgoS="
+                                                    + ((now - lastNavUpdateMs) / 1000));
+                                }
+                                if (rg.isRouteActive()
+                                        && now - lastNavUpdateMs > WATCHDOG_MS
+                                        && rg.endRoute(
+                                                "safety net: no Android Auto navigation update for "
+                                                        + (WATCHDOG_MS / 60000)
+                                                        + " min")) {
+                                    Log.w(TAG, rg.lastAction());
+                                    publish();
+                                }
+                            } catch (Throwable e) {
+                                Log.w(TAG, "watchdog: " + e);
+                            }
                         }
-                        if (rg.isRouteActive() && now - lastNavUpdateMs > WATCHDOG_MS
-                                && rg.endRoute("safety net: no Android Auto navigation update for "
-                                    + (WATCHDOG_MS / 60000) + " min")) {
-                            Log.w(TAG, rg.lastAction());
-                            publish();
-                        }
-                    } catch (Throwable e) {
-                        Log.w(TAG, "watchdog: " + e);
                     }
-                }
-            }
-        };
+                };
         t.setDaemon(true);
         t.start();
     }

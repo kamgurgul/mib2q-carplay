@@ -18,7 +18,7 @@
 
 extern const hook_module_def_t maps_profile_module_def;
 
-#define MAPS_PROFILE_PPID "bf889dfdaea54096"
+#define MAPS_PROFILE_PPID       "bf889dfdaea54096"
 #define MAPS_PROFILE_OFF_MARKER "/mnt/app/root/carplay_maps30.off"
 
 /* Identify patcher, exported for the host test. Returns the new length (len = unchanged). */

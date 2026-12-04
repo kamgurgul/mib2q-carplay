@@ -27,8 +27,9 @@
 package com.luka.carplay.telephony;
 
 import com.luka.carplay.bus.CarplayBus;
-import com.luka.carplay.framework.Log;
 import com.luka.carplay.framework.HuTime;
+import com.luka.carplay.framework.Log;
+
 import de.audi.atip.interapp.combi.bap.phone.CombiBAPServicePhone;
 import de.audi.atip.interapp.combi.bap.phone.data.CallStartTime;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPCallInfo;
@@ -38,8 +39,10 @@ import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPFavoriteNumberEntry;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPhoneMobileBatteryLevel;
 import de.audi.atip.interapp.combi.bap.phone.data.FsgSetup;
 import de.audi.atip.interapp.phone.TelAdbEntryStruct;
-import java.util.Calendar;
+
 import org.dsi.ifc.carplay.CallState;
+
+import java.util.Calendar;
 
 public class GatedPhoneService implements CombiBAPServicePhone {
     private static final String TAG = "Telephony";
@@ -47,7 +50,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private static final int MCT_HFP = 3, MCT_APPLE_LINK = 5, MCT_GOOGLE_LINK = 6;
     private static final String AA_PHONE_TAB_OFF = "/mnt/app/carplay_aa_phone_tab.off";
     private boolean aaAsHfp;
-    private static final int TEL_STATE_MOBILE_ON = 15;   /* stock: activation on, TELMODE_HFP */
+    private static final int TEL_STATE_MOBILE_ON = 15; /* stock: activation on, TELMODE_HFP */
     private static final int SLOTS = 7;
     private static final int NO_DURATION = CALL_DURATION_NOT_AVAILABLE;
 
@@ -60,12 +63,23 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private static final int BAP_CALL_TYPE_VOICE = 1;
 
     /* VC actions handled for CarPlay (GatedPhoneListener). */
-    static final int ACT_ACCEPT = 1, ACT_HANGUP = 2, ACT_HOLD = 3, ACT_RESUME = 4, ACT_SWAP = 5, ACT_DIAL = 6,
-                     ACT_MUTE_ON = 7, ACT_MUTE_OFF = 8, ACT_RESET_MISSED = 9;
+    static final int ACT_ACCEPT = 1,
+            ACT_HANGUP = 2,
+            ACT_HOLD = 3,
+            ACT_RESUME = 4,
+            ACT_SWAP = 5,
+            ACT_DIAL = 6,
+            ACT_MUTE_ON = 7,
+            ACT_MUTE_OFF = 8,
+            ACT_RESET_MISSED = 9;
     /* hook/telephony CMD_TEL actions: MuteStatusUpdate, HoldStatusUpdate, AcceptCall, EndCall, SwapCalls,
      * InitiateCall by AddressBookID ([6][u8 service][id UTF-8]). */
-    private static final int TEL_CMD_MUTE = 1, TEL_CMD_HOLD = 2, TEL_CMD_ACCEPT = 3, TEL_CMD_END = 4,
-                             TEL_CMD_SWAP = 5, TEL_CMD_DIAL_CONTACT = 6;
+    private static final int TEL_CMD_MUTE = 1,
+            TEL_CMD_HOLD = 2,
+            TEL_CMD_ACCEPT = 3,
+            TEL_CMD_END = 4,
+            TEL_CMD_SWAP = 5,
+            TEL_CMD_DIAL_CONTACT = 6;
     /* BAP callMode, as stock BAPPropertyTelCombinedNumbers.getCallMode maps DSI stacks. */
     private static final int CALLMODE_MISSED = 1, CALLMODE_RECEIVED = 2, CALLMODE_DIALED = 3;
     /* DSICarplay BUTTON_*: CarPlay's HID telephony keys, as stock MFLPhoneButtonsListener
@@ -92,13 +106,19 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     public static boolean dropStockPhoneKey(int id) {
         if (id != BUTTON_ACCEPT_CALL && id != BUTTON_END_CALL && id != BUTTON_FLASH_CALL) return false;
         GatedPhoneService g;
-        synchronized (GatedPhoneService.class) { g = instance; }
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
         return g != null && g.gatedWithCall();
     }
 
-    private synchronized boolean gatedWithCall() { return gated && liveCalls() > 0; }
+    private synchronized boolean gatedWithCall() {
+        return gated && liveCalls() > 0;
+    }
 
-    public static void setCommands(Commands c) { commands = c; }
+    public static void setCommands(Commands c) {
+        commands = c;
+    }
 
     private static GatedPhoneService instance;
 
@@ -140,7 +160,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     /* Signal values as logged last (issue #52: which scale the VC bars expect). */
     private int signalRaw = -1, loggedSignalRaw = -2, loggedStockSignal = -2;
     /* Missed-call indication: unreturned missed calls newer than the last VC reset. */
-    private long missedResetTs, newestRecentTs;   /* phone clock, s */
+    private long missedResetTs, newestRecentTs; /* phone clock, s */
     private int missedCalls, missedNumbers;
 
     /* CarPlay recents/favorites from hook/telephony (iAP2 ListUpdate) and our mic mute. */
@@ -164,36 +184,48 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     public GatedPhoneService(CombiBAPServicePhone r) {
         this.real = r;
-        synchronized (GatedPhoneService.class) { instance = this; }
-        CarplayBus.getInstance().on(CarplayBus.EVT_TEL_LISTS, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] payload, int len) {
-                setLists(CarplayBus.parseText(payload, len));
-            }
-        });
-        CarplayBus.getInstance().on(CarplayBus.EVT_TEL_COMM, new CarplayBus.Listener() {
-            public void onFrame(int type, int flags, byte[] payload, int len) {
-                setComm(CarplayBus.parseText(payload, len));
-            }
-        });
+        synchronized (GatedPhoneService.class) {
+            instance = this;
+        }
+        CarplayBus.getInstance()
+                .on(
+                        CarplayBus.EVT_TEL_LISTS,
+                        new CarplayBus.Listener() {
+                            public void onFrame(int type, int flags, byte[] payload, int len) {
+                                setLists(CarplayBus.parseText(payload, len));
+                            }
+                        });
+        CarplayBus.getInstance()
+                .on(
+                        CarplayBus.EVT_TEL_COMM,
+                        new CarplayBus.Listener() {
+                            public void onFrame(int type, int flags, byte[] payload, int len) {
+                                setComm(CarplayBus.parseText(payload, len));
+                            }
+                        });
     }
 
     /** Wraps once: a second registration must not stack wrappers. */
     public static Object wrap(Object service) {
         if (service instanceof GatedPhoneService || !(service instanceof CombiBAPServicePhone)) return service;
-        return new GatedPhoneService((CombiBAPServicePhone)service);
+        return new GatedPhoneService((CombiBAPServicePhone) service);
     }
 
     /** From the patched CarplayDSILifecycleController (DSICarplay.updateCallState). */
     public static void onCarPlayCalls(CallState[] cs) {
         GatedPhoneService g;
-        synchronized (GatedPhoneService.class) { g = instance; }
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
         if (g != null) g.setCalls(cs);
     }
 
     /** True while at least one CarPlay call is ringing, dialing, active, or held. */
     public static boolean hasActiveCalls() {
         GatedPhoneService g;
-        synchronized (GatedPhoneService.class) { g = instance; }
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
         return g != null && g.hasLiveCallsSync();
     }
 
@@ -204,14 +236,18 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     /** A VC telephone action. Returns false when the gate is off, so stock handles it. */
     static boolean onVcAction(int action, String number) {
         GatedPhoneService g;
-        synchronized (GatedPhoneService.class) { g = instance; }
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
         return g != null && g.handle(action, number, null);
     }
 
     /** A VC dial: the entry's number and the name the VC shows for it. */
     static boolean onVcDial(String number, String name) {
         GatedPhoneService g;
-        synchronized (GatedPhoneService.class) { g = instance; }
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
         return g != null && g.handle(ACT_DIAL, number, name);
     }
 
@@ -250,39 +286,50 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                 real.swapCallsResult(result);
                 break;
             case ACT_MUTE_ON:
-            case ACT_MUTE_OFF: {
-                boolean on = action == ACT_MUTE_ON;
-                if (liveCalls() > 0 && tel(TEL_CMD_MUTE, on)) {
-                    /* ponytail: optimistic; iOS mute changes made on the phone are not
-                     * read back (CommunicationsUpdate is stock's subscription). */
-                    muted = on;
+            case ACT_MUTE_OFF:
+                {
+                    boolean on = action == ACT_MUTE_ON;
+                    if (liveCalls() > 0 && tel(TEL_CMD_MUTE, on)) {
+                        /* ponytail: optimistic; iOS mute changes made on the phone are not
+                         * read back (CommunicationsUpdate is stock's subscription). */
+                        muted = on;
+                    }
+                    real.updateMicMuteState(muted);
+                    result = muted == on ? RESULT_OK : RESULT_FAILED;
+                    break;
                 }
-                real.updateMicMuteState(muted);
-                result = muted == on ? RESULT_OK : RESULT_FAILED;
-                break;
-            }
             case ACT_RESET_MISSED:
-                missedResetTs = newestRecentTs;   /* phone clock: HU and phone clocks may differ */
+                missedResetTs = newestRecentTs; /* phone clock: HU and phone clocks may differ */
                 missedCalls = missedNumbers = 0;
                 real.updateMissedCallIndication(0, 0);
                 result = RESULT_OK;
                 break;
-            case ACT_DIAL: {
-                String n = dialable(number);
-                if (c != null && n != null) {
-                    if (!n.equals(number)) Log.i(TAG, "dial: number formatting removed ("
-                        + number.length() + " -> " + n.length() + " chars)");
-                    c.dial(n);
-                    result = RESULT_OK;
-                } else if (n == null && dialFavoriteContact(name)) {
-                    result = RESULT_OK;          /* iOS calls the contact itself (InitiateCall) */
-                } else if (n == null) {
-                    Log.w(TAG, "dial: entry has no phone number and no matching favorite ("
-                        + (number == null ? 0 : number.length()) + " chars)");
+            case ACT_DIAL:
+                {
+                    String n = dialable(number);
+                    if (c != null && n != null) {
+                        if (!n.equals(number))
+                            Log.i(
+                                    TAG,
+                                    "dial: number formatting removed ("
+                                            + number.length()
+                                            + " -> "
+                                            + n.length()
+                                            + " chars)");
+                        c.dial(n);
+                        result = RESULT_OK;
+                    } else if (n == null && dialFavoriteContact(name)) {
+                        result = RESULT_OK; /* iOS calls the contact itself (InitiateCall) */
+                    } else if (n == null) {
+                        Log.w(
+                                TAG,
+                                "dial: entry has no phone number and no matching favorite ("
+                                        + (number == null ? 0 : number.length())
+                                        + " chars)");
+                    }
+                    real.dialNumberResult(result);
+                    break;
                 }
-                real.dialNumberResult(result);
-                break;
-            }
             default:
                 return false;
         }
@@ -290,33 +337,45 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         return true;
     }
 
-    /** The number as a tel: URL body, or null when it has no digit.  A favorite's RemoteID is the
-     *  number as stored in the contact ("+48 600 123 456", "(555) 123-4567", NBSP and bidi marks),
-     *  while a recent's is plain digits; iOS ignores a tel: URL with those characters, so only
-     *  digits, a leading '+', '*', '#' (as %23) and the ',' / ';' pause characters are kept. */
+    /**
+     * The number as a tel: URL body, or null when it has no digit. A favorite's RemoteID is the number as stored in the
+     * contact ("+48 600 123 456", "(555) 123-4567", NBSP and bidi marks), while a recent's is plain digits; iOS ignores
+     * a tel: URL with those characters, so only digits, a leading '+', '*', '#' (as %23) and the ',' / ';' pause
+     * characters are kept.
+     */
     static String dialable(String number) {
         if (number == null) return null;
         StringBuffer b = new StringBuffer(number.length());
         boolean digit = false;
         for (int i = 0; i < number.length(); i++) {
             char ch = number.charAt(i);
-            if (ch >= '0' && ch <= '9') { b.append(ch); digit = true; }
-            else if (ch >= '０' && ch <= '９') { b.append((char)(ch - '０' + '0')); digit = true; }
-            else if ((ch == '+' || ch == '＋') && b.length() == 0) b.append('+');
+            if (ch >= '0' && ch <= '9') {
+                b.append(ch);
+                digit = true;
+            } else if (ch >= '０' && ch <= '９') {
+                b.append((char) (ch - '０' + '0'));
+                digit = true;
+            } else if ((ch == '+' || ch == '＋') && b.length() == 0) b.append('+');
             else if (ch == '*' || ch == ',' || ch == ';') b.append(ch);
             else if (ch == '#') b.append("%23");
         }
         return digit ? b.toString() : null;
     }
 
-    /** A favorite iOS listed without a number (RemoteID): dial its contact by AddressBookID.
-     *  The VC echoes the entry's name, which is how the entry is found again. */
+    /**
+     * A favorite iOS listed without a number (RemoteID): dial its contact by AddressBookID. The VC echoes the entry's
+     * name, which is how the entry is found again.
+     */
     private boolean dialFavoriteContact(String name) {
         if (name == null || name.length() == 0) return false;
         for (int i = 0; i < favorites.length && i < favoriteIds.length; i++) {
             if (!name.equals(favorites[i].getName()) || favoriteIds[i].length() == 0) continue;
             byte[] id;
-            try { id = favoriteIds[i].getBytes("UTF-8"); } catch (java.io.UnsupportedEncodingException e) { return false; }
+            try {
+                id = favoriteIds[i].getBytes("UTF-8");
+            } catch (java.io.UnsupportedEncodingException e) {
+                return false;
+            }
             byte[] cmd = new byte[2 + id.length];
             cmd[0] = (byte) TEL_CMD_DIAL_CONTACT;
             cmd[1] = (byte) favoriteServices[i];
@@ -329,18 +388,23 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     }
 
     private static boolean tel(int action, boolean on) {
-        return telSink.send(new byte[] { (byte)action, (byte)(on ? 1 : 0) });
+        return telSink.send(new byte[] {(byte) action, (byte) (on ? 1 : 0)});
     }
 
     /** CMD_TEL to hook/telephony; replaced by tests. */
-    interface TelSink { boolean send(byte[] cmd); }
-    static TelSink telSink = new TelSink() {
-        public boolean send(byte[] cmd) { return CarplayBus.getInstance().sendBinary(CarplayBus.CMD_TEL, cmd); }
-    };
+    interface TelSink {
+        boolean send(byte[] cmd);
+    }
+
+    static TelSink telSink =
+            new TelSink() {
+                public boolean send(byte[] cmd) {
+                    return CarplayBus.getInstance().sendBinary(CarplayBus.CMD_TEL, cmd);
+                }
+            };
 
     private boolean has(int bapState) {
-        for (int i = 0; i < calls.length; i++)
-            if (calls[i] != null && bapState(calls[i]) == bapState) return true;
+        for (int i = 0; i < calls.length; i++) if (calls[i] != null && bapState(calls[i]) == bapState) return true;
         return false;
     }
 
@@ -376,8 +440,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                 for (int j = 0; j < cs.length; j++) {
                     CallState b = cs[j];
                     if (b == null || b == a || b.status == DSI_DISCONNECTED) continue;
-                    if (str(b.uniqueCallID).length() == 0 && sameOrOrphanedCall(b, a))
-                        ignoredCallKeys.add(callKey(b));
+                    if (str(b.uniqueCallID).length() == 0 && sameOrOrphanedCall(b, a)) ignoredCallKeys.add(callKey(b));
                 }
             }
         }
@@ -404,12 +467,19 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         for (int i = 0; i < calls.length; i++)
             if (calls[i] != null && bapState(calls[i]) != 0) snapshot.add(callKey(calls[i]));
         if (snapshot.isEmpty()) return;
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                try { Thread.sleep(HANGUP_WATCHDOG_MS); } catch (InterruptedException e) { return; }
-                hangupWatchdog(seq, snapshot);
-            }
-        }, "CPHangupWatchdog");
+        Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    Thread.sleep(HANGUP_WATCHDOG_MS);
+                                } catch (InterruptedException e) {
+                                    return;
+                                }
+                                hangupWatchdog(seq, snapshot);
+                            }
+                        },
+                        "CPHangupWatchdog");
         t.setDaemon(true);
         t.start();
     }
@@ -424,8 +494,10 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             CallState c = calls[i];
             if (c == null) continue;
             String k = callKey(c);
-            if (snapshot.contains(k)) { ignoredCallKeys.add(k); changed = true; }
-            else remaining.add(c);
+            if (snapshot.contains(k)) {
+                ignoredCallKeys.add(k);
+                changed = true;
+            } else remaining.add(c);
         }
         if (!changed) return;
         calls = (CallState[]) remaining.toArray(new CallState[remaining.size()]);
@@ -457,8 +529,9 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         boolean id1Empty = str(candidate.uniqueCallID).length() == 0;
         boolean id2Empty = str(ref.uniqueCallID).length() == 0;
         if (id1Empty != id2Empty && candidate.direction == ref.direction) return true;
-        return candidate.status == DSI_CONNECTING && candidate.direction == ref.direction
-            && (d1.length() == 0 || d2.length() == 0);
+        return candidate.status == DSI_CONNECTING
+                && candidate.direction == ref.direction
+                && (d1.length() == 0 || d2.length() == 0);
     }
 
     /* ---------------- gated functions ---------------- */
@@ -469,9 +542,13 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         if (carplay != gated) {
             gated = carplay;
             Log.i(TAG, "cluster phone tab " + (gated ? "-> CarPlay calls" : "-> stock"));
-            GatedAddressBook.setCarPlay(gated);                /* Directory: no phonebook */
+            GatedAddressBook.setCarPlay(gated); /* Directory: no phonebook */
             if (gated) publishCarPlay();
-            else { ignoredCallKeys.clear(); calls = new CallState[0]; replayStock(); }  /* no stale call on the next session */
+            else {
+                ignoredCallKeys.clear();
+                calls = new CallState[0];
+                replayStock();
+            } /* no stale call on the next session */
             return;
         }
         real.updateFsgSetup(gated ? asHfp(f) : forStockCluster(f));
@@ -479,7 +556,9 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     public synchronized void updateFSGOperationState(int telState, boolean privacy, boolean enhanced) {
         haveStockOp = true;
-        stockTelState = telState; stockPrivacy = privacy; stockEnhancedPrivacy = enhanced;
+        stockTelState = telState;
+        stockPrivacy = privacy;
+        stockEnhancedPrivacy = enhanced;
         if (!gated) real.updateFSGOperationState(telState, privacy, enhanced);
     }
 
@@ -489,7 +568,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     }
 
     public synchronized void updateCallStates(CombiBAPCallState[] s, boolean ecallPending) {
-        stockStates = s; stockEcallPending = ecallPending;
+        stockStates = s;
+        stockEcallPending = ecallPending;
         if (!gated) real.updateCallStates(s, ecallPending);
     }
 
@@ -504,7 +584,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     }
 
     public synchronized void updateMicMuteState(boolean m) {
-        haveStockMute = true; stockMute = m;
+        haveStockMute = true;
+        stockMute = m;
         if (!gated) real.updateMicMuteState(m);
     }
 
@@ -519,18 +600,26 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     }
 
     public synchronized void updateRegisterState(int reg, int net, int data) {
-        haveStockRegState = true; stockRegState = reg; stockNetType = net; stockDataType = data;
+        haveStockRegState = true;
+        stockRegState = reg;
+        stockNetType = net;
+        stockDataType = data;
         if (!gated) real.updateRegisterState(reg, net, data);
     }
 
     public synchronized void updateNetworkProvider(int nameValid, String name, int idValid, String id) {
         haveStockProvider = true;
-        stockProvNameValid = nameValid; stockProvName = name; stockProvIdValid = idValid; stockProvId = id;
+        stockProvNameValid = nameValid;
+        stockProvName = name;
+        stockProvIdValid = idValid;
+        stockProvId = id;
         if (!gated) real.updateNetworkProvider(nameValid, name, idValid, id);
     }
 
     public synchronized void updateMissedCallIndication(int calls, int numbers) {
-        haveStockMissed = true; stockMissedCalls = calls; stockMissedNumbers = numbers;
+        haveStockMissed = true;
+        stockMissedCalls = calls;
+        stockMissedNumbers = numbers;
         if (!gated) real.updateMissedCallIndication(calls, numbers);
     }
 
@@ -571,8 +660,13 @@ public class GatedPhoneService implements CombiBAPServicePhone {
              * which is the formatted number when there is no contact (accessoryd
              * CoreAccessories_18; car capture). */
             String num = d.str("r." + i + ".a", ""), name = d.str("r." + i + ".b", "");
-            r[i] = recent(i, isNumber(name) ? "" : name, num,
-                          callMode(d.num("r." + i + ".type", -1)), d.num64("r." + i + ".ts", 0));
+            r[i] =
+                    recent(
+                            i,
+                            isNumber(name) ? "" : name,
+                            num,
+                            callMode(d.num("r." + i + ".type", -1)),
+                            d.num64("r." + i + ".ts", 0));
         }
         CombiBAPFavoriteNumberEntry[] f = new CombiBAPFavoriteNumberEntry[fn];
         String[] fid = new String[fn];
@@ -624,7 +718,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         else if (pct < 80) level = CombiBAPhoneMobileBatteryLevel.BATTERY_LEVEL_CHARGE_LEVEL_60_79;
         else level = CombiBAPhoneMobileBatteryLevel.BATTERY_LEVEL_CHARGE_LEVEL_80_100;
         return CombiBAPhoneMobileBatteryLevel.createOnlyMobileChargeLevel1(
-            new CombiBAPhoneMobileBatteryLevel.ChargeLevel(level, pct >= 0 && pct < 20));
+                new CombiBAPhoneMobileBatteryLevel.ChargeLevel(level, pct >= 0 && pct < 20));
     }
 
     /* BAP RegisterState NetworkType 0x00 = unknown; PacketDataNetworkType 0xFF = unknown packet
@@ -642,16 +736,25 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             loggedSignalRaw = signalRaw;
             Log.i(TAG, "iPhone signal " + signalRaw + "/5 -> VC quality " + signalPct);
         }
-        String reg = "iPhone registration " + regRaw + (airplane ? " airplane" : "")
-            + (carrier.length() > 0 ? " carrier " + carrier : " no carrier") + " -> VC register state " + regState;
+        String reg =
+                "iPhone registration "
+                        + regRaw
+                        + (airplane ? " airplane" : "")
+                        + (carrier.length() > 0 ? " carrier " + carrier : " no carrier")
+                        + " -> VC register state "
+                        + regState;
         if (!reg.equals(loggedReg)) {
             loggedReg = reg;
             Log.i(TAG, reg);
         }
         if (batteryPct != loggedBatteryPct) {
             loggedBatteryPct = batteryPct;
-            Log.i(TAG, "iPhone battery " + batteryPct + "% -> VC level "
-                + batteryLevel(batteryPct).getMobileChargeLevel1().getChargeLevelPercent());
+            Log.i(
+                    TAG,
+                    "iPhone battery "
+                            + batteryPct
+                            + "% -> VC level "
+                            + batteryLevel(batteryPct).getMobileChargeLevel1().getChargeLevelPercent());
         }
     }
 
@@ -664,12 +767,18 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     static int bapRegisterState(int iap2, boolean airplane) {
         if (airplane) return 0;
         switch (iap2) {
-            case -1: return 1;
-            case 2: return 2;
-            case 3: return 3;
-            case 4: return 1;
-            case 5: return 4;
-            default: return 0;
+            case -1:
+                return 1;
+            case 2:
+                return 2;
+            case 3:
+                return 3;
+            case 4:
+                return 1;
+            case 5:
+                return 4;
+            default:
+                return 0;
         }
     }
 
@@ -687,32 +796,49 @@ public class GatedPhoneService implements CombiBAPServicePhone {
      * ACCCommunicationsFeaturePlugin currentRecentsListWithCoalescing; car capture 2). */
     private static int callMode(int iap2Type) {
         switch (iap2Type) {
-            case 1: return CALLMODE_RECEIVED;
-            case 2: return CALLMODE_DIALED;
-            case 3: return CALLMODE_MISSED;
-            default: return 0;
+            case 1:
+                return CALLMODE_RECEIVED;
+            case 2:
+                return CALLMODE_DIALED;
+            case 3:
+                return CALLMODE_MISSED;
+            default:
+                return 0;
         }
     }
 
     private static CombiBAPCallStackEntry recent(int pos, String name, String num, int mode, long ts) {
         if (ts <= 0) return new CombiBAPCallStackEntry(pos, name, num, 0, mode);
         Calendar c = Calendar.getInstance();
-        c.setTime(new java.util.Date(HuTime.convertUtcToLocalMs(ts > 100000000000L ? ts : ts * 1000L)));  /* s or ms */
-        return new CombiBAPCallStackEntry(pos, name, num, 0, mode,
-            (short)c.get(Calendar.DAY_OF_MONTH), (short)(c.get(Calendar.MONTH) + 1),
-            (short)c.get(Calendar.YEAR), (short)c.get(Calendar.HOUR_OF_DAY),
-            (short)c.get(Calendar.MINUTE), (short)c.get(Calendar.SECOND),
-            new TelAdbEntryStruct());
+        c.setTime(new java.util.Date(HuTime.convertUtcToLocalMs(ts > 100000000000L ? ts : ts * 1000L))); /* s or ms */
+        return new CombiBAPCallStackEntry(
+                pos,
+                name,
+                num,
+                0,
+                mode,
+                (short) c.get(Calendar.DAY_OF_MONTH),
+                (short) (c.get(Calendar.MONTH) + 1),
+                (short) c.get(Calendar.YEAR),
+                (short) c.get(Calendar.HOUR_OF_DAY),
+                (short) c.get(Calendar.MINUTE),
+                (short) c.get(Calendar.SECOND),
+                new TelAdbEntryStruct());
     }
 
     /* ---------------- publishing ---------------- */
 
-    /** Stock FctID 14 outside the CarPlay gate: Android Auto's 6 becomes HFP (3) so the VC
-     *  shows the stock Bluetooth call view instead of its "Android Auto" note. */
+    /**
+     * Stock FctID 14 outside the CarPlay gate: Android Auto's 6 becomes HFP (3) so the VC shows the stock Bluetooth
+     * call view instead of its "Android Auto" note.
+     */
     private FsgSetup forStockCluster(FsgSetup f) {
         boolean aa = f != null && f.getMobileConnectionType() == MCT_GOOGLE_LINK;
         if (aa) {
-            try { aa = !new java.io.File(AA_PHONE_TAB_OFF).exists(); } catch (Throwable t) { }
+            try {
+                aa = !new java.io.File(AA_PHONE_TAB_OFF).exists();
+            } catch (Throwable t) {
+            }
         }
         if (aa != aaAsHfp) {
             aaAsHfp = aa;
@@ -723,14 +849,14 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     private static FsgSetup asHfp(FsgSetup f) {
         return FsgSetup.builder()
-            .setInternalSimCardReaderPresent(f.isInternalSimCardReaderPresent())
-            .setCableConnectionPossible(f.isCableConnectionPossible())
-            .setHfpConnectionPossible(true)
-            .setRsapConnectionPossible(f.isRsapConnectionPossible())
-            .setAppleLinkConnectionPossible(f.isAppleLinkConnectionPossible())
-            .setGoogleLinkConnectionPossible(f.isGoogleLinkConnectionPossible())
-            .setMobileConnectionType(MCT_HFP)
-            .build();
+                .setInternalSimCardReaderPresent(f.isInternalSimCardReaderPresent())
+                .setCableConnectionPossible(f.isCableConnectionPossible())
+                .setHfpConnectionPossible(true)
+                .setRsapConnectionPossible(f.isRsapConnectionPossible())
+                .setAppleLinkConnectionPossible(f.isAppleLinkConnectionPossible())
+                .setGoogleLinkConnectionPossible(f.isGoogleLinkConnectionPossible())
+                .setMobileConnectionType(MCT_HFP)
+                .build();
     }
 
     private void publishCarPlay() {
@@ -750,7 +876,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         support[MOBILE_SERVICE_SUPPORT_FAVORITE_LIST] = true;
         support[MOBILE_SERVICE_SUPPORT_MISSED_CALL_INDICATION] = true;
         support[MOBILE_SERVICE_SUPPORT_REGISTER_STATE] = true;
-        support[MOBILE_SERVICE_SUPPORT_LOCK_STATE] = true;     /* stock: always true */
+        support[MOBILE_SERVICE_SUPPORT_LOCK_STATE] = true; /* stock: always true */
         support[MOBILE_SERVICE_SUPPORT_NETWORK_PROVIDER] = true;
         support[MOBILE_SERVICE_SUPPORT_SIGNAL_QUALITY] = true;
         support[MOBILE_SERVICE_SUPPORT_MOBILE_BATTERY_LEVEL] = true;
@@ -769,7 +895,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         if (haveStockOp) real.updateFSGOperationState(stockTelState, stockPrivacy, stockEnhancedPrivacy);
         if (stockSupport != null) real.updateMobileServiceSupport(stockSupport);
         if (stockLock >= 0) real.updateLockState(stockLock);
-        real.updateCallStates(stockStates, stockEcallPending);  /* null = stock's EMPTY_CALL_STATES */
+        real.updateCallStates(stockStates, stockEcallPending); /* null = stock's EMPTY_CALL_STATES */
         real.updateCallInfo(stockInfos);
         real.updateCallDurations(stockDurations != null ? stockDurations : noDurations());
         real.updateMicMuteState(haveStockMute && stockMute);
@@ -778,13 +904,18 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         real.updateSignalQuality(stockSignal >= 0 ? stockSignal : 0);
         if (haveStockRegState) real.updateRegisterState(stockRegState, stockNetType, stockDataType);
         else real.updateRegisterState(0, 0, 0);
-        if (haveStockProvider) real.updateNetworkProvider(stockProvNameValid, stockProvName, stockProvIdValid, stockProvId);
+        if (haveStockProvider)
+            real.updateNetworkProvider(stockProvNameValid, stockProvName, stockProvIdValid, stockProvId);
         else real.updateNetworkProvider(0, "", 0, "");
         if (haveStockMissed) real.updateMissedCallIndication(stockMissedCalls, stockMissedNumbers);
         else real.updateMissedCallIndication(0, 0);
-        real.updateMobileBatteryLevel(stockBattery != null ? stockBattery
-            : CombiBAPhoneMobileBatteryLevel.createOnlyMobileChargeLevel1(new CombiBAPhoneMobileBatteryLevel.ChargeLevel(
-                CombiBAPhoneMobileBatteryLevel.BATTERY_LEVEL_UNKNOWN_DEVICE_NOT_CONNECTED, false)));
+        real.updateMobileBatteryLevel(
+                stockBattery != null
+                        ? stockBattery
+                        : CombiBAPhoneMobileBatteryLevel.createOnlyMobileChargeLevel1(
+                                new CombiBAPhoneMobileBatteryLevel.ChargeLevel(
+                                        CombiBAPhoneMobileBatteryLevel.BATTERY_LEVEL_UNKNOWN_DEVICE_NOT_CONNECTED,
+                                        false)));
     }
 
     private void publishCalls() {
@@ -804,7 +935,10 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             infos[n] = new CombiBAPCallInfo(name(c), str(c.phoneNumber), BAP_CALL_TYPE_VOICE, 0);
             if (st == BAP_ACTIVE || st == BAP_HELD) {
                 String id = str(c.uniqueCallID);
-                if (!id.equals(activeIds[n])) { activeIds[n] = id; activeSince[n] = now; }
+                if (!id.equals(activeIds[n])) {
+                    activeIds[n] = id;
+                    activeSince[n] = now;
+                }
                 durations[n] = elapsed(now - activeSince[n]);
             } else {
                 activeIds[n] = null;
@@ -815,16 +949,23 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         real.updateCallStates(states, false);
         real.updateCallInfo(infos);
         real.updateCallDurations(durations);
-        if (n == 0 && muted) { muted = false; real.updateMicMuteState(false); }
+        if (n == 0 && muted) {
+            muted = false;
+            real.updateMicMuteState(false);
+        }
     }
 
     private static int bapState(CallState c) {
         switch (c.status) {
-            case DSI_ACTIVE: return BAP_ACTIVE;
-            case DSI_HOLDING: return BAP_HELD;
-            case DSI_CONNECTING: return c.direction == DSI_INCOMING ? BAP_RINGING : BAP_DIALING;
+            case DSI_ACTIVE:
+                return BAP_ACTIVE;
+            case DSI_HOLDING:
+                return BAP_HELD;
+            case DSI_CONNECTING:
+                return c.direction == DSI_INCOMING ? BAP_RINGING : BAP_DIALING;
             case DSI_DISCONNECTED:
-            default: return 0;
+            default:
+                return 0;
         }
     }
 
@@ -834,10 +975,12 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         return n.equals(str(c.phoneNumber)) ? "" : n;
     }
 
-    private static String str(String s) { return s != null ? s : ""; }
+    private static String str(String s) {
+        return s != null ? s : "";
+    }
 
     private static CallStartTime elapsed(long ms) {
-        int s = (int)(ms / 1000);
+        int s = (int) (ms / 1000);
         return new CallStartTime(s / 3600, (s / 60) % 60, s % 60);
     }
 
@@ -858,32 +1001,102 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         }
         if (!gated) real.updateLockState(i);
     }
+
     /* With CarPlay calls the stock HFP disconnect reason belongs to no call shown on the VC. */
-    public synchronized void updateDisconnectReason(int i) { if (!gated) real.updateDisconnectReason(i); }
-    public void dialNumberResult(int i) { real.dialNumberResult(i); }
-    public void dialNumberFromAdbEntryResult(int i) { real.dialNumberFromAdbEntryResult(i); }
-    public void dialServiceResult(int i) { real.dialServiceResult(i); }
-    public void confirmEmergencyCallResult(int i) { real.confirmEmergencyCallResult(i); }
-    public void hangupCallResult(int i) { real.hangupCallResult(i); }
-    public void acceptCallResult(int i) { real.acceptCallResult(i); }
-    public void callHoldResult(int i) { real.callHoldResult(i); }
-    public void resumeCallResult(int i) { real.resumeCallResult(i); }
-    public void releaseActiveCallAcceptWaitingCallResult(int i) { real.releaseActiveCallAcceptWaitingCallResult(i); }
-    public void swapCallsResult(int i) { real.swapCallsResult(i); }
-    public void callHoldAcceptWaitingCallResult(int i) { real.callHoldAcceptWaitingCallResult(i); }
-    public void releaseAllCallsAcceptWaitingCallResult(int i) { real.releaseAllCallsAcceptWaitingCallResult(i); }
-    public void setWaitingCallOnHoldResult(int i) { real.setWaitingCallOnHoldResult(i); }
-    public void joinCallsResult(int i) { real.joinCallsResult(i); }
-    public void splitCallResult(int i) { real.splitCallResult(i); }
+    public synchronized void updateDisconnectReason(int i) {
+        if (!gated) real.updateDisconnectReason(i);
+    }
+
+    public void dialNumberResult(int i) {
+        real.dialNumberResult(i);
+    }
+
+    public void dialNumberFromAdbEntryResult(int i) {
+        real.dialNumberFromAdbEntryResult(i);
+    }
+
+    public void dialServiceResult(int i) {
+        real.dialServiceResult(i);
+    }
+
+    public void confirmEmergencyCallResult(int i) {
+        real.confirmEmergencyCallResult(i);
+    }
+
+    public void hangupCallResult(int i) {
+        real.hangupCallResult(i);
+    }
+
+    public void acceptCallResult(int i) {
+        real.acceptCallResult(i);
+    }
+
+    public void callHoldResult(int i) {
+        real.callHoldResult(i);
+    }
+
+    public void resumeCallResult(int i) {
+        real.resumeCallResult(i);
+    }
+
+    public void releaseActiveCallAcceptWaitingCallResult(int i) {
+        real.releaseActiveCallAcceptWaitingCallResult(i);
+    }
+
+    public void swapCallsResult(int i) {
+        real.swapCallsResult(i);
+    }
+
+    public void callHoldAcceptWaitingCallResult(int i) {
+        real.callHoldAcceptWaitingCallResult(i);
+    }
+
+    public void releaseAllCallsAcceptWaitingCallResult(int i) {
+        real.releaseAllCallsAcceptWaitingCallResult(i);
+    }
+
+    public void setWaitingCallOnHoldResult(int i) {
+        real.setWaitingCallOnHoldResult(i);
+    }
+
+    public void joinCallsResult(int i) {
+        real.joinCallsResult(i);
+    }
+
+    public void splitCallResult(int i) {
+        real.splitCallResult(i);
+    }
+
     public synchronized void updateMobileBatteryLevel(CombiBAPhoneMobileBatteryLevel b) {
         stockBattery = b;
         if (!gated) real.updateMobileBatteryLevel(b);
     }
-    public void updateMissedCalls(CombiBAPCallStackEntry[] acombibapcallstackentry) { real.updateMissedCalls(acombibapcallstackentry); }
-    public void updateReceivedCalls(CombiBAPCallStackEntry[] acombibapcallstackentry) { real.updateReceivedCalls(acombibapcallstackentry); }
-    public void updateDialedNumbers(CombiBAPCallStackEntry[] acombibapcallstackentry) { real.updateDialedNumbers(acombibapcallstackentry); }
-    public void updateRingToneMuteState(boolean flag) { real.updateRingToneMuteState(flag); }
-    public void updateAutomaticRedialActive(boolean flag) { real.updateAutomaticRedialActive(flag); }
-    public void updateAutomaticRedialExtendedInfo(int i, String s, String s1, int j) { real.updateAutomaticRedialExtendedInfo(i, s, s1, j); }
-    public void updateSupportedServiceNumbers(boolean flag, boolean flag1, boolean flag2, boolean flag3) { real.updateSupportedServiceNumbers(flag, flag1, flag2, flag3); }
+
+    public void updateMissedCalls(CombiBAPCallStackEntry[] acombibapcallstackentry) {
+        real.updateMissedCalls(acombibapcallstackentry);
+    }
+
+    public void updateReceivedCalls(CombiBAPCallStackEntry[] acombibapcallstackentry) {
+        real.updateReceivedCalls(acombibapcallstackentry);
+    }
+
+    public void updateDialedNumbers(CombiBAPCallStackEntry[] acombibapcallstackentry) {
+        real.updateDialedNumbers(acombibapcallstackentry);
+    }
+
+    public void updateRingToneMuteState(boolean flag) {
+        real.updateRingToneMuteState(flag);
+    }
+
+    public void updateAutomaticRedialActive(boolean flag) {
+        real.updateAutomaticRedialActive(flag);
+    }
+
+    public void updateAutomaticRedialExtendedInfo(int i, String s, String s1, int j) {
+        real.updateAutomaticRedialExtendedInfo(i, s, s1, j);
+    }
+
+    public void updateSupportedServiceNumbers(boolean flag, boolean flag1, boolean flag2, boolean flag3) {
+        real.updateSupportedServiceNumbers(flag, flag1, flag2, flag3);
+    }
 }

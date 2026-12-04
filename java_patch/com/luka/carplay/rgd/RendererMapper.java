@@ -5,7 +5,9 @@ package com.luka.carplay.rgd;
 
 public final class RendererMapper {
     private static final int[] NO_ROADS = new int[0];
-    private RendererMapper() { }
+
+    private RendererMapper() {}
+
     public static final int ICON_NONE = 0;
     public static final int ICON_APPROACH = 1;
     public static final int ICON_TURN = 2;
@@ -33,12 +35,13 @@ public final class RendererMapper {
         return d < 128 ? -(d * 45 / 16) : ((256 - d) * 45 / 16);
     }
 
-    /** Resolve the shared HUD semantics once, adding only raw geometry used by
-     * the procedural renderer. No BAP side-street round trip or lane input. */
-    public static Mapping map(int main, int direction, int drivingSide, int maneuverType,
-                              int angle, boolean anglePresent, int[] roads) {
-        return withCarPlayGeometry(fromBap(main, direction, drivingSide),
-            maneuverType, angle, anglePresent, roads);
+    /**
+     * Resolve the shared HUD semantics once, adding only raw geometry used by the procedural renderer. No BAP
+     * side-street round trip or lane input.
+     */
+    public static Mapping map(
+            int main, int direction, int drivingSide, int maneuverType, int angle, boolean anglePresent, int[] roads) {
+        return withCarPlayGeometry(fromBap(main, direction, drivingSide), maneuverType, angle, anglePresent, roads);
     }
 
     static Mapping map(ManeuverPresentation maneuver, int[] roads) {
@@ -50,17 +53,23 @@ public final class RendererMapper {
             schematic.snapToRoad = false;
             return schematic;
         }
-        Mapping out = value == null
-            ? map(maneuver.main, maneuver.direction, 0, ManeuverMapper.MT_FOLLOW_ROAD, 0, false, null)
-            // A known departure without geometry uses the existing departure
-            // glyph. Do not turn an unknown circle angle into a straight exit.
-            : value.roundaboutDeparture && !value.hasAngle()
-            ? fromBap(maneuver.main, maneuver.direction, value.drivingSide)
-            : map(maneuver.main, maneuver.direction, value.drivingSide, value.mappingType(),
-                value.angle, value.anglePresent, roads);
+        Mapping out =
+                value == null
+                        ? map(maneuver.main, maneuver.direction, 0, ManeuverMapper.MT_FOLLOW_ROAD, 0, false, null)
+                        // A known departure without geometry uses the existing departure
+                        // glyph. Do not turn an unknown circle angle into a straight exit.
+                        : value.roundaboutDeparture && !value.hasAngle()
+                                ? fromBap(maneuver.main, maneuver.direction, value.drivingSide)
+                                : map(
+                                        maneuver.main,
+                                        maneuver.direction,
+                                        value.drivingSide,
+                                        value.mappingType(),
+                                        value.angle,
+                                        value.anglePresent,
+                                        roads);
         // A coarse direction must never snap to a road as if it were a measured angle.
-        if (value != null && value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT)
-            out.snapToRoad = false;
+        if (value != null && value.angleSource == ManeuverSemantics.ANGLE_DIRECTION_HINT) out.snapToRoad = false;
         return out;
     }
 
@@ -69,8 +78,12 @@ public final class RendererMapper {
         out.drivingSide = drivingSide == ManeuverMapper.DRIVING_SIDE_LEFT ? 1 : 0;
         out.exitAngle = directionAngleHalfDegrees(direction);
         switch (main) {
-            case ManeuverMapper.FOLLOW_STREET: out.icon = ICON_APPROACH; break;
-            case ManeuverMapper.TURN: out.icon = ICON_TURN; break;
+            case ManeuverMapper.FOLLOW_STREET:
+                out.icon = ICON_APPROACH;
+                break;
+            case ManeuverMapper.TURN:
+                out.icon = ICON_TURN;
+                break;
             case ManeuverMapper.UTURN:
                 out.icon = ICON_UTURN;
                 out.direction = direction == ManeuverMapper.DIR_LEFT ? -1 : 1;
@@ -101,8 +114,8 @@ public final class RendererMapper {
                 break;
             case ManeuverMapper.ARRIVED:
                 out.icon = ICON_ARRIVED;
-                out.direction = direction == ManeuverMapper.DIR_LEFT ? -1
-                    : direction == ManeuverMapper.DIR_RIGHT ? 1 : 0;
+                out.direction =
+                        direction == ManeuverMapper.DIR_LEFT ? -1 : direction == ManeuverMapper.DIR_RIGHT ? 1 : 0;
                 out.exitAngle = 0;
                 break;
             default:
@@ -114,20 +127,22 @@ public final class RendererMapper {
         return out;
     }
 
-    /** Keep the renderer's full circles and continuous turn geometry. BAP has a
-     * finite icon catalogue; that does not limit our procedural path builder.
-     * A missing/invalid angle or a side conflicting with the resolved maneuver
-     * still uses the BAP/type fallback. Angles here remain in half-degrees. */
-    private static Mapping withCarPlayGeometry(Mapping out, int mt, int angle,
-                                              boolean present, int[] roads) {
+    /**
+     * Keep the renderer's full circles and continuous turn geometry. BAP has a finite icon catalogue; that does not
+     * limit our procedural path builder. A missing/invalid angle or a side conflicting with the resolved maneuver still
+     * uses the BAP/type fallback. Angles here remain in half-degrees.
+     */
+    private static Mapping withCarPlayGeometry(Mapping out, int mt, int angle, boolean present, int[] roads) {
         boolean valid = present && angle >= -180 && angle <= 180;
-        boolean ramp = mt == ManeuverMapper.MT_OFF_RAMP || mt == ManeuverMapper.MT_ON_RAMP
-            || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_LEFT
-            || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_RIGHT;
-        if (out.icon != ICON_NONE && (mt == ManeuverMapper.MT_ENTER_ROUNDABOUT
-                || mt == ManeuverMapper.MT_EXIT_ROUNDABOUT
-                || (mt >= ManeuverMapper.MT_ROUNDABOUT_EXIT_1
-                    && mt <= ManeuverMapper.MT_ROUNDABOUT_EXIT_19))) {
+        boolean ramp =
+                mt == ManeuverMapper.MT_OFF_RAMP
+                        || mt == ManeuverMapper.MT_ON_RAMP
+                        || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_LEFT
+                        || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_RIGHT;
+        if (out.icon != ICON_NONE
+                && (mt == ManeuverMapper.MT_ENTER_ROUNDABOUT
+                        || mt == ManeuverMapper.MT_EXIT_ROUNDABOUT
+                        || (mt >= ManeuverMapper.MT_ROUNDABOUT_EXIT_1 && mt <= ManeuverMapper.MT_ROUNDABOUT_EXIT_19))) {
             out.icon = ICON_ROUNDABOUT;
             out.direction = 0;
             out.exitAngle = valid ? angle * 2 : 0;
@@ -135,8 +150,10 @@ public final class RendererMapper {
             // must not be redirected to a neighbouring exit.
             out.snapToRoad = valid;
         } else if (out.icon == ICON_TURN && !ramp && valid) {
-            boolean generic = mt == ManeuverMapper.MT_START_ROUTE
-                || mt == ManeuverMapper.MT_EXIT_FERRY || mt == ManeuverMapper.MT_CHANGE_HIGHWAY;
+            boolean generic =
+                    mt == ManeuverMapper.MT_START_ROUTE
+                            || mt == ManeuverMapper.MT_EXIT_FERRY
+                            || mt == ManeuverMapper.MT_CHANGE_HIGHWAY;
             if (generic || (out.exitAngle < 0 && angle < 0) || (out.exitAngle > 0 && angle > 0))
                 out.exitAngle = angle * 2;
         }
@@ -145,9 +162,10 @@ public final class RendererMapper {
         // EXIT used to supply the continuing main road through its geometry.
         // A single-bend TURN needs that road explicitly, just as the HUD's
         // fixed OFF_RAMP side street 0. Keep the richer CarPlay roads as well.
-        if (out.icon == ICON_TURN && (mt == ManeuverMapper.MT_OFF_RAMP
-                || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_LEFT
-                || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_RIGHT))
+        if (out.icon == ICON_TURN
+                && (mt == ManeuverMapper.MT_OFF_RAMP
+                        || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_LEFT
+                        || mt == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_RIGHT))
             out.junctionAngles = withForwardRoad(out.junctionAngles);
         return out;
     }
@@ -162,14 +180,14 @@ public final class RendererMapper {
         return out;
     }
 
-    /** BAP removes the active exit and quantizes/limits side streets. The
-     * procedural renderer needs the original roads, including that exit for
-     * roundabout snap. Keep valid signed angles, not missing-value sentinels. */
+    /**
+     * BAP removes the active exit and quantizes/limits side streets. The procedural renderer needs the original roads,
+     * including that exit for roundabout snap. Keep valid signed angles, not missing-value sentinels.
+     */
     private static int[] rawRoads(int[] roads) {
         int count = 0;
         if (roads != null) {
-            for (int i = 0; i < roads.length && count < 18; i++)
-                if (roads[i] >= -180 && roads[i] <= 180) count++;
+            for (int i = 0; i < roads.length && count < 18; i++) if (roads[i] >= -180 && roads[i] <= 180) count++;
         }
         int[] out = new int[count];
         int n = 0;
@@ -179,5 +197,4 @@ public final class RendererMapper {
         }
         return out;
     }
-
 }

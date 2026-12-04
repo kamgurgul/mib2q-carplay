@@ -18,11 +18,11 @@ public class ManeuverMapper {
     public static final int ARRIVED = 3;
     public static final int NEAR_DESTINATION = 4;
     public static final int ARRIVED_DESTINATION_OFFMAP = 5;
-    public static final int OFF_ROAD = 6;                  /* Non-sync */
+    public static final int OFF_ROAD = 6; /* Non-sync */
     public static final int OFF_MAP = 7;
     public static final int NO_ROUTE = 8;
-    public static final int CALC_ROUTE = 9;                /* Non-sync */
-    public static final int RECALC_ROUTE = 10;             /* Non-sync */
+    public static final int CALC_ROUTE = 9; /* Non-sync */
+    public static final int RECALC_ROUTE = 10; /* Non-sync */
     public static final int FOLLOW_STREET = 11;
     public static final int CHANGE_LANE = 12;
     public static final int TURN = 13;
@@ -88,72 +88,71 @@ public class ManeuverMapper {
      * RouteGuidance.State initializes "missing" types to -1, so we keep MT_NOT_SET outside
      * the valid range to be explicit.
      */
-    public static final int MT_NOT_SET                    = -1;
-    public static final int MT_NO_TURN                    = 0;
-    public static final int MT_LEFT_TURN                  = 1;
-    public static final int MT_RIGHT_TURN                 = 2;
-    public static final int MT_STRAIGHT_AHEAD             = 3;
-    public static final int MT_U_TURN                     = 4;
-    public static final int MT_FOLLOW_ROAD                = 5;   /* "CONTINUE" in MHI3 */
-    public static final int MT_ENTER_ROUNDABOUT           = 6;
-    public static final int MT_EXIT_ROUNDABOUT            = 7;
-    public static final int MT_OFF_RAMP                   = 8;
-    public static final int MT_ON_RAMP                    = 9;
-    public static final int MT_ARRIVE_END_OF_NAVIGATION   = 10;
-    public static final int MT_START_ROUTE                = 11;  /* "PROCEED_TO_BEGINNING_OF_ROUTE" in MHI3 */
-    public static final int MT_ARRIVE_AT_DESTINATION      = 12;  /* "ARRIVE" in MHI3 */
-    public static final int MT_KEEP_LEFT                  = 13;
-    public static final int MT_KEEP_RIGHT                 = 14;
-    public static final int MT_ENTER_FERRY                = 15;
-    public static final int MT_EXIT_FERRY                 = 16;
-    public static final int MT_CHANGE_FERRY               = 17;
-    public static final int MT_START_ROUTE_WITH_U_TURN    = 18;  /* "UTURN_PROCEED_TO_ROUTE" in MHI3 */
-    public static final int MT_U_TURN_AT_ROUNDABOUT       = 19;  /* "ROUNDABOUT_UTURN" in MHI3 */
-    public static final int MT_LEFT_TURN_AT_END           = 20;  /* "TURN_LEFT_END_OF_ROAD" in MHI3 */
-    public static final int MT_RIGHT_TURN_AT_END          = 21;  /* "TURN_RIGHT_END_OF_ROAD" in MHI3 */
-    public static final int MT_HIGHWAY_OFF_RAMP_LEFT      = 22;
-    public static final int MT_HIGHWAY_OFF_RAMP_RIGHT     = 23;
-    public static final int MT_ARRIVE_DESTINATION_LEFT    = 24;  /* "ARRIVE_LEFT" in MHI3 */
-    public static final int MT_ARRIVE_DESTINATION_RIGHT   = 25;  /* "ARRIVE_RIGHT" in MHI3 */
-    public static final int MT_U_TURN_WHEN_POSSIBLE       = 26;
-    public static final int MT_ARRIVE_END_OF_DIRECTIONS   = 27;
-    public static final int MT_ROUNDABOUT_EXIT_1          = 28;
-    public static final int MT_ROUNDABOUT_EXIT_2          = 29;
-    public static final int MT_ROUNDABOUT_EXIT_3          = 30;
-    public static final int MT_ROUNDABOUT_EXIT_4          = 31;
-    public static final int MT_ROUNDABOUT_EXIT_5          = 32;
-    public static final int MT_ROUNDABOUT_EXIT_6          = 33;
-    public static final int MT_ROUNDABOUT_EXIT_7          = 34;
-    public static final int MT_ROUNDABOUT_EXIT_8          = 35;
-    public static final int MT_ROUNDABOUT_EXIT_9          = 36;
-    public static final int MT_ROUNDABOUT_EXIT_10         = 37;
-    public static final int MT_ROUNDABOUT_EXIT_11         = 38;
-    public static final int MT_ROUNDABOUT_EXIT_12         = 39;
-    public static final int MT_ROUNDABOUT_EXIT_13         = 40;
-    public static final int MT_ROUNDABOUT_EXIT_14         = 41;
-    public static final int MT_ROUNDABOUT_EXIT_15         = 42;
-    public static final int MT_ROUNDABOUT_EXIT_16         = 43;
-    public static final int MT_ROUNDABOUT_EXIT_17         = 44;
-    public static final int MT_ROUNDABOUT_EXIT_18         = 45;
-    public static final int MT_ROUNDABOUT_EXIT_19         = 46;
-    public static final int MT_SHARP_LEFT_TURN            = 47;
-    public static final int MT_SHARP_RIGHT_TURN           = 48;
-    public static final int MT_SLIGHT_LEFT_TURN           = 49;
-    public static final int MT_SLIGHT_RIGHT_TURN          = 50;
-    public static final int MT_CHANGE_HIGHWAY             = 51;
-    public static final int MT_CHANGE_HIGHWAY_LEFT        = 52;
-    public static final int MT_CHANGE_HIGHWAY_RIGHT       = 53;
+    public static final int MT_NOT_SET = -1;
+    public static final int MT_NO_TURN = 0;
+    public static final int MT_LEFT_TURN = 1;
+    public static final int MT_RIGHT_TURN = 2;
+    public static final int MT_STRAIGHT_AHEAD = 3;
+    public static final int MT_U_TURN = 4;
+    public static final int MT_FOLLOW_ROAD = 5; /* "CONTINUE" in MHI3 */
+    public static final int MT_ENTER_ROUNDABOUT = 6;
+    public static final int MT_EXIT_ROUNDABOUT = 7;
+    public static final int MT_OFF_RAMP = 8;
+    public static final int MT_ON_RAMP = 9;
+    public static final int MT_ARRIVE_END_OF_NAVIGATION = 10;
+    public static final int MT_START_ROUTE = 11; /* "PROCEED_TO_BEGINNING_OF_ROUTE" in MHI3 */
+    public static final int MT_ARRIVE_AT_DESTINATION = 12; /* "ARRIVE" in MHI3 */
+    public static final int MT_KEEP_LEFT = 13;
+    public static final int MT_KEEP_RIGHT = 14;
+    public static final int MT_ENTER_FERRY = 15;
+    public static final int MT_EXIT_FERRY = 16;
+    public static final int MT_CHANGE_FERRY = 17;
+    public static final int MT_START_ROUTE_WITH_U_TURN = 18; /* "UTURN_PROCEED_TO_ROUTE" in MHI3 */
+    public static final int MT_U_TURN_AT_ROUNDABOUT = 19; /* "ROUNDABOUT_UTURN" in MHI3 */
+    public static final int MT_LEFT_TURN_AT_END = 20; /* "TURN_LEFT_END_OF_ROAD" in MHI3 */
+    public static final int MT_RIGHT_TURN_AT_END = 21; /* "TURN_RIGHT_END_OF_ROAD" in MHI3 */
+    public static final int MT_HIGHWAY_OFF_RAMP_LEFT = 22;
+    public static final int MT_HIGHWAY_OFF_RAMP_RIGHT = 23;
+    public static final int MT_ARRIVE_DESTINATION_LEFT = 24; /* "ARRIVE_LEFT" in MHI3 */
+    public static final int MT_ARRIVE_DESTINATION_RIGHT = 25; /* "ARRIVE_RIGHT" in MHI3 */
+    public static final int MT_U_TURN_WHEN_POSSIBLE = 26;
+    public static final int MT_ARRIVE_END_OF_DIRECTIONS = 27;
+    public static final int MT_ROUNDABOUT_EXIT_1 = 28;
+    public static final int MT_ROUNDABOUT_EXIT_2 = 29;
+    public static final int MT_ROUNDABOUT_EXIT_3 = 30;
+    public static final int MT_ROUNDABOUT_EXIT_4 = 31;
+    public static final int MT_ROUNDABOUT_EXIT_5 = 32;
+    public static final int MT_ROUNDABOUT_EXIT_6 = 33;
+    public static final int MT_ROUNDABOUT_EXIT_7 = 34;
+    public static final int MT_ROUNDABOUT_EXIT_8 = 35;
+    public static final int MT_ROUNDABOUT_EXIT_9 = 36;
+    public static final int MT_ROUNDABOUT_EXIT_10 = 37;
+    public static final int MT_ROUNDABOUT_EXIT_11 = 38;
+    public static final int MT_ROUNDABOUT_EXIT_12 = 39;
+    public static final int MT_ROUNDABOUT_EXIT_13 = 40;
+    public static final int MT_ROUNDABOUT_EXIT_14 = 41;
+    public static final int MT_ROUNDABOUT_EXIT_15 = 42;
+    public static final int MT_ROUNDABOUT_EXIT_16 = 43;
+    public static final int MT_ROUNDABOUT_EXIT_17 = 44;
+    public static final int MT_ROUNDABOUT_EXIT_18 = 45;
+    public static final int MT_ROUNDABOUT_EXIT_19 = 46;
+    public static final int MT_SHARP_LEFT_TURN = 47;
+    public static final int MT_SHARP_RIGHT_TURN = 48;
+    public static final int MT_SLIGHT_LEFT_TURN = 49;
+    public static final int MT_SLIGHT_RIGHT_TURN = 50;
+    public static final int MT_CHANGE_HIGHWAY = 51;
+    public static final int MT_CHANGE_HIGHWAY_LEFT = 52;
+    public static final int MT_CHANGE_HIGHWAY_RIGHT = 53;
 
     /**
      * Maps iAP2 ManeuverType to BAP mainElement and direction.
      *
      * @param maneuverType iOS accNav ManeuverType (0-53)
-     * @param turnAngle    JunctionElementExitAngle (signed). Used for simple turn geometry;
-     *                    for ramps only the sign chooses a side when the type has no side.
-     *                    For roundabout exits 1..19 it is quantized to nearest 22.5deg and mapped to a 0..240 code.
-     * @param junctionType Junction type (0=intersection, 1=roundabout, -1=not sent); not used
-     *                    for the icon choice
-     * @param drivingSide  Driving side (0=RHT, 1=LHT)
+     * @param turnAngle JunctionElementExitAngle (signed). Used for simple turn geometry; for ramps only the sign
+     *     chooses a side when the type has no side. For roundabout exits 1..19 it is quantized to nearest 22.5deg and
+     *     mapped to a 0..240 code.
+     * @param junctionType Junction type (0=intersection, 1=roundabout, -1=not sent); not used for the icon choice
+     * @param drivingSide Driving side (0=RHT, 1=LHT)
      * @return int[2] = { mainElement, direction }
      */
     public static int[] map(int maneuverType, int turnAngle, int junctionType, int drivingSide) {
@@ -162,8 +161,7 @@ public class ManeuverMapper {
     }
 
     /** Presence-aware entry point: a received -1 degree value is real geometry. */
-    public static int[] map(int maneuverType, int turnAngle, int junctionType, int drivingSide,
-                            boolean anglePresent) {
+    public static int[] map(int maneuverType, int turnAngle, int junctionType, int drivingSide, boolean anglePresent) {
         if (!anglePresent) turnAngle = 1000;
         /* Apps may supply a maneuver type without optional junction metadata.
          * Use ordinary mapping for absence only; preserve explicit junctions and
@@ -185,55 +183,53 @@ public class ManeuverMapper {
         if (maneuverType == MT_NOT_SET) {
             mainElement = NO_SYMBOL;
             direction = DIR_STRAIGHT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
 
         /* Global mappings (apply regardless of junctionType) */
         if (maneuverType == MT_NO_TURN || maneuverType == MT_FOLLOW_ROAD) {
             mainElement = FOLLOW_STREET;
             direction = DIR_STRAIGHT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_ARRIVE_END_OF_NAVIGATION
-            || maneuverType == MT_ARRIVE_AT_DESTINATION
-            || maneuverType == MT_ARRIVE_END_OF_DIRECTIONS) {
+                || maneuverType == MT_ARRIVE_AT_DESTINATION
+                || maneuverType == MT_ARRIVE_END_OF_DIRECTIONS) {
             mainElement = ARRIVED;
             direction = DIR_STRAIGHT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_CHANGE_HIGHWAY_LEFT) {
             mainElement = CHANGE_LANE;
             direction = DIR_LEFT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_CHANGE_HIGHWAY_RIGHT) {
             mainElement = CHANGE_LANE;
             direction = DIR_RIGHT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_ENTER_FERRY || maneuverType == MT_CHANGE_FERRY) {
             mainElement = FOLLOW_STREET;
             direction = DIR_STRAIGHT;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
-        if (maneuverType == MT_START_ROUTE
-            || maneuverType == MT_EXIT_FERRY
-            || maneuverType == MT_CHANGE_HIGHWAY) {
+        if (maneuverType == MT_START_ROUTE || maneuverType == MT_EXIT_FERRY || maneuverType == MT_CHANGE_HIGHWAY) {
             mainElement = TURN;
             direction = directionFromTurnAngle(turnAngle);
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_U_TURN_AT_ROUNDABOUT) {
             mainElement = (drivingSide == DRIVING_SIDE_LEFT) ? ROUNDABOUT_TRS_LEFT : ROUNDABOUT_TRS_RIGHT;
             direction = DIR_UTURN;
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType == MT_ENTER_ROUNDABOUT) {
             /* MHI3 maps ENTER_ROUNDABOUT to TURN left/right depending on driving side. */
             mainElement = TURN;
             direction = (drivingSide == DRIVING_SIDE_LEFT) ? DIR_LEFT : DIR_RIGHT;
             direction = applyDsiNavBapDirectionOverride(maneuverType, direction);
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
 
         /* Roundabout family, mapped from the type alone (no junctionType gate). */
@@ -241,13 +237,13 @@ public class ManeuverMapper {
             mainElement = (drivingSide == DRIVING_SIDE_LEFT) ? EXIT_ROUNDABOUT_TRS_LEFT : EXIT_ROUNDABOUT_TRS_RIGHT;
             direction = (drivingSide == DRIVING_SIDE_LEFT) ? DIR_LEFT : DIR_RIGHT;
             /* DSINavBap override is skipped for this type */
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
         if (maneuverType >= MT_ROUNDABOUT_EXIT_1 && maneuverType <= MT_ROUNDABOUT_EXIT_19) {
             mainElement = (drivingSide == DRIVING_SIDE_LEFT) ? ROUNDABOUT_TRS_LEFT : ROUNDABOUT_TRS_RIGHT;
             direction = directionFromAngle16(turnAngle);
             /* DSINavBap override is skipped for this type */
-            return new int[] { mainElement, direction };
+            return new int[] {mainElement, direction};
         }
 
         switch (maneuverType) {
@@ -302,8 +298,7 @@ public class ManeuverMapper {
                 if (hasDirectionalTurnAngle(turnAngle)) {
                     direction = (turnAngle < 0) ? DIR_LEFT : DIR_RIGHT;
                 } else {
-                    direction = (drivingSide == DRIVING_SIDE_LEFT)
-                        ? DIR_RIGHT : DIR_LEFT;
+                    direction = (drivingSide == DRIVING_SIDE_LEFT) ? DIR_RIGHT : DIR_LEFT;
                 }
                 break;
 
@@ -366,7 +361,7 @@ public class ManeuverMapper {
          */
         direction = applyDsiNavBapDirectionOverride(maneuverType, direction);
 
-        return new int[] { mainElement, direction };
+        return new int[] {mainElement, direction};
     }
 
     private static boolean hasDirectionalTurnAngle(int turnAngle) {
@@ -384,29 +379,29 @@ public class ManeuverMapper {
     private static int applyDsiNavBapDirectionOverride(int maneuverType, int dir) {
         /* Skip override for roundabout + uturn actions (DSINavBap action in {5..8}). */
         if (maneuverType == MT_ENTER_ROUNDABOUT
-            || maneuverType == MT_EXIT_ROUNDABOUT
-            || maneuverType == MT_U_TURN_AT_ROUNDABOUT
-            || maneuverType == MT_U_TURN
-            || maneuverType == MT_START_ROUTE_WITH_U_TURN
-            || maneuverType == MT_U_TURN_WHEN_POSSIBLE
-            || (maneuverType >= MT_ROUNDABOUT_EXIT_1 && maneuverType <= MT_ROUNDABOUT_EXIT_19)) {
+                || maneuverType == MT_EXIT_ROUNDABOUT
+                || maneuverType == MT_U_TURN_AT_ROUNDABOUT
+                || maneuverType == MT_U_TURN
+                || maneuverType == MT_START_ROUTE_WITH_U_TURN
+                || maneuverType == MT_U_TURN_WHEN_POSSIBLE
+                || (maneuverType >= MT_ROUNDABOUT_EXIT_1 && maneuverType <= MT_ROUNDABOUT_EXIT_19)) {
             return dir;
         }
         /* Preserve the chosen ramp/turn variants. TURN supports slight/normal/sharp
          * directions in the HUD LUT; ramps use a single slight TURN. End-of-road
          * types carry one actual junction turn, so retain its available angle. */
         if (maneuverType == MT_OFF_RAMP
-            || maneuverType == MT_ON_RAMP
-            || maneuverType == MT_HIGHWAY_OFF_RAMP_LEFT
-            || maneuverType == MT_HIGHWAY_OFF_RAMP_RIGHT
-            || maneuverType == MT_KEEP_LEFT
-            || maneuverType == MT_KEEP_RIGHT
-            || maneuverType == MT_SLIGHT_LEFT_TURN
-            || maneuverType == MT_SLIGHT_RIGHT_TURN
-            || maneuverType == MT_SHARP_LEFT_TURN
-            || maneuverType == MT_SHARP_RIGHT_TURN
-            || maneuverType == MT_LEFT_TURN_AT_END
-            || maneuverType == MT_RIGHT_TURN_AT_END) {
+                || maneuverType == MT_ON_RAMP
+                || maneuverType == MT_HIGHWAY_OFF_RAMP_LEFT
+                || maneuverType == MT_HIGHWAY_OFF_RAMP_RIGHT
+                || maneuverType == MT_KEEP_LEFT
+                || maneuverType == MT_KEEP_RIGHT
+                || maneuverType == MT_SLIGHT_LEFT_TURN
+                || maneuverType == MT_SLIGHT_RIGHT_TURN
+                || maneuverType == MT_SHARP_LEFT_TURN
+                || maneuverType == MT_SHARP_RIGHT_TURN
+                || maneuverType == MT_LEFT_TURN_AT_END
+                || maneuverType == MT_RIGHT_TURN_AT_END) {
             return dir;
         }
 
@@ -418,10 +413,10 @@ public class ManeuverMapper {
     }
 
     /**
-     * MHI3 roundabout exit direction encoding uses 16-step values (0..240 step 16),
-     * derived by quantizing the exit angle to the nearest multiple of 22.5 degrees.
+     * MHI3 roundabout exit direction encoding uses 16-step values (0..240 step 16), derived by quantizing the exit
+     * angle to the nearest multiple of 22.5 degrees.
      *
-     * Table extracted from MHI3 tbt_renderer init (unk_530F68 + unk_531010).
+     * <p>Table extracted from MHI3 tbt_renderer init (unk_530F68 + unk_531010).
      */
     public static int directionFromAngle16(int angle) {
         /* rgd_tlv supplies +1000 when JunctionElementExitAngle is absent;
@@ -446,18 +441,14 @@ public class ManeuverMapper {
         if (idx > 16) idx = 16;
 
         /* Direction codes extracted from unk_531010 (ordered by angle ascending). */
-        final int[] DIR16 = {
-            128, 112, 96, 80, 64, 48, 32, 16, 0, 240, 224, 208, 192, 176, 160, 144, 128
-        };
+        final int[] DIR16 = {128, 112, 96, 80, 64, 48, 32, 16, 0, 240, 224, 208, 192, 176, 160, 144, 128};
         return DIR16[idx];
     }
 
     /**
-     * Derive direction from turnAngle for generic maneuver types
-     * (START_ROUTE, EXIT_FERRY, CHANGE_HIGHWAY).
-     * Select the closest supported TURN direction, at 45-degree intervals.
-     * A generic maneuver has no explicit left/right category to override the
-     * actual angle. Do not turn every small nonzero heading change into 90 degrees.
+     * Derive direction from turnAngle for generic maneuver types (START_ROUTE, EXIT_FERRY, CHANGE_HIGHWAY). Select the
+     * closest supported TURN direction, at 45-degree intervals. A generic maneuver has no explicit left/right category
+     * to override the actual angle. Do not turn every small nonzero heading change into 90 degrees.
      */
     private static int directionFromTurnAngle(int turnAngle) {
         /* Safety sentinels must be handled before signed direction/quantization.
@@ -508,22 +499,20 @@ public class ManeuverMapper {
     }
 
     /**
-     * Check if maneuver type is highway-related (ramps, highway changes).
-     * Used for distance threshold selection: highway maneuvers need earlier
-     * warning because of higher speeds.
+     * Check if maneuver type is highway-related (ramps, highway changes). Used for distance threshold selection:
+     * highway maneuvers need earlier warning because of higher speeds.
      */
     public static boolean isHighwayManeuver(int maneuverType) {
         return maneuverType == MT_OFF_RAMP
-            || maneuverType == MT_ON_RAMP
-            || maneuverType == MT_HIGHWAY_OFF_RAMP_LEFT
-            || maneuverType == MT_HIGHWAY_OFF_RAMP_RIGHT
-            || maneuverType == MT_CHANGE_HIGHWAY
-            || maneuverType == MT_CHANGE_HIGHWAY_LEFT
-            || maneuverType == MT_CHANGE_HIGHWAY_RIGHT;
+                || maneuverType == MT_ON_RAMP
+                || maneuverType == MT_HIGHWAY_OFF_RAMP_LEFT
+                || maneuverType == MT_HIGHWAY_OFF_RAMP_RIGHT
+                || maneuverType == MT_CHANGE_HIGHWAY
+                || maneuverType == MT_CHANGE_HIGHWAY_LEFT
+                || maneuverType == MT_CHANGE_HIGHWAY_RIGHT;
     }
 
     public static boolean isValidType(int maneuverType) {
         return maneuverType >= MT_NO_TURN && maneuverType <= MT_CHANGE_HIGHWAY_RIGHT;
     }
-
 }

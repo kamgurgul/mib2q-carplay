@@ -30,19 +30,32 @@ uint8_t* hook_identify_grow(hook_context_t* ctx, size_t len, size_t new_len, siz
 /* An Identify with a name parameter (id 0) and, optionally, a component holding id 34. */
 static size_t identify(uint8_t* b, int nested34, int top34) {
     size_t n = 6;
-    b[0] = IAP2_SYNC1; b[1] = IAP2_SYNC2; write_be16(b + 4, IAP2_MSG_IDENTIFY);
-    write_be16(b + n, 8); write_be16(b + n + 2, 0); memcpy(b + n + 4, "Car", 4); n += 8;
+    b[0] = IAP2_SYNC1;
+    b[1] = IAP2_SYNC2;
+    write_be16(b + 4, IAP2_MSG_IDENTIFY);
+    write_be16(b + n, 8);
+    write_be16(b + n + 2, 0);
+    memcpy(b + n + 4, "Car", 4);
+    n += 8;
     if (nested34) {   /* component 17 containing a sub-parameter 34 */
-        write_be16(b + n, 10); write_be16(b + n + 2, 17);
-        write_be16(b + n + 4, 6); write_be16(b + n + 6, 34); write_be16(b + n + 8, 1); n += 10;
+        write_be16(b + n, 10);
+        write_be16(b + n + 2, 17);
+        write_be16(b + n + 4, 6);
+        write_be16(b + n + 6, 34);
+        write_be16(b + n + 8, 1);
+        n += 10;
     }
-    if (top34) { write_be16(b + n, 6); write_be16(b + n + 2, 34); write_be16(b + n + 4, 7); n += 6; }
+    if (top34) {
+        write_be16(b + n, 6);
+        write_be16(b + n + 2, 34);
+        write_be16(b + n + 4, 7);
+        n += 6;
+    }
     write_be16(b + 2, (uint16_t)n);
     return n;
 }
 
-int main(void)
-{
+int main(void) {
     uint8_t b[512];
     size_t n, out;
     unlink(MAPS_PROFILE_OFF_PATH);
@@ -70,17 +83,25 @@ int main(void)
     assert(grow_calls == 1 && out == n + 21 && read_be16(grown + 2) == out);
 
     /* Malformed: bad header length, truncated parameter, wrong message, bad sync. */
-    n = identify(b, 0, 0); write_be16(b + 2, (uint16_t)(n + 1));
+    n = identify(b, 0, 0);
+    write_be16(b + 2, (uint16_t)(n + 1));
     assert(maps_profile_identify(NULL, b, n, sizeof(b)) == n);
-    n = identify(b, 0, 0); write_be16(b + 6, 200);
+    n = identify(b, 0, 0);
+    write_be16(b + 6, 200);
     assert(maps_profile_identify(NULL, b, n, sizeof(b)) == n);
-    n = identify(b, 0, 0); write_be16(b + 4, 0x1D02);
+    n = identify(b, 0, 0);
+    write_be16(b + 4, 0x1D02);
     assert(maps_profile_identify(NULL, b, n, sizeof(b)) == n);
-    n = identify(b, 0, 0); b[0] = 0;
+    n = identify(b, 0, 0);
+    b[0] = 0;
     assert(maps_profile_identify(NULL, b, n, sizeof(b)) == n);
 
     /* Off marker. */
-    { FILE* f = fopen(MAPS_PROFILE_OFF_PATH, "w"); assert(f); fclose(f); }
+    {
+        FILE* f = fopen(MAPS_PROFILE_OFF_PATH, "w");
+        assert(f);
+        fclose(f);
+    }
     n = identify(b, 0, 0);
     assert(maps_profile_identify(NULL, b, n, sizeof(b)) == n);
     unlink(MAPS_PROFILE_OFF_PATH);

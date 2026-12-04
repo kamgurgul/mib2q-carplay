@@ -32,16 +32,14 @@
 #include <unistd.h>
 
 /* CLOCK_MONOTONIC = uptime on QNX: the renderer compares the stamp with its own clock. */
-static uint64_t mono_ms(void)
-{
+static uint64_t mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
 }
 
 /* pid in the renderer's active file: 0 = none or stale, -1 = present but not readable yet. */
-static int active_pid(void)
-{
+static int active_pid(void) {
     char b[32];
     int fd, pid = 0;
     ssize_t n;
@@ -56,8 +54,7 @@ static int active_pid(void)
     return pid;
 }
 
-int aa_hw_yield(const char *why)
-{
+int aa_hw_yield(const char *why) {
     char b[32];
     int fd, n, pid;
     uint64_t t0 = mono_ms();
@@ -80,11 +77,10 @@ int aa_hw_yield(const char *why)
         pid = active_pid();
     }
     if (pid) {
-        aa_log("hw.yield why=%s renderer=%d still holds the decoder after %u ms; continuing",
-               why, pid, (unsigned)AA_HW_YIELD_WAIT_MS);
+        aa_log("hw.yield why=%s renderer=%d still holds the decoder after %u ms; continuing", why, pid,
+               (unsigned)AA_HW_YIELD_WAIT_MS);
         return AA_YIELD_TIMEOUT;
     }
-    aa_log("hw.yield why=%s renderer released the decoder in %llu ms", why,
-           (unsigned long long)(mono_ms() - t0));
+    aa_log("hw.yield why=%s renderer released the decoder in %llu ms", why, (unsigned long long)(mono_ms() - t0));
     return AA_YIELD_RELEASED;
 }

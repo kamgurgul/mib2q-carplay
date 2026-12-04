@@ -23,22 +23,22 @@ typedef struct {
 
 static int fails = 0;
 
-#define CHECK(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, msg); \
-        fails++; \
-    } \
-} while (0)
+#define CHECK(cond, msg)                                                    \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, msg); \
+            fails++;                                                        \
+        }                                                                   \
+    } while (0)
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     void *fake;
     fake_omx_state_t *st;
     const char *core_paths[3];
-    const char *bad_paths[2] = { "/nonexistent/libOmxCore_does_not_exist.so", NULL };
+    const char *bad_paths[2] = {"/nonexistent/libOmxCore_does_not_exist.so", NULL};
     const altr_omx_core_t *c1, *c2, *c3;
     OMX_HANDLETYPE h = NULL;
-    OMX_CALLBACKTYPE cbs = { NULL, NULL, NULL };
+    OMX_CALLBACKTYPE cbs = {NULL, NULL, NULL};
     char name[32];
 
     if (argc < 2) {
@@ -91,8 +91,7 @@ int main(int argc, char **argv)
     /* 4. Optional OMX_ComponentNameEnum is exposed. */
     c3 = altr_omx_core_acquire_from(NULL, core_paths);
     CHECK(c3 && c3->name_enum != NULL, "OMX_ComponentNameEnum resolved");
-    if (c3 && c3->name_enum)
-        CHECK(c3->name_enum(name, sizeof(name), 0) == 0, "OMX_ComponentNameEnum callable");
+    if (c3 && c3->name_enum) CHECK(c3->name_enum(name, sizeof(name), 0) == 0, "OMX_ComponentNameEnum callable");
 
     if (fails) {
         fprintf(stderr, "altscreen_omx_core_test: %d failure(s)\n", fails);

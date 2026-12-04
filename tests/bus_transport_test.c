@@ -13,7 +13,7 @@ static char g_crash_note_path[64];
 static void *test_malloc(size_t);
 static ssize_t test_send(int, const void *, size_t, int);
 #define malloc test_malloc
-#define send test_send
+#define send   test_send
 #include "../hook/framework/bus.c"
 #undef malloc
 #undef send
@@ -36,8 +36,7 @@ static ssize_t test_send(int fd, const void *data, size_t len, int flags) {
             errno = EPIPE;
             return -1;
         }
-        if (len > (size_t)(fail_send_at_byte - sent_bytes))
-            len = (size_t)(fail_send_at_byte - sent_bytes);
+        if (len > (size_t)(fail_send_at_byte - sent_bytes)) len = (size_t)(fail_send_at_byte - sent_bytes);
     }
     if (len > 5) len = 5; /* every header and payload uses short writes */
     ssize_t result = send(fd, data, len, flags);
@@ -85,7 +84,8 @@ static void cache_allocation_failure(void) {
     assert_wire_frame(pair[1], EVT_SYNC_BEGIN, NULL, 0);
     assert_wire_frame(pair[1], EVT_COVERART, old, sizeof(old));
     assert_wire_frame(pair[1], EVT_SYNC_END, NULL, 0);
-    close(pair[0]); close(pair[1]);
+    close(pair[0]);
+    close(pair[1]);
 }
 
 static pthread_mutex_t reader_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -123,8 +123,7 @@ static void snapshot_failure(void) {
     assert(pthread_join(reader, NULL) == 0);
     assert(reader_result == -1); /* retirement wakes the connector's recv */
     release_connection(pair[0], g_client_gen);
-    while ((n = recv(pair[1], wire + received, sizeof(wire) - received, 0)) > 0)
-        received += (size_t)n;
+    while ((n = recv(pair[1], wire + received, sizeof(wire) - received, 0)) > 0) received += (size_t)n;
     assert(n == 0 && received == (size_t)fail_send_at_byte);
     close(pair[1]);
     reset_send_fault();
@@ -134,7 +133,8 @@ static void snapshot_failure(void) {
     fail_send_at_byte = 3;
     assert(send_sync_snapshot(pair[0], 0, false) == -1);
     assert(failed_send && !sends_after_failure);
-    close(pair[0]); close(pair[1]);
+    close(pair[0]);
+    close(pair[1]);
     reset_send_fault();
 }
 
@@ -150,10 +150,15 @@ static void reused_descriptor(void) {
     close(old_pair[1]);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     /* Force the same descriptor even on hosts with a different allocator. */
-    if (pair[1] == old_fd) { int tmp = pair[0]; pair[0] = pair[1]; pair[1] = tmp; }
+    if (pair[1] == old_fd) {
+        int tmp = pair[0];
+        pair[0] = pair[1];
+        pair[1] = tmp;
+    }
     if (pair[0] != old_fd) {
         assert(dup2(pair[0], old_fd) == old_fd);
-        close(pair[0]); pair[0] = old_fd;
+        close(pair[0]);
+        pair[0] = old_fd;
     }
     g_client_fd = pair[0];
     ++g_client_gen;
@@ -172,13 +177,12 @@ static void reused_descriptor(void) {
  * signal, so dio_manager keeps its core dump (issue #43). */
 static void crash_note(void) {
     char buf[256], want[40];
-    struct rlimit noCore = { 0, 0 };
+    struct rlimit noCore = {0, 0};
     ssize_t n;
     pid_t child;
     int status, fd;
 
-    snprintf(g_crash_note_path, sizeof(g_crash_note_path), "/tmp/bus_crash_note.%ld",
-             (long)getpid());
+    snprintf(g_crash_note_path, sizeof(g_crash_note_path), "/tmp/bus_crash_note.%ld", (long)getpid());
     unlink(g_crash_note_path);
     child = fork();
     assert(child >= 0);

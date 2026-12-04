@@ -29,15 +29,16 @@ public final class ClusterGalSink implements VcMapViewGate.Sink {
     }
 
     public void forwardLater() {
-        Runnable r = new Runnable() {
-            public void run() {
-                try {
-                    cs.forwardGALStateRaw(VcMapViewGate.takeEffective());
-                } catch (Throwable t) {
-                    Log.w("AA", "vcmap: setGALState re-forward failed: " + t);
-                }
-            }
-        };
+        Runnable r =
+                new Runnable() {
+                    public void run() {
+                        try {
+                            cs.forwardGALStateRaw(VcMapViewGate.takeEffective());
+                        } catch (Throwable t) {
+                            Log.w("AA", "vcmap: setGALState re-forward failed: " + t);
+                        }
+                    }
+                };
         Navigation navigation = null;
         try {
             navigation = Navigation.getInstance();

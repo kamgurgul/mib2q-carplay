@@ -16,21 +16,17 @@ static int g_omx_deps_loaded = 0;
 static void *g_omx_dl = NULL;
 static altr_omx_core_t g_omx_core;
 
-static void *open_first(const char *const *paths, int log_loaded)
-{
+static void *open_first(const char *const *paths, int log_loaded) {
     void *h = NULL;
     if (!paths) return NULL;
     for (; *paths && !h; ++paths) {
         h = dlopen(*paths, RTLD_NOW | RTLD_GLOBAL);
-        if (h && log_loaded)
-            fprintf(stderr, "omx_core: loaded %s\n", *paths);
+        if (h && log_loaded) fprintf(stderr, "omx_core: loaded %s\n", *paths);
     }
     return h;
 }
 
-const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps,
-                                                  const char *const *core_paths)
-{
+const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps, const char *const *core_paths) {
     omx_fn_init omx_init;
     omx_fn_get_handle get_handle;
     omx_fn_free_handle free_handle;
@@ -44,8 +40,7 @@ const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps
     }
 
     if (!g_omx_deps_loaded && deps) {
-        for (; *deps; ++deps)
-            (void)open_first(*deps, 0);
+        for (; *deps; ++deps) (void)open_first(*deps, 0);
         g_omx_deps_loaded = 1;
     }
 
@@ -53,8 +48,7 @@ const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps
         g_omx_dl = open_first(core_paths, 1);
         if (!g_omx_dl) {
             const char *dlerr = dlerror();
-            fprintf(stderr, "omx_core: libOmxCore.so not loadable: %s\n",
-                    dlerr ? dlerr : "unknown error");
+            fprintf(stderr, "omx_core: libOmxCore.so not loadable: %s\n", dlerr ? dlerr : "unknown error");
             pthread_mutex_unlock(&g_omx_lock);
             return NULL;
         }
@@ -85,24 +79,16 @@ const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps
     return &g_omx_core;
 }
 
-const altr_omx_core_t *altr_omx_core_acquire(void)
-{
-    static const char *const dep_ctx[] = {
-        "/mnt/app/armle/lib/libomxctx.so.1", "libomxctx.so.1", NULL
-    };
-    static const char *const dep_base[] = {
-        "/mnt/app/armle/lib/libOmxBase.so", "libOmxBase.so", NULL
-    };
-    static const char *const *const deps[] = { dep_ctx, dep_base, NULL };
-    static const char *const core_paths[] = {
-        "/mnt/app/armle/lib/libOmxCore.so", "libOmxCore.so", NULL
-    };
+const altr_omx_core_t *altr_omx_core_acquire(void) {
+    static const char *const dep_ctx[] = {"/mnt/app/armle/lib/libomxctx.so.1", "libomxctx.so.1", NULL};
+    static const char *const dep_base[] = {"/mnt/app/armle/lib/libOmxBase.so", "libOmxBase.so", NULL};
+    static const char *const *const deps[] = {dep_ctx, dep_base, NULL};
+    static const char *const core_paths[] = {"/mnt/app/armle/lib/libOmxCore.so", "libOmxCore.so", NULL};
     return altr_omx_core_acquire_from(deps, core_paths);
 }
 
 #ifdef ALTR_OMX_CORE_TESTING
-void altr_omx_core_reset_for_test(void)
-{
+void altr_omx_core_reset_for_test(void) {
     pthread_mutex_lock(&g_omx_lock);
     g_omx_ready = 0;
     g_omx_deps_loaded = 0;

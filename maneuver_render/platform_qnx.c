@@ -32,7 +32,7 @@
 static EGLDisplay g_egl_display = EGL_NO_DISPLAY;
 static EGLSurface g_egl_surface = EGL_NO_SURFACE;
 static EGLContext g_egl_context = EGL_NO_CONTEXT;
-static EGLConfig  g_egl_config  = 0;          /* saved for window recreate */
+static EGLConfig g_egl_config = 0;          /* saved for window recreate */
 static int g_width = 0, g_height = 0;
 static volatile int g_should_close = 0;
 
@@ -70,12 +70,12 @@ static int ensure_cluster_window(void) {
     if (g_cs) return 0;
     cluster_surface_cfg cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.id          = g_displayable_id;   /* 98 */
-    cfg.width       = g_width;
-    cfg.height      = g_height;
-    cfg.format      = 8;                  /* SCREEN_FORMAT_RGBA8888 */
-    cfg.usage       = 0x20;               /* SCREEN_USAGE_OPENGL_ES2 */
-    cfg.nbuffers    = 2;                  /* double-buffered (swap interval 2) */
+    cfg.id = g_displayable_id;   /* 98 */
+    cfg.width = g_width;
+    cfg.height = g_height;
+    cfg.format = 8;                  /* SCREEN_FORMAT_RGBA8888 */
+    cfg.usage = 0x20;               /* SCREEN_USAGE_OPENGL_ES2 */
+    cfg.nbuffers = 2;                  /* double-buffered (swap interval 2) */
     cfg.transparent = 1;
     g_cs = cluster_surface_create(&cfg);
     if (!g_cs) {
@@ -108,8 +108,7 @@ static int create_window_and_egl_surface(void) {
      * native state before EGL snapshots the new window. */
     {
         int interval = 2, actual = -1;
-        if (screen_set_window_property_iv(cluster_surface_window(g_cs),
-                SCREEN_PROPERTY_SWAP_INTERVAL, &interval) != 0)
+        if (screen_set_window_property_iv(cluster_surface_window(g_cs), SCREEN_PROPERTY_SWAP_INTERVAL, &interval) != 0)
             fprintf(stderr, "platform_qnx: native swap interval request failed errno=%d\n", errno);
         else {
             screen_get_window_property_iv(cluster_surface_window(g_cs), SCREEN_PROPERTY_SWAP_INTERVAL, &actual);
@@ -192,9 +191,7 @@ void platform_check_and_recover_window(void) {
         platform_recreate_window("egl surface missing");
         return;
     }
-    if (cluster_surface_lost(g_cs)) {
-        platform_recreate_window("window lost/disowned");
-    }
+    if (cluster_surface_lost(g_cs)) { platform_recreate_window("window lost/disowned"); }
 }
 
 /* Destroy our managed window so displaymanager's m_surfaceSources[98] clears
@@ -212,27 +209,32 @@ void platform_release_displayable(void) {
 /* Context focus is Java-driven now (DisplayManager.switchContext); this
  * renderer runs no dmdt.  Kept as a no-op so main.c / the macOS stub still
  * link against the same symbol. */
-void platform_ensure_focus(void) {
-}
+void platform_ensure_focus(void) {}
 
 static void signal_handler(int sig) {
     /* Only use async-signal-safe functions (write, signal, raise). */
     static const char msg_segv[] = "platform_qnx: caught SIGSEGV\n";
     static const char msg_abrt[] = "platform_qnx: caught SIGABRT\n";
     static const char msg_term[] = "platform_qnx: caught SIGTERM\n";
-    static const char msg_unk[]  = "platform_qnx: caught signal\n";
+    static const char msg_unk[] = "platform_qnx: caught signal\n";
 
     const char *msg = msg_unk;
     size_t n = sizeof(msg_unk) - 1;
-    if (sig == SIGSEGV)      { msg = msg_segv; n = sizeof(msg_segv) - 1; }
-    else if (sig == SIGABRT) { msg = msg_abrt; n = sizeof(msg_abrt) - 1; }
-    else if (sig == SIGTERM) { msg = msg_term; n = sizeof(msg_term) - 1; }
-    if (write(STDERR_FILENO, msg, n) < 0) { /* nothing more a signal handler can do */ }
+    if (sig == SIGSEGV) {
+        msg = msg_segv;
+        n = sizeof(msg_segv) - 1;
+    } else if (sig == SIGABRT) {
+        msg = msg_abrt;
+        n = sizeof(msg_abrt) - 1;
+    } else if (sig == SIGTERM) {
+        msg = msg_term;
+        n = sizeof(msg_term) - 1;
+    }
+    if (write(STDERR_FILENO, msg, n) < 0) { /* nothing more a signal handler can do */
+    }
 
     g_should_close = 1;
-    if (sig == SIGTERM) {
-        return;
-    }
+    if (sig == SIGTERM) { return; }
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -245,11 +247,10 @@ int platform_init(int width, int height) {
      * No env override — pointing the renderer at a different id would silently
      * leave us out of the cluster MOST encoder path. */
     g_displayable_id = CR_DISPLAYABLE_ID;
-    g_context_id     = read_env_int("CR_CONTEXT_ID", CR_CONTEXT_ID);
-    g_display_id     = read_env_int("CR_DISPLAY_ID", CR_DISPLAY_ID);
+    g_context_id = read_env_int("CR_CONTEXT_ID", CR_CONTEXT_ID);
+    g_display_id = read_env_int("CR_DISPLAY_ID", CR_DISPLAY_ID);
 
-    if (!getenv("IPL_CONFIG_DIR"))
-        putenv("IPL_CONFIG_DIR=/etc/eso/production");
+    if (!getenv("IPL_CONFIG_DIR")) putenv("IPL_CONFIG_DIR=/etc/eso/production");
 
     signal(SIGTERM, signal_handler);
     signal(SIGSEGV, signal_handler);
@@ -259,16 +260,15 @@ int platform_init(int width, int height) {
     /* Force line-buffered stderr so output isn't lost on crash */
     setvbuf(stderr, NULL, _IOLBF, 0);
 
-    fprintf(stderr, "platform_qnx: displayable=%d context=%d display=%d\n",
-            g_displayable_id, g_context_id, g_display_id);
+    fprintf(stderr, "platform_qnx: displayable=%d context=%d display=%d\n", g_displayable_id, g_context_id,
+            g_display_id);
     fprintf(stderr, "platform_qnx: LD_LIBRARY_PATH=%s\n",
             getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "(unset)");
     fprintf(stderr, "platform_qnx: IPL_CONFIG_DIR=%s\n",
             getenv("IPL_CONFIG_DIR") ? getenv("IPL_CONFIG_DIR") : "(unset)");
     {
         char cwd[256];
-        fprintf(stderr, "platform_qnx: pid=%d ppid=%d cwd=%s\n",
-                getpid(), getppid(),
+        fprintf(stderr, "platform_qnx: pid=%d ppid=%d cwd=%s\n", getpid(), getppid(),
                 getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
     }
 
@@ -294,19 +294,25 @@ int platform_init(int width, int height) {
     fprintf(stderr, "%s platform_qnx: EGL %d.%d\n", log_stamp(), major, minor);
 
     /* No MSAA — FXAA post-process handles edge smoothing instead */
-    EGLint config_attrs[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-        EGL_NONE
-    };
+    EGLint config_attrs[] = {EGL_SURFACE_TYPE,
+                             EGL_WINDOW_BIT,
+                             EGL_RENDERABLE_TYPE,
+                             EGL_OPENGL_ES2_BIT,
+                             EGL_RED_SIZE,
+                             8,
+                             EGL_GREEN_SIZE,
+                             8,
+                             EGL_BLUE_SIZE,
+                             8,
+                             EGL_ALPHA_SIZE,
+                             8,
+                             EGL_NONE};
 
     EGLint num_configs = 0;
     fprintf(stderr, "platform_qnx: eglChooseConfig...\n");
-    if (!eglChooseConfig(g_egl_display, config_attrs, &g_egl_config, 1, &num_configs) ||
-        num_configs == 0) {
-            fprintf(stderr, "platform_qnx: FAIL eglChooseConfig (err=0x%x)\n", eglGetError());
-            return -1;
+    if (!eglChooseConfig(g_egl_display, config_attrs, &g_egl_config, 1, &num_configs) || num_configs == 0) {
+        fprintf(stderr, "platform_qnx: FAIL eglChooseConfig (err=0x%x)\n", eglGetError());
+        return -1;
     }
     fprintf(stderr, "platform_qnx: got %d config(s)\n", num_configs);
 
@@ -315,7 +321,7 @@ int platform_init(int width, int height) {
     /* Create the EGL context up-front (no surface needed for it).  This way
      * create_window_and_egl_surface() can perform eglMakeCurrent itself,
      * and the same helper is reusable from the recreate-on-loss path. */
-    EGLint ctx_attrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLint ctx_attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     eglBindAPI(EGL_OPENGL_ES_API);
     fprintf(stderr, "platform_qnx: eglCreateContext...\n");
     g_egl_context = eglCreateContext(g_egl_display, g_egl_config, EGL_NO_CONTEXT, ctx_attrs);
@@ -324,26 +330,19 @@ int platform_init(int width, int height) {
         return -1;
     }
 
-    fprintf(stderr, "platform_qnx: display_create_window(%dx%d, disp=%d)...\n",
-            width, height, g_displayable_id);
-    if (create_window_and_egl_surface() != 0) {
-        return -1;
-    }
+    fprintf(stderr, "platform_qnx: display_create_window(%dx%d, disp=%d)...\n", width, height, g_displayable_id);
+    if (create_window_and_egl_surface() != 0) { return -1; }
     g_window_expected = 1;
 
     /* Keep the live BSP capability strings in the renderer log.  They are the
      * authoritative answer for cross-process Screen/EGL buffer import support;
      * SDK headers alone only describe APIs that may not be implemented by this
      * APQ8064 image. */
-    fprintf(stderr, "platform_qnx: EGL vendor=%s version=%s extensions=%s\n",
-            eglQueryString(g_egl_display, EGL_VENDOR),
-            eglQueryString(g_egl_display, EGL_VERSION),
-            eglQueryString(g_egl_display, EGL_EXTENSIONS));
+    fprintf(stderr, "platform_qnx: EGL vendor=%s version=%s extensions=%s\n", eglQueryString(g_egl_display, EGL_VENDOR),
+            eglQueryString(g_egl_display, EGL_VERSION), eglQueryString(g_egl_display, EGL_EXTENSIONS));
     fprintf(stderr, "platform_qnx: GL vendor=%s renderer=%s version=%s extensions=%s\n",
-            (const char *)glGetString(GL_VENDOR),
-            (const char *)glGetString(GL_RENDERER),
-            (const char *)glGetString(GL_VERSION),
-            (const char *)glGetString(GL_EXTENSIONS));
+            (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
+            (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_EXTENSIONS));
 
     /* Do NOT switch focus here.  Java waits for EVT_FRAME_READY and then
      * forces a real away->74 context transition so DisplayManager's
@@ -358,8 +357,7 @@ int platform_swap(void) {
     static unsigned failure_streak = 0;
     if (eglSwapBuffers(g_egl_display, g_egl_surface) == EGL_TRUE) {
         if (failure_streak > 0)
-            fprintf(stderr, "platform_qnx: eglSwapBuffers recovered after %u failures\n",
-                    failure_streak);
+            fprintf(stderr, "platform_qnx: eglSwapBuffers recovered after %u failures\n", failure_streak);
         failure_streak = 0;
         return 1;
     }
@@ -371,8 +369,7 @@ int platform_swap(void) {
     EGLint err = eglGetError();
     failure_streak++;
     if (failure_streak == 1 || (failure_streak % 30u) == 0)
-        fprintf(stderr, "platform_qnx: eglSwapBuffers failed err=0x%x streak=%u → recreate\n",
-                err, failure_streak);
+        fprintf(stderr, "platform_qnx: eglSwapBuffers failed err=0x%x streak=%u → recreate\n", err, failure_streak);
     platform_recreate_window("swap-failed");
     return 0;
 }
@@ -398,8 +395,7 @@ void platform_shutdown(void) {
      * Java's job now — this renderer runs no dmdt. */
     if (g_egl_display != EGL_NO_DISPLAY) {
         if (g_cs && cluster_surface_window(g_cs))
-            screen_set_window_property_iv(cluster_surface_window(g_cs),
-                                          SCREEN_PROPERTY_VISIBLE, &hidden);
+            screen_set_window_property_iv(cluster_surface_window(g_cs), SCREEN_PROPERTY_VISIBLE, &hidden);
         if (g_egl_context != EGL_NO_CONTEXT) glFinish();
         release_wait.tv_sec = 0;
         release_wait.tv_nsec = 50L * 1000L * 1000L;

@@ -1,7 +1,9 @@
 package com.luka.carplay.rgd;
 
-/** BAP FctID 19 fragment planner/timer. All calls are serialized by RouteGuidance.
- * Linear-size plan, no font/shaping work on ticks, no thread or frame backlog. */
+/**
+ * BAP FctID 19 fragment planner/timer. All calls are serialized by RouteGuidance. Linear-size plan, no font/shaping
+ * work on ticks, no thread or frame backlog.
+ */
 final class CurrentPositionScroll {
     static final int WIDTH_64 = (359 - 6) * 64; // uncalibrated EAL rounding reserve
     static final int MAX_BYTES = 96;
@@ -56,7 +58,7 @@ final class CurrentPositionScroll {
     private static int width(String text) {
         VCTextData data = VCTextData.get();
         int result = 0;
-        for (int i = 0; i < text.length();) {
+        for (int i = 0; i < text.length(); ) {
             int cp = VCUnicode.codePoint(text, i);
             result += data.advance(cp);
             i += VCUnicode.chars(cp);
@@ -66,7 +68,7 @@ final class CurrentPositionScroll {
 
     private static int bytes(String text) {
         int result = 0;
-        for (int i = 0; i < text.length();) {
+        for (int i = 0; i < text.length(); ) {
             int cp = VCUnicode.codePoint(text, i);
             result += VCUnicode.bytes(cp);
             i += VCUnicode.chars(cp);
@@ -86,13 +88,16 @@ final class CurrentPositionScroll {
         for (int c = 0; c < n; c++) {
             widths[c + 1] = widths[c];
             wire[c + 1] = wire[c];
-            for (int i = boundaries[c]; i < boundaries[c + 1];) {
+            for (int i = boundaries[c]; i < boundaries[c + 1]; ) {
                 int cp = VCUnicode.codePoint(source, i), props = data.props(cp);
                 int g = props & 31;
                 if (i == boundaries[c] && (g == 4 || g == 8) && (props & 65536) == 0)
                     widths[c + 1] += data.advance(0x25CC); // shaper's dotted-circle base for an orphan mark
                 int advance = (props & 65536) != 0 ? 0 : VCTextData.range(data.advances, cp, -1);
-                if (advance < 0) { missingGlyphs = true; advance = data.unknownAdvance; }
+                if (advance < 0) {
+                    missingGlyphs = true;
+                    advance = data.unknownAdvance;
+                }
                 widths[c + 1] += advance;
                 wire[c + 1] += VCUnicode.bytes(cp);
                 if ((props & 131072) != 0) hasRtl = true;
@@ -102,8 +107,10 @@ final class CurrentPositionScroll {
                 }
                 // Contextual/RTL text uses readable overlapping pages in logical
                 // order. The native VC still performs bidi and shaping itself.
-                if ((props & 131072) != 0 || (cp >= 0x900 && cp <= 0x1CFF)
-                        || (cp >= 0xA800 && cp <= 0xABFF) || (cp >= 0x11000 && cp <= 0x11FFF)) pages = true;
+                if ((props & 131072) != 0
+                        || (cp >= 0x900 && cp <= 0x1CFF)
+                        || (cp >= 0xA800 && cp <= 0xABFF)
+                        || (cp >= 0x11000 && cp <= 0x11FFF)) pages = true;
                 i += VCUnicode.chars(cp);
             }
         }
@@ -121,20 +128,26 @@ final class CurrentPositionScroll {
             }
         }
         if (fallback || n == 0) {
-            starts = new int[] {0}; ends = new int[] {0}; dwell = new int[] {HOLD_MS};
+            starts = new int[] {0};
+            ends = new int[] {0};
+            dwell = new int[] {HOLD_MS};
             return;
         }
         int[] first = new int[n], last = new int[n], times = new int[n];
         int count = 0, end = 0;
-        for (int start = 0; start < n;) {
+        for (int start = 0; start < n; ) {
             if (end < start) end = start;
-            while (end < n && widths[end + 1] - widths[start] <= availableWidth
+            while (end < n
+                    && widths[end + 1] - widths[start] <= availableWidth
                     && wire[end + 1] - wire[start] <= availableBytes) end++;
             int visibleEnd = end;
             if (pages && end < n) {
                 // Prefer a complete word, but retain at least 2/3 of the row.
                 for (int c = end; c > start + (end - start) * 2 / 3; c--) {
-                    if (source.charAt(boundaries[c] - 1) == ' ') { visibleEnd = c; break; }
+                    if (source.charAt(boundaries[c] - 1) == ' ') {
+                        visibleEnd = c;
+                        break;
+                    }
                 }
             }
             first[count] = boundaries[start];
@@ -142,7 +155,10 @@ final class CurrentPositionScroll {
             int next = pages ? start + Math.max(1, (visibleEnd - start) * 3 / 4) : start + 1;
             if (pages) {
                 for (int c = next; c < visibleEnd; c++) {
-                    if (source.charAt(boundaries[c] - 1) == ' ') { next = c; break; }
+                    if (source.charAt(boundaries[c] - 1) == ' ') {
+                        next = c;
+                        break;
+                    }
                 }
             }
             long step = (widths[next] - widths[start]) * 1000L / (24 * 64);
@@ -151,7 +167,9 @@ final class CurrentPositionScroll {
             if (visibleEnd == n) break;
             start = next;
         }
-        starts = new int[count]; ends = new int[count]; dwell = new int[count];
+        starts = new int[count];
+        ends = new int[count];
+        dwell = new int[count];
         System.arraycopy(first, 0, starts, 0, count);
         System.arraycopy(last, 0, ends, 0, count);
         System.arraycopy(times, 0, dwell, 0, count);
@@ -159,10 +177,14 @@ final class CurrentPositionScroll {
         dwell[count - 1] = Math.max(dwell[count - 1], HOLD_MS);
     }
 
-    boolean isFallback() { return fallback; }
+    boolean isFallback() {
+        return fallback;
+    }
 
-    /** Negative means no scheduled work. Clock corrections rebase the hold;
-     * a delayed wake advances at most one frame, never bursts a backlog. */
+    /**
+     * Negative means no scheduled work. Clock corrections rebase the hold; a delayed wake advances at most one frame,
+     * never bursts a backlog.
+     */
     long waitMillis(long now) {
         if (starts.length == 0 || (!pending && starts.length == 1)) return -1L;
         if (lastClock != 0 && (now < lastClock || now - lastClock > 60000L)) {
@@ -180,7 +202,11 @@ final class CurrentPositionScroll {
             pendingText = null;
         }
         if (pendingText == null) {
-            pendingText = directionMark + prefix + (fallback ? "\u2026" : source.substring(starts[frameIndex], ends[frameIndex])) + suffix;
+            pendingText =
+                    directionMark
+                            + prefix
+                            + (fallback ? "\u2026" : source.substring(starts[frameIndex], ends[frameIndex]))
+                            + suffix;
             if (pendingText.length() == 0) pendingText = "\u2026";
         }
         return pendingText;
@@ -189,7 +215,11 @@ final class CurrentPositionScroll {
     /** Used by initial/replay publication, preserving the current fragment. */
     String current() {
         if (pendingText == null) {
-            pendingText = directionMark + prefix + (fallback ? "\u2026" : source.substring(starts[frameIndex], ends[frameIndex])) + suffix;
+            pendingText =
+                    directionMark
+                            + prefix
+                            + (fallback ? "\u2026" : source.substring(starts[frameIndex], ends[frameIndex]))
+                            + suffix;
             if (pendingText.length() == 0) pendingText = "\u2026";
         }
         return pendingText;

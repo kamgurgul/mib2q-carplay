@@ -20,7 +20,7 @@ import java.io.RandomAccessFile;
 public final class AaClusterTheme {
     public static final String PATH = "/tmp/aa_cluster_theme";
 
-    private static int last = -1;   /* -1 unknown, 0 day, 1 night */
+    private static int last = -1; /* -1 unknown, 0 day, 1 night */
 
     private AaClusterTheme() {}
 
@@ -42,7 +42,12 @@ public final class AaClusterTheme {
         } catch (Throwable t) {
             /* retried on the next day/night update */
         } finally {
-            if (f != null) try { f.close(); } catch (Throwable t) { /* ignore */ }
+            if (f != null)
+                try {
+                    f.close();
+                } catch (Throwable t) {
+                    /* ignore */
+                }
         }
     }
 }

@@ -93,19 +93,20 @@ public final class AaCoverArt {
 
     private static void ensureWorkerLocked() {
         if (worker != null && worker.isAlive()) return;
-        Thread t = new Thread("carplay-aa-coverart") {
-            public void run() {
-                while (true) {
-                    try {
-                        step();
-                    } catch (InterruptedException e) {
-                        return;
-                    } catch (Throwable e) {
-                        Log.w(TAG, "worker: " + e);
+        Thread t =
+                new Thread("carplay-aa-coverart") {
+                    public void run() {
+                        while (true) {
+                            try {
+                                step();
+                            } catch (InterruptedException e) {
+                                return;
+                            } catch (Throwable e) {
+                                Log.w(TAG, "worker: " + e);
+                            }
+                        }
                     }
-                }
-            }
-        };
+                };
         t.setDaemon(true);
         worker = t;
         t.start();
@@ -120,15 +121,23 @@ public final class AaCoverArt {
             while (!(hasRequest && session) && !(!session && currentFile != null)) LOCK.wait();
             if (!session) {
                 cleanup = true;
-                url = null; seq = 0; gen = sessionGen;
+                url = null;
+                seq = 0;
+                gen = sessionGen;
             } else {
-                url = requestUrl; seq = requestSeq; gen = sessionGen;
+                url = requestUrl;
+                seq = requestSeq;
+                gen = sessionGen;
                 hasRequest = false;
             }
         }
         if (cleanup) {
-            deleteFile(currentFile); deleteFile(previousFile);
-            synchronized (LOCK) { currentFile = null; previousFile = null; }
+            deleteFile(currentFile);
+            deleteFile(previousFile);
+            synchronized (LOCK) {
+                currentFile = null;
+                previousFile = null;
+            }
             return;
         }
         if (url == null) {
@@ -174,25 +183,41 @@ public final class AaCoverArt {
         if (len > PngCover.MAX_FILE_BYTES) throw new PngCover.Rejected("file too large: " + len + " bytes");
         byte[] head = new byte[MIN_FILE_BYTES];
         InputStream in = new FileInputStream(f);
-        try { PngCover.readFully(in, head, 0, head.length); } finally { close(in); }
+        try {
+            PngCover.readFully(in, head, 0, head.length);
+        } finally {
+            close(in);
+        }
         byte[] out;
         String ext;
         if (PngCover.isPng(head)) {
             in = new BufferedInputStream(new FileInputStream(f), 8192);
-            try { out = PngCover.toCover(in, new int[2]); } finally { close(in); }
+            try {
+                out = PngCover.toCover(in, new int[2]);
+            } finally {
+                close(in);
+            }
             ext = ".png";
         } else if (PngCover.isJpeg(head)) {
             /* No JPEG decoder on J9: a small complete JPEG goes over unchanged. */
             if (len > JPEG_MAX_BYTES) throw new PngCover.Rejected("JPEG too large: " + len + " bytes");
             int[] wh;
             in = new BufferedInputStream(new FileInputStream(f), 4096);
-            try { wh = PngCover.jpegSize(in, len); } finally { close(in); }
+            try {
+                wh = PngCover.jpegSize(in, len);
+            } finally {
+                close(in);
+            }
             if (wh == null) throw new IOException("JPEG without frame header (truncated?)");
             if (wh[0] <= 0 || wh[1] <= 0 || wh[0] > JPEG_MAX_SIDE || wh[1] > JPEG_MAX_SIDE)
                 throw new PngCover.Rejected("JPEG " + wh[0] + "x" + wh[1] + " too large to pass through");
             out = new byte[(int) len];
             in = new FileInputStream(f);
-            try { PngCover.readFully(in, out, 0, out.length); } finally { close(in); }
+            try {
+                PngCover.readFully(in, out, 0, out.length);
+            } finally {
+                close(in);
+            }
             if (!PngCover.jpegComplete(out, out.length)) throw new IOException("JPEG incomplete");
             ext = ".jpg";
         } else {
@@ -203,10 +228,10 @@ public final class AaCoverArt {
         long crc = PngCover.crc32(0, out, 0, out.length) & 0xFFFFFFFFL;
         int id;
         synchronized (LOCK) {
-            if (gen != sessionGen || !session || seq != requestSeq) return;   /* superseded */
-            if (crc == currentCrc) return;                                     /* same picture */
+            if (gen != sessionGen || !session || seq != requestSeq) return; /* superseded */
+            if (crc == currentCrc) return; /* same picture */
             id = (int) (crc & 0x7FFFFFFFL);
-            if (id == lastId) id = (id + 1) & 0x7FFFFFFF;    /* same art after a clear: refresh */
+            if (id == lastId) id = (id + 1) & 0x7FFFFFFF; /* same art after a clear: refresh */
             if (id == 0) id = 1;
             lastId = id;
         }
@@ -216,11 +241,20 @@ public final class AaCoverArt {
         /* Written in place (tmpfs: no rename); nothing reads it before CoverArt learns its name. */
         FileOutputStream fo = new FileOutputStream(dst);
         boolean written = false;
-        try { fo.write(out); written = true; } finally { close(fo); if (!written) dst.delete(); }
+        try {
+            fo.write(out);
+            written = true;
+        } finally {
+            close(fo);
+            if (!written) dst.delete();
+        }
 
         String drop;
         synchronized (LOCK) {
-            if (gen != sessionGen || !session || seq != requestSeq) { dst.delete(); return; }
+            if (gen != sessionGen || !session || seq != requestSeq) {
+                dst.delete();
+                return;
+            }
             drop = previousFile;
             previousFile = currentFile;
             currentFile = dst.getPath();
@@ -233,14 +267,26 @@ public final class AaCoverArt {
 
     private static void deleteFile(String path) {
         if (path == null) return;
-        try { new File(path).delete(); } catch (Throwable t) { /* ignore */ }
+        try {
+            new File(path).delete();
+        } catch (Throwable t) {
+            /* ignore */
+        }
     }
 
     private static void close(InputStream in) {
-        try { in.close(); } catch (Throwable t) { /* ignore */ }
+        try {
+            in.close();
+        } catch (Throwable t) {
+            /* ignore */
+        }
     }
 
     private static void close(FileOutputStream o) {
-        try { o.close(); } catch (Throwable t) { /* ignore */ }
+        try {
+            o.close();
+        } catch (Throwable t) {
+            /* ignore */
+        }
     }
 }

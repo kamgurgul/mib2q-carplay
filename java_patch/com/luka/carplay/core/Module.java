@@ -11,8 +11,8 @@ public interface Module {
     String name();
 
     /**
-     * Start the module.  Return false if a required service/model is not up yet —
-     * CarPlayApp will retry (mirrors the proven old-hook retry-until-ready loop).
+     * Start the module. Return false if a required service/model is not up yet — CarPlayApp will retry (mirrors the
+     * proven old-hook retry-until-ready loop).
      */
     boolean start(FrameworkRef fw);
 

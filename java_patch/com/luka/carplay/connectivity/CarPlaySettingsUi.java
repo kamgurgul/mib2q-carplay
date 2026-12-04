@@ -5,8 +5,9 @@
  */
 package com.luka.carplay.connectivity;
 
-import com.luka.carplay.framework.Log;
 import com.luka.carplay.core.CarPlayApp;
+import com.luka.carplay.framework.Log;
+
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.IDrawerContextConnectivity;
 import de.audi.atip.hmi.model.ChoiceModel;
@@ -20,11 +21,11 @@ import de.audi.tghu.connectivity.hmi.evohigh.ConnectivityScreenFactory;
 import de.audi.tghu.connectivity.hmi.evohigh.FontFactory;
 import de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget;
 import de.esolutions.hmi.widgets.audi.base.AbstractWidget;
+import de.esolutions.hmi.widgets.audi.base.StringUtility;
 import de.esolutions.hmi.widgets.audi.base.widgets.AbstractWidgetController;
 import de.esolutions.hmi.widgets.audi.evo.PropertyObject;
 import de.esolutions.hmi.widgets.audi.evo.high.widgets.AbstractRendererHigh;
 import de.esolutions.hmi.widgets.audi.evo.high.widgets.CompositeRendererHigh;
-import de.esolutions.hmi.widgets.audi.base.StringUtility;
 import de.esolutions.hmi.widgets.audi.evo.widgets.DrawerController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.LabelController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.InfolineController;
@@ -32,8 +33,8 @@ import de.esolutions.hmi.widgets.audi.evo.widgets.menu.InfolineTimerController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuItemController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MultiLineMenuItemController;
-import java.util.List;
 
+import java.util.List;
 
 public final class CarPlaySettingsUi {
     private static final String TAG = "CarPlaySettings";
@@ -44,34 +45,108 @@ public final class CarPlaySettingsUi {
     private static final int EVENT_ABOUT_CARPLAY = 2500228;
     private static final int EVENT_WLAN_SETTINGS = 2500073;
     private static final int INTERNAL_ID_OPT_CARPLAY = 2500271;
-    private static final int[] SUBMENU_BITMAPS = new int[]{39, 39, 39, 39};
+    private static final int[] SUBMENU_BITMAPS = new int[] {39, 39, 39, 39};
     private static final int[] COMBO_BITMAPS = createComboBitmaps();
     private static final CarPlaySettings settings = CarPlaySettings.onUnit();
     private static final ChoiceModel[] models = new ChoiceModel[CarPlaySettings.COUNT];
-    private static final String[] LABELS = {"map", "layout", "guidance", "cards", "preview",
-        "turn", "eta", "speed", "compass", "wide", "aa_map", "aa_daynight", "pause", "hwdec", "fps"};
+    private static final String[] LABELS = {
+        "map",
+        "layout",
+        "guidance",
+        "cards",
+        "preview",
+        "turn",
+        "eta",
+        "speed",
+        "compass",
+        "wide",
+        "aa_map",
+        "aa_daynight",
+        "pause",
+        "hwdec",
+        "fps"
+    };
     /* text offsets: title=0, label/hint pairs=1..30, choice labels=31..43. */
     private static final String[] TEXT_KEYS = {
-        "title", "map", "map.hint", "layout", "layout.hint", "guidance", "guidance.hint",
-        "cards", "cards.hint", "preview", "preview.hint", "turn", "turn.hint", "eta", "eta.hint",
-        "speed", "speed.hint", "compass", "compass.hint", "wide", "wide.hint",
-        "aa_map", "aa_map.hint", "aa_daynight", "aa_daynight.hint", "pause", "pause.hint",
-        "hwdec", "hwdec.hint", "fps", "fps.hint",
-        "default", "left", "center", "right", "hidden", "shown", "next", "follow", "off", "on", "phone",
-        "fps30", "fps60"
+        "title",
+        "map",
+        "map.hint",
+        "layout",
+        "layout.hint",
+        "guidance",
+        "guidance.hint",
+        "cards",
+        "cards.hint",
+        "preview",
+        "preview.hint",
+        "turn",
+        "turn.hint",
+        "eta",
+        "eta.hint",
+        "speed",
+        "speed.hint",
+        "compass",
+        "compass.hint",
+        "wide",
+        "wide.hint",
+        "aa_map",
+        "aa_map.hint",
+        "aa_daynight",
+        "aa_daynight.hint",
+        "pause",
+        "pause.hint",
+        "hwdec",
+        "hwdec.hint",
+        "fps",
+        "fps.hint",
+        "default",
+        "left",
+        "center",
+        "right",
+        "hidden",
+        "shown",
+        "next",
+        "follow",
+        "off",
+        "on",
+        "phone",
+        "fps30",
+        "fps60"
     };
     private static final int[][] CHOICES = {
-        null, {31,32,33,34}, null, {35,36}, {37,38}, null, null, {39,40,41}, {39,40,41}, null,
-        null, null, null, null, {42,43}
+        null,
+        {31, 32, 33, 34},
+        null,
+        {35, 36},
+        {37, 38},
+        null,
+        null,
+        {39, 40, 41},
+        {39, 40, 41},
+        null,
+        null,
+        null,
+        null,
+        null,
+        {42, 43}
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];
     private static Thread worker;
-    static { for (int i = 0; i < pending.length; i++) pending[i] = -1; }
-    private CarPlaySettingsUi() { }
 
-    public static ConnectivityModelBank newBank() { return new Bank(); }
-    public static ConnectivityScreenFactory newFactory(IFrameworkAccess fw) { return new Factory(fw); }
+    static {
+        for (int i = 0; i < pending.length; i++) pending[i] = -1;
+    }
+
+    private CarPlaySettingsUi() {}
+
+    public static ConnectivityModelBank newBank() {
+        return new Bank();
+    }
+
+    public static ConnectivityScreenFactory newFactory(IFrameworkAccess fw) {
+        return new Factory(fw);
+    }
 
     static void refresh() {
         for (int i = 0; i < models.length; i++) {
@@ -87,7 +162,14 @@ public final class CarPlaySettingsUi {
         synchronized (pendingLock) {
             pending[key] = value;
             if (worker == null) {
-                worker = new Thread(new Runnable() { public void run() { applyPending(); } }, "carplay-settings");
+                worker =
+                        new Thread(
+                                new Runnable() {
+                                    public void run() {
+                                        applyPending();
+                                    }
+                                },
+                                "carplay-settings");
                 worker.setDaemon(true);
                 worker.start();
             }
@@ -95,23 +177,39 @@ public final class CarPlaySettingsUi {
     }
 
     private static void applyPending() {
-        for (;;) {
+        for (; ; ) {
             int key = -1, value = -1;
             synchronized (pendingLock) {
-                for (int i = 0; i < pending.length; i++) if (pending[i] >= 0) { key = i; value = pending[i]; break; }
-                if (key < 0) { worker = null; return; }
+                for (int i = 0; i < pending.length; i++)
+                    if (pending[i] >= 0) {
+                        key = i;
+                        value = pending[i];
+                        break;
+                    }
+                if (key < 0) {
+                    worker = null;
+                    return;
+                }
             }
             try {
                 // Fixed argv only. GEM uses the same mount before editing these files.
-                Process mount = Runtime.getRuntime().exec(new String[]{"/bin/sh", "-c", "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin; mount -uw /mnt/app"});
+                Process mount =
+                        Runtime.getRuntime()
+                                .exec(
+                                        new String[] {
+                                            "/bin/sh",
+                                            "-c",
+                                            "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin; mount -uw"
+                                                    + " /mnt/app"
+                                        });
                 mount.waitFor();
                 settings.set(key, value);
-                if (CarPlaySettings.changesMapUrl(key))
-                    settings.requestMapRefresh();
+                if (CarPlaySettings.changesMapUrl(key)) settings.requestMapRefresh();
                 if (key == CarPlaySettings.GUIDANCE) CarPlayApp.onRouteGuidanceSettingsChanged();
-                if (key == CarPlaySettings.PREVIEW)
-                    com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
-                Runtime.getRuntime().exec(new String[]{"/bin/sh", "-c", "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync"}).waitFor();
+                if (key == CarPlaySettings.PREVIEW) com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
+                Runtime.getRuntime()
+                        .exec(new String[] {"/bin/sh", "-c", "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync"})
+                        .waitFor();
                 Log.i(TAG, LABELS[key] + "=" + value);
             } catch (Throwable t) {
                 Log.w(TAG, "Could not save " + LABELS[key] + ": " + t);
@@ -127,7 +225,8 @@ public final class CarPlaySettingsUi {
     private static int[] createComboBitmaps() {
         int[] b = new int[44];
         for (int i = 0; i < 42; i++) b[i] = 127;
-        b[42] = 129; b[43] = 332;
+        b[42] = 129;
+        b[43] = 332;
         return b;
     }
 
@@ -145,26 +244,38 @@ public final class CarPlaySettingsUi {
             for (int k = 0; k < CarPlaySettings.COUNT; k++) ids[n + k] = MODEL_FIRST + k;
             modelIDs = ids;
         }
+
         protected synchronized void createModel(int index) {
             final int key = index - MODEL_FIRST % 100000;
-            if (key < 0 || key >= CarPlaySettings.COUNT) { super.createModel(index); return; }
+            if (key < 0 || key >= CarPlaySettings.COUNT) {
+                super.createModel(index);
+                return;
+            }
             if (models[index] != null) return;
             final ChoiceModel m = new ChoiceModel(MODEL_FIRST + key);
             m.setValue(settings.get(key));
-            m.setChoiceListener(new DefaultChoiceListener() {
-                public void itemSelected(int id, int value, int unused, int terminal) {
-                    if (!CarPlaySettings.valid(key, value)) return;
-                    try { m.setValue(value); select(key, value); }
-                    catch (Throwable t) { Log.w(TAG, "Selection failed: " + t); m.setValue(settings.get(key)); }
-                }
-            });
+            m.setChoiceListener(
+                    new DefaultChoiceListener() {
+                        public void itemSelected(int id, int value, int unused, int terminal) {
+                            if (!CarPlaySettings.valid(key, value)) return;
+                            try {
+                                m.setValue(value);
+                                select(key, value);
+                            } catch (Throwable t) {
+                                Log.w(TAG, "Selection failed: " + t);
+                                m.setValue(settings.get(key));
+                            }
+                        }
+                    });
             models[index] = m;
             CarPlaySettingsUi.models[key] = m;
         }
     }
 
     static final class Factory extends ConnectivityScreenFactory {
-        Factory(IFrameworkAccess fw) { super(fw); }
+        Factory(IFrameworkAccess fw) {
+            super(fw);
+        }
 
         public IDrawerController[] getOptionDrawers(int terminal) {
             IDrawerController[] drawers = super.getOptionDrawers(terminal);
@@ -172,8 +283,11 @@ public final class CarPlaySettingsUi {
                 for (int i = 0; i < drawers.length; i++) {
                     if (drawers[i] instanceof DrawerController
                             && ((DrawerController) drawers[i]).getID() == DRAWER_CM_OPT) {
-                        try { patchOptionDrawer((DrawerController) drawers[i], terminal); }
-                        catch (Throwable t) { Log.w(TAG, "Drawer: " + t); }
+                        try {
+                            patchOptionDrawer((DrawerController) drawers[i], terminal);
+                        } catch (Throwable t) {
+                            Log.w(TAG, "Drawer: " + t);
+                        }
                     }
                 }
             }
@@ -183,8 +297,11 @@ public final class CarPlaySettingsUi {
         protected Screen createScreen(int id, int terminal) {
             Screen s = super.createScreen(id, terminal);
             if (id == SCREEN_ABOUT_CARPLAY) {
-                try { buildCarPlaySettingsScreen(s, terminal); }
-                catch (Throwable t) { Log.w(TAG, "Screen: " + t); }
+                try {
+                    buildCarPlaySettingsScreen(s, terminal);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Screen: " + t);
+                }
             }
             return s;
         }
@@ -198,9 +315,12 @@ public final class CarPlaySettingsUi {
             if (id >= TEXT_TITLE && id < TEXT_TITLE + TEXT_KEYS.length) {
                 String language = "en";
                 try {
-                    de.audi.atip.i18n.Language l = getFramework().getLanguageMgr().getCurrentLanguage("LANG_COMPONENT_HMI");
+                    de.audi.atip.i18n.Language l =
+                            getFramework().getLanguageMgr().getCurrentLanguage("LANG_COMPONENT_HMI");
                     if (l != null && l.getLocale() != null) language = l.getLocale().toString();
-                } catch (Throwable t) { /* English before language service starts */ }
+                } catch (Throwable t) {
+                    /* English before language service starts */
+                }
                 return SettingsTexts.get(language, TEXT_KEYS[id - TEXT_TITLE]);
             }
             return super.getText(id);
@@ -237,12 +357,16 @@ public final class CarPlaySettingsUi {
             MenuItemController item = new MenuItemController();
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
-            item.setBitmaps(refSubmenuItem != null && refSubmenuItem.getBitmapIndices() != null
-                    ? refSubmenuItem.getBitmapIndices() : SUBMENU_BITMAPS);
-            r.setFonts(refSubmenuItem != null && refSubmenuItem.getRenderer() instanceof AbstractRendererHigh
-                    && ((AbstractRendererHigh) refSubmenuItem.getRenderer()).getFonts() != null
-                    ? ((AbstractRendererHigh) refSubmenuItem.getRenderer()).getFonts()
-                    : FontFactory.getFonts(0, terminal, this.getFramework()));
+            item.setBitmaps(
+                    refSubmenuItem != null && refSubmenuItem.getBitmapIndices() != null
+                            ? refSubmenuItem.getBitmapIndices()
+                            : SUBMENU_BITMAPS);
+            r.setFonts(
+                    refSubmenuItem != null
+                                    && refSubmenuItem.getRenderer() instanceof AbstractRendererHigh
+                                    && ((AbstractRendererHigh) refSubmenuItem.getRenderer()).getFonts() != null
+                            ? ((AbstractRendererHigh) refSubmenuItem.getRenderer()).getFonts()
+                            : FontFactory.getFonts(0, terminal, this.getFramework()));
             item.setEvent(EVENT_ABOUT_CARPLAY);
             item.setLabelId(TEXT_TITLE);
             item.setGlassplateInsetsBottom(6);
@@ -263,17 +387,17 @@ public final class CarPlaySettingsUi {
 
             PropertyObject[] props = drawer.getPropertyObjects();
             if (props != null) {
-                PropertyObject newProp = new PropertyObject(
-                    item,
-                    1,
-                    -2,
-                    -2,
-                    new int[]{IDrawerContextConnectivity.CONTEXT_CONNECTIVITY_CONNECTIVITY},
-                    null,
-                    null,
-                    null,
-                    null
-                );
+                PropertyObject newProp =
+                        new PropertyObject(
+                                item,
+                                1,
+                                -2,
+                                -2,
+                                new int[] {IDrawerContextConnectivity.CONTEXT_CONNECTIVITY_CONNECTIVITY},
+                                null,
+                                null,
+                                null,
+                                null);
                 boolean replaced = false;
                 PropertyObject[] updated = new PropertyObject[props.length];
                 for (int i = 0; i < props.length; i++) {
@@ -294,14 +418,14 @@ public final class CarPlaySettingsUi {
             }
         }
 
-        private MenuItemController createCheckboxItem(int terminal, int modelId, int labelId,
-                                                      int hintId, int internalId) {
+        private MenuItemController createCheckboxItem(
+                int terminal, int modelId, int labelId, int hintId, int internalId) {
             MenuItemController item = new MenuItemController();
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
             r.setFonts(FontFactory.getFonts(0, terminal, this.getFramework()));
             item.setModelID(modelId);
-            item.setMapping(new int[][]{{0}, {1}});
+            item.setMapping(new int[][] {{0}, {1}});
             item.setLabelId(labelId);
             item.setInfolineTextIdEnabled(hintId);
             item.setHasInfolineDisclaimer(false);
@@ -313,8 +437,8 @@ public final class CarPlaySettingsUi {
             return item;
         }
 
-        private MenuItemController createComboItem(int terminal, int modelId, int labelId,
-                                                   int[] choiceTextIds, int hintId, int internalId) {
+        private MenuItemController createComboItem(
+                int terminal, int modelId, int labelId, int[] choiceTextIds, int hintId, int internalId) {
             MenuItemController item = new MenuItemController();
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
@@ -388,13 +512,12 @@ public final class CarPlaySettingsUi {
                 AbstractWidget child = screen.getChild(i);
                 if (child.getRole() == 2 && child instanceof AbstractWidgetController) {
                     AbstractWidgetController titleArea = (AbstractWidgetController) child;
-                    if (titleArea.getChildrenSize() > 0
-                            && titleArea.getChild(0) instanceof AbstractWidgetController) {
+                    if (titleArea.getChildrenSize() > 0 && titleArea.getChild(0) instanceof AbstractWidgetController) {
                         AbstractWidgetController titleBar = (AbstractWidgetController) titleArea.getChild(0);
                         for (int j = 0; j < titleBar.getChildrenSize(); j++) {
                             AbstractWidget w = titleBar.getChild(j);
                             if (w instanceof LabelController && w.getRole() == 0) {
-                                ((LabelController) w).setTextIds(new int[]{titleTextId});
+                                ((LabelController) w).setTextIds(new int[] {titleTextId});
                                 return;
                             }
                         }
@@ -413,7 +536,7 @@ public final class CarPlaySettingsUi {
             for (int k = 0; k < ids.length; k++) {
                 if (!placed && ids[k] > modelId) {
                     nids[o] = modelId;
-                    views[o++] = new HMIView[]{item};
+                    views[o++] = new HMIView[] {item};
                     placed = true;
                 }
                 nids[o] = ids[k];
@@ -421,7 +544,7 @@ public final class CarPlaySettingsUi {
             }
             if (!placed) {
                 nids[o] = modelId;
-                views[o] = new HMIView[]{item};
+                views[o] = new HMIView[] {item};
             }
             screen.setViews(nids, views);
         }

@@ -113,11 +113,9 @@ void platform_get_framebuffer_size(int *width, int *height) {
     /* CR_CAR_PIXELS: the QNX pipeline (1x window + explicit SSAA) drawn into the
      * bottom-left of the Retina buffer; GLFW 3.5 ignores GLFW_SCALE_FRAMEBUFFER. */
 #ifdef CR_CAR_PIXELS
-    if (g_window)
-        glfwGetWindowSize(g_window, width, height);
+    if (g_window) glfwGetWindowSize(g_window, width, height);
 #else
-    if (g_window)
-        glfwGetFramebufferSize(g_window, width, height);
+    if (g_window) glfwGetFramebufferSize(g_window, width, height);
 #endif
 }
 

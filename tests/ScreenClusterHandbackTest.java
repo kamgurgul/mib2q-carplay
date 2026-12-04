@@ -1,59 +1,74 @@
 package com.luka.carplay.core;
 
 import com.luka.carplay.framework.Log;
+
 import de.audi.app.terminalmode.IContext;
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.HMIService;
 import de.audi.atip.hmi.view.IDisplayManager;
+
 import java.io.File;
 import java.lang.reflect.*;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Issue #75: terminal 1 (the cluster encoder) stays stock's unless a phone session needs one of
- * our contexts, and is handed back with stock's own context and rate.  Until 1.6 the first session
- * start forced ctx 74 at 30 fps and never handed back, so the encoder ran at 30 fps on the shared
- * video core until the next reboot (Japanese DTV dropped frames after one Android Auto session,
- * also with the cluster map off).
+ * Issue #75: terminal 1 (the cluster encoder) stays stock's unless a phone session needs one of our contexts, and is
+ * handed back with stock's own context and rate. Until 1.6 the first session start forced ctx 74 at 30 fps and never
+ * handed back, so the encoder ran at 30 fps on the shared video core until the next reboot (Japanese DTV dropped frames
+ * after one Android Auto session, also with the cluster map off).
  *
- * Runs the real ScreenModule worker against a display manager that records every write.
- * White-box: relies by reflection on ScreenModule.mapPreference / stockCtxRequest /
- * stockRateRequest and NavReadyMarker.started.  Update this test when any of them is renamed.
+ * <p>Runs the real ScreenModule worker against a display manager that records every write. White-box: relies by
+ * reflection on ScreenModule.mapPreference / stockCtxRequest / stockRateRequest and NavReadyMarker.started. Update this
+ * test when any of them is renamed.
  */
 public final class ScreenClusterHandbackTest {
-    static void check(boolean ok, String why) { if (!ok) throw new AssertionError(why); }
+    static void check(boolean ok, String why) {
+        if (!ok) throw new AssertionError(why);
+    }
 
     static final List<String> writes = new ArrayList<String>();
     static volatile int physical = 74;
 
     static IDisplayManager recorder() {
-        return (IDisplayManager) Proxy.newProxyInstance(IDisplayManager.class.getClassLoader(),
-            new Class<?>[]{IDisplayManager.class}, (p, m, a) -> {
-                String n = m.getName();
-                if (n.equals("switchContext") && (Integer) a[1] == ScreenModule.TERMINAL_CLUSTER) {
-                    physical = (Integer) a[0];
-                    synchronized (writes) { writes.add("ctx " + a[0]); writes.notifyAll(); }
-                } else if (n.equals("setUpdateRate") && (Integer) a[0] == ScreenModule.TERMINAL_CLUSTER) {
-                    synchronized (writes) { writes.add("fps " + a[1]); writes.notifyAll(); }
-                } else if (n.equals("getCurrentContextID")) {
-                    return physical;
-                }
-                if (m.getReturnType() == Integer.TYPE) return 0;
-                if (m.getReturnType() == Boolean.TYPE) return false;
-                return null;
-            });
+        return (IDisplayManager)
+                Proxy.newProxyInstance(
+                        IDisplayManager.class.getClassLoader(),
+                        new Class<?>[] {IDisplayManager.class},
+                        (p, m, a) -> {
+                            String n = m.getName();
+                            if (n.equals("switchContext") && (Integer) a[1] == ScreenModule.TERMINAL_CLUSTER) {
+                                physical = (Integer) a[0];
+                                synchronized (writes) {
+                                    writes.add("ctx " + a[0]);
+                                    writes.notifyAll();
+                                }
+                            } else if (n.equals("setUpdateRate") && (Integer) a[0] == ScreenModule.TERMINAL_CLUSTER) {
+                                synchronized (writes) {
+                                    writes.add("fps " + a[1]);
+                                    writes.notifyAll();
+                                }
+                            } else if (n.equals("getCurrentContextID")) {
+                                return physical;
+                            }
+                            if (m.getReturnType() == Integer.TYPE) return 0;
+                            if (m.getReturnType() == Boolean.TYPE) return false;
+                            return null;
+                        });
     }
 
     static <T> T proxy(Class<T> type, String getter, Object result) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-            (p, method, args) -> {
-                if (method.getName().equals(getter)) return result;
-                if (method.getReturnType() == Integer.TYPE) return 0;
-                if (method.getReturnType() == Boolean.TYPE) return false;
-                if (method.getReturnType() == Long.TYPE) return 0L;
-                return null;
-            }));
+        return type.cast(
+                Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (p, method, args) -> {
+                            if (method.getName().equals(getter)) return result;
+                            if (method.getReturnType() == Integer.TYPE) return 0;
+                            if (method.getReturnType() == Boolean.TYPE) return false;
+                            if (method.getReturnType() == Long.TYPE) return 0L;
+                            return null;
+                        }));
     }
 
     static FrameworkRef framework(IDisplayManager dm) {
@@ -72,14 +87,14 @@ public final class ScreenClusterHandbackTest {
     static void expect(String why, String... expected) throws Exception {
         long deadline = System.currentTimeMillis() + 3000L;
         synchronized (writes) {
-            while (writes.size() < expected.length && System.currentTimeMillis() < deadline)
-                writes.wait(50L);
+            while (writes.size() < expected.length && System.currentTimeMillis() < deadline) writes.wait(50L);
         }
-        Thread.sleep(300L);          /* nothing more may follow (the 180 ms bounce included) */
+        Thread.sleep(300L); /* nothing more may follow (the 180 ms bounce included) */
         synchronized (writes) {
             String got = writes.toString();
-            check(got.equals(java.util.Arrays.asList(expected).toString()),
-                why + ": expected " + java.util.Arrays.asList(expected) + ", got " + got);
+            check(
+                    got.equals(java.util.Arrays.asList(expected).toString()),
+                    why + ": expected " + java.util.Arrays.asList(expected) + ", got " + got);
             writes.clear();
         }
     }
@@ -90,7 +105,8 @@ public final class ScreenClusterHandbackTest {
         dir.mkdirs();
         staticField("mapPreference", new ClusterMapPreference(new File(dir, "cluster_map_source")));
         Field watching = NavReadyMarker.class.getDeclaredField("started");
-        watching.setAccessible(true); watching.setBoolean(null, true);
+        watching.setAccessible(true);
+        watching.setBoolean(null, true);
 
         ScreenModule screen = new ScreenModule();
         FrameworkRef fw = framework(recorder());
@@ -100,8 +116,9 @@ public final class ScreenClusterHandbackTest {
         check(screen.start(fw), "screen start");
         expect("session start wrote terminal 1");
         check(!ScreenModule.ownsClusterTerminal(), "a session on stock owns terminal 1");
-        check(ScreenModule.admitStockContext(72) && ScreenModule.admitStockRate(10),
-            "stock's own cluster writes blocked while the session stays on stock");
+        check(
+                ScreenModule.admitStockContext(72) && ScreenModule.admitStockRate(10),
+                "stock's own cluster writes blocked while the session stays on stock");
         screen.stop();
         expect("disconnect of a stock-only session wrote terminal 1");
 
@@ -136,7 +153,8 @@ public final class ScreenClusterHandbackTest {
         expect("hand-back at disconnect", "fps 0", "ctx 74", "fps 10");
         check(!ScreenModule.ownsClusterTerminal(), "terminal 1 still owned after disconnect");
 
-        System.out.println("ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "
-            + "30 fps, stock's context/rate restored, 10 fps fallback PASS");
+        System.out.println(
+                "ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "
+                        + "30 fps, stock's context/rate restored, 10 fps fallback PASS");
     }
 }

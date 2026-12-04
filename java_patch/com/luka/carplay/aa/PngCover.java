@@ -60,12 +60,19 @@ public final class PngCover {
         }
     }
 
-    private PngCover() {
-    }
+    private PngCover() {}
 
     public static boolean isPng(byte[] h) {
-        return h != null && h.length >= 8 && (h[0] & 0xFF) == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G'
-            && h[4] == 0x0D && h[5] == 0x0A && h[6] == 0x1A && h[7] == 0x0A;
+        return h != null
+                && h.length >= 8
+                && (h[0] & 0xFF) == 0x89
+                && h[1] == 'P'
+                && h[2] == 'N'
+                && h[3] == 'G'
+                && h[4] == 0x0D
+                && h[5] == 0x0A
+                && h[6] == 0x1A
+                && h[7] == 0x0A;
     }
 
     public static boolean isJpeg(byte[] h) {
@@ -73,8 +80,8 @@ public final class PngCover {
     }
 
     /**
-     * Image format from the first {@code n} bytes of {@code h}: "PNG", "JPEG", "WebP", "GIF",
-     * "BMP", "HEIF/AVIF", or "unknown (xx xx ...)" with the leading bytes in hex.
+     * Image format from the first {@code n} bytes of {@code h}: "PNG", "JPEG", "WebP", "GIF", "BMP", "HEIF/AVIF", or
+     * "unknown (xx xx ...)" with the leading bytes in hex.
      */
     public static String sniff(byte[] h, int n) {
         if (h == null) return "unknown (no data)";
@@ -120,8 +127,8 @@ public final class PngCover {
     /* ------------------------------------------------------------------ PNG decode + scale */
 
     /**
-     * Decode the PNG on {@code in} (positioned at the signature) and return a 256x256 RGB PNG.
-     * {@code info[0..1]} (optional) receive the source width/height.
+     * Decode the PNG on {@code in} (positioned at the signature) and return a 256x256 RGB PNG. {@code info[0..1]}
+     * (optional) receive the source width/height.
      */
     public static byte[] toCover(InputStream in, int[] info) throws IOException {
         return toCover(in, info, null);
@@ -141,7 +148,7 @@ public final class PngCover {
         while (true) {
             readFully(in, hdr, 0, 8);
             int len = be32(hdr, 0);
-            String type = new String(new char[]{(char) hdr[4], (char) hdr[5], (char) hdr[6], (char) hdr[7]});
+            String type = new String(new char[] {(char) hdr[4], (char) hdr[5], (char) hdr[6], (char) hdr[7]});
             if (len < 0 || len > MAX_FILE_BYTES) throw new Rejected("bad chunk length " + len);
             if (type.equals("IHDR")) {
                 if (len != 13) throw new Rejected("bad IHDR");
@@ -173,38 +180,59 @@ public final class PngCover {
             } else if (type.equals("IEND")) {
                 throw new Rejected("no IDAT");
             } else {
-                skip(in, len + 4L);   /* data + CRC */
+                skip(in, len + 4L); /* data + CRC */
             }
         }
     }
 
     private static void checkBudget(int w, int h) throws Rejected {
         if (w <= 0 || h <= 0) throw new Rejected("bad size " + w + "x" + h);
-        if (w > MAX_SIDE || h > MAX_SIDE) throw new Rejected("too large " + w + "x" + h + " (max " + MAX_SIDE + "/side)");
+        if (w > MAX_SIDE || h > MAX_SIDE)
+            throw new Rejected("too large " + w + "x" + h + " (max " + MAX_SIDE + "/side)");
         if ((long) w * (long) h > MAX_PIXELS) throw new Rejected("too many pixels " + w + "x" + h);
     }
 
     private static boolean validDepth(int ct, int d) {
         switch (ct) {
-            case 0: return d == 1 || d == 2 || d == 4 || d == 8 || d == 16;
-            case 3: return d == 1 || d == 2 || d == 4 || d == 8;
-            case 2: case 4: case 6: return d == 8 || d == 16;
-            default: return false;
+            case 0:
+                return d == 1 || d == 2 || d == 4 || d == 8 || d == 16;
+            case 3:
+                return d == 1 || d == 2 || d == 4 || d == 8;
+            case 2:
+            case 4:
+            case 6:
+                return d == 8 || d == 16;
+            default:
+                return false;
         }
     }
 
     private static int channels(int ct) {
         switch (ct) {
-            case 0: return 1;
-            case 2: return 3;
-            case 3: return 1;
-            case 4: return 2;
-            default: return 4;
+            case 0:
+                return 1;
+            case 2:
+                return 3;
+            case 3:
+                return 1;
+            case 4:
+                return 2;
+            default:
+                return 4;
         }
     }
 
-    private static byte[] decode(IdatStream idat, int w, int h, int depth, int ctype, byte[] palette, byte[] trns,
-                                 long deadline, StringBuffer note) throws IOException {
+    private static byte[] decode(
+            IdatStream idat,
+            int w,
+            int h,
+            int depth,
+            int ctype,
+            byte[] palette,
+            byte[] trns,
+            long deadline,
+            StringBuffer note)
+            throws IOException {
         int ch = channels(ctype);
         int bitsPerPixel = ch * depth;
         int bpp = Math.max(1, bitsPerPixel / 8);
@@ -224,10 +252,10 @@ public final class PngCover {
         boolean down = nw <= w && nh <= h;
         int x0 = (OUT - nw) / 2;
         int y0 = (OUT - nh) / 2;
-        byte[] canvas = new byte[OUT * OUT * 3];   /* black */
+        byte[] canvas = new byte[OUT * OUT * 3]; /* black */
 
-        int[] rgb = new int[w];                   /* one decoded row, 0x00RRGGBB */
-        int[] full = down ? null : new int[w * h];  /* upscale path only: w,h < 256 */
+        int[] rgb = new int[w]; /* one decoded row, 0x00RRGGBB */
+        int[] full = down ? null : new int[w * h]; /* upscale path only: w,h < 256 */
         int[] sr = down ? new int[nw] : null, sg = null, sb = null, cnt = null;
         int[] colMap = null;
         if (down) {
@@ -289,7 +317,7 @@ public final class PngCover {
             }
         } finally {
             try {
-                inf.end();   /* native zlib memory: release now, not at GC; exactly once */
+                inf.end(); /* native zlib memory: release now, not at GC; exactly once */
             } catch (Throwable t) {
                 /* never mask the decode result */
             }
@@ -383,46 +411,48 @@ public final class PngCover {
     private static void toRgb(byte[] row, int[] out, int w, int depth, int ctype, byte[] pal, byte[] trns) {
         int step = depth == 16 ? 2 : 1;
         switch (ctype) {
-            case 0: {
-                if (depth >= 8) {
-                    for (int x = 0; x < w; x++) {
-                        int g = row[x * step] & 0xFF;
-                        out[x] = (g << 16) | (g << 8) | g;
+            case 0:
+                {
+                    if (depth >= 8) {
+                        for (int x = 0; x < w; x++) {
+                            int g = row[x * step] & 0xFF;
+                            out[x] = (g << 16) | (g << 8) | g;
+                        }
+                    } else {
+                        int max = (1 << depth) - 1;
+                        for (int x = 0; x < w; x++) {
+                            int g = sample(row, x, depth) * 255 / max;
+                            out[x] = (g << 16) | (g << 8) | g;
+                        }
                     }
-                } else {
-                    int max = (1 << depth) - 1;
-                    for (int x = 0; x < w; x++) {
-                        int g = sample(row, x, depth) * 255 / max;
-                        out[x] = (g << 16) | (g << 8) | g;
-                    }
+                    return;
                 }
-                return;
-            }
             case 2:
                 for (int x = 0; x < w; x++) {
                     int o = x * 3 * step;
                     out[x] = ((row[o] & 0xFF) << 16) | ((row[o + step] & 0xFF) << 8) | (row[o + 2 * step] & 0xFF);
                 }
                 return;
-            case 3: {
-                int entries = pal.length / 3;
-                for (int x = 0; x < w; x++) {
-                    int i = depth == 8 ? row[x] & 0xFF : sample(row, x, depth);
-                    if (i >= entries) {
-                        out[x] = 0;
-                        continue;
+            case 3:
+                {
+                    int entries = pal.length / 3;
+                    for (int x = 0; x < w; x++) {
+                        int i = depth == 8 ? row[x] & 0xFF : sample(row, x, depth);
+                        if (i >= entries) {
+                            out[x] = 0;
+                            continue;
+                        }
+                        int r = pal[i * 3] & 0xFF, g = pal[i * 3 + 1] & 0xFF, b = pal[i * 3 + 2] & 0xFF;
+                        if (trns != null && i < trns.length) {
+                            int a = trns[i] & 0xFF;
+                            r = r * a / 255;
+                            g = g * a / 255;
+                            b = b * a / 255;
+                        }
+                        out[x] = (r << 16) | (g << 8) | b;
                     }
-                    int r = pal[i * 3] & 0xFF, g = pal[i * 3 + 1] & 0xFF, b = pal[i * 3 + 2] & 0xFF;
-                    if (trns != null && i < trns.length) {
-                        int a = trns[i] & 0xFF;
-                        r = r * a / 255;
-                        g = g * a / 255;
-                        b = b * a / 255;
-                    }
-                    out[x] = (r << 16) | (g << 8) | b;
+                    return;
                 }
-                return;
-            }
             case 4:
                 for (int x = 0; x < w; x++) {
                     int o = x * 2 * step;
@@ -462,10 +492,9 @@ public final class PngCover {
     }
 
     /**
-     * Inflate exactly {@code len} bytes into {@code dst}.  J9-safe call order: setInput before
-     * inflate whenever the Inflater has consumed its input; inflate without pending input only
-     * as the drain after the last IDAT byte (zlib may still hold output of a long match).
-     * A zlib error with input pending = corrupt data; without = truncated data.
+     * Inflate exactly {@code len} bytes into {@code dst}. J9-safe call order: setInput before inflate whenever the
+     * Inflater has consumed its input; inflate without pending input only as the drain after the last IDAT byte (zlib
+     * may still hold output of a long match). A zlib error with input pending = corrupt data; without = truncated data.
      */
     private static void inflateFully(Inflater inf, IdatStream idat, byte[] inBuf, byte[] dst, int len)
             throws IOException {
@@ -495,7 +524,8 @@ public final class PngCover {
             if (inf.finished()) throw new EOFException("image data ends early");
             if (draining) throw new EOFException("image data truncated");
             /* no output with input pending: zlib is consuming headers; a real stall is corrupt data */
-            if (++idle > 64) throw new IOException("inflater stalled (no output, " + inf.getRemaining() + " bytes pending)");
+            if (++idle > 64)
+                throw new IOException("inflater stalled (no output, " + inf.getRemaining() + " bytes pending)");
         }
     }
 
@@ -513,7 +543,7 @@ public final class PngCover {
         int read(byte[] b, int off, int len) throws IOException {
             while (left == 0) {
                 if (done) return -1;
-                skip(in, 4);   /* CRC of the finished chunk */
+                skip(in, 4); /* CRC of the finished chunk */
                 byte[] hdr = new byte[8];
                 readFully(in, hdr, 0, 8);
                 int l = be32(hdr, 0);
@@ -545,9 +575,9 @@ public final class PngCover {
     }
 
     /**
-     * Deflater first (small file, the format luka's hook produces); any Deflater failure or
-     * a zlib stream that fails its self-check -> encodeStored(), which cannot fail on J9.
-     * {@code note} (optional) receives "deflate" or "stored (reason)".
+     * Deflater first (small file, the format luka's hook produces); any Deflater failure or a zlib stream that fails
+     * its self-check -> encodeStored(), which cannot fail on J9. {@code note} (optional) receives "deflate" or "stored
+     * (reason)".
      */
     public static byte[] encode(byte[] rgb, int w, int h, StringBuffer note) throws IOException {
         byte[] raw = rawRows(rgb, w, h);
@@ -568,20 +598,20 @@ public final class PngCover {
     }
 
     /**
-     * 8-bit RGB PNG with zlib STORED blocks (no compression): pure Java, no java.util.zip.
-     * Size for 256x256: 196,864 raw bytes + 5 per 64 KiB block + zlib/PNG framing.
+     * 8-bit RGB PNG with zlib STORED blocks (no compression): pure Java, no java.util.zip. Size for 256x256: 196,864
+     * raw bytes + 5 per 64 KiB block + zlib/PNG framing.
      */
     public static byte[] encodeStored(byte[] rgb, int w, int h) {
         byte[] raw = rawRows(rgb, w, h);
         int blocks = (raw.length + 65534) / 65535;
         if (blocks == 0) blocks = 1;
         byte[] z = new byte[2 + blocks * 5 + raw.length + 4];
-        z[0] = 0x78;   /* CM 8, 32K window */
-        z[1] = 0x01;   /* FLEVEL 0, no dict, (0x7801 % 31 == 0) */
+        z[0] = 0x78; /* CM 8, 32K window */
+        z[1] = 0x01; /* FLEVEL 0, no dict, (0x7801 % 31 == 0) */
         int o = 2, p = 0;
         for (int b = 0; b < blocks; b++) {
             int n = Math.min(65535, raw.length - p);
-            z[o++] = (byte) (b == blocks - 1 ? 1 : 0);   /* BFINAL, BTYPE 00 */
+            z[o++] = (byte) (b == blocks - 1 ? 1 : 0); /* BFINAL, BTYPE 00 */
             z[o++] = (byte) n;
             z[o++] = (byte) (n >>> 8);
             z[o++] = (byte) ~n;
@@ -601,7 +631,7 @@ public final class PngCover {
     }
 
     private static byte[] rawRows(byte[] rgb, int w, int h) {
-        byte[] raw = new byte[h * (w * 3 + 1)];   /* filter byte 0 per row */
+        byte[] raw = new byte[h * (w * 3 + 1)]; /* filter byte 0 per row */
         for (int y = 0; y < h; y++) {
             System.arraycopy(rgb, y * w * 3, raw, y * (w * 3 + 1) + 1, w * 3);
         }
@@ -609,9 +639,9 @@ public final class PngCover {
     }
 
     /**
-     * java.util.zip.Deflater, used the way both class libraries accept it: fresh instance,
-     * one setInput with everything, finish, deflate until finished (bounded), end once.
-     * The result is checked here (zlib header, Adler-32 trailer) instead of trusting it.
+     * java.util.zip.Deflater, used the way both class libraries accept it: fresh instance, one setInput with
+     * everything, finish, deflate until finished (bounded), end once. The result is checked here (zlib header, Adler-32
+     * trailer) instead of trusting it.
      */
     static byte[] zlibDeflate(byte[] raw) throws IOException {
         Deflater def = new Deflater(6);
@@ -655,8 +685,12 @@ public final class PngCover {
         try {
             StackTraceElement[] st = t.getStackTrace();
             for (int i = 0; st != null && i < st.length && i < 4; i++) {
-                s.append(i == 0 ? " at " : " < ").append(st[i].getClassName()).append('.')
-                    .append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
+                s.append(i == 0 ? " at " : " < ")
+                        .append(st[i].getClassName())
+                        .append('.')
+                        .append(st[i].getMethodName())
+                        .append(':')
+                        .append(st[i].getLineNumber());
             }
         } catch (Throwable e) {
             /* ignore */
@@ -665,13 +699,13 @@ public final class PngCover {
     }
 
     private static void header(ByteArrayOutputStream out, int w, int h) {
-        byte[] sig = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        byte[] sig = new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
         out.write(sig, 0, 8);
         byte[] ihdr = new byte[13];
         put32(ihdr, 0, w);
         put32(ihdr, 4, h);
-        ihdr[8] = 8;   /* depth */
-        ihdr[9] = 2;   /* RGB; compression, filter, interlace 0 */
+        ihdr[8] = 8; /* depth */
+        ihdr[9] = 2; /* RGB; compression, filter, interlace 0 */
         chunk(out, "IHDR", ihdr, 0, 13);
     }
 
@@ -679,7 +713,8 @@ public final class PngCover {
         byte[] b = new byte[4];
         put32(b, 0, len);
         out.write(b, 0, 4);
-        byte[] t = new byte[]{(byte) type.charAt(0), (byte) type.charAt(1), (byte) type.charAt(2), (byte) type.charAt(3)};
+        byte[] t =
+                new byte[] {(byte) type.charAt(0), (byte) type.charAt(1), (byte) type.charAt(2), (byte) type.charAt(3)};
         out.write(t, 0, 4);
         out.write(data, off, len);
         int c = crc32(0, t, 0, 4);
@@ -709,7 +744,7 @@ public final class PngCover {
 
     /** Adler-32 as in the zlib trailer. */
     public static int adler32(byte[] b, int off, int len) {
-        long a = 1, s = 0;   /* long: zlib's NMAX bound assumes unsigned 32-bit sums */
+        long a = 1, s = 0; /* long: zlib's NMAX bound assumes unsigned 32-bit sums */
         while (len > 0) {
             int n = len < 5552 ? len : 5552;
             len -= n;
@@ -743,7 +778,7 @@ public final class PngCover {
             }
             if (t < 0) return null;
             if (t == 0xD8 || (t >= 0xD0 && t <= 0xD7) || t == 0x01 || t == 0x00) continue;
-            if (t == 0xD9 || t == 0xDA) return null;   /* EOI / SOS before any SOF */
+            if (t == 0xD9 || t == 0xDA) return null; /* EOI / SOS before any SOF */
             int hi = in.read(), lo = in.read();
             if (hi < 0 || lo < 0) return null;
             int len = (hi << 8) | lo;
@@ -753,7 +788,7 @@ public final class PngCover {
                 readFully(in, d, 0, 5);
                 int h = ((d[1] & 0xFF) << 8) | (d[2] & 0xFF);
                 int w = ((d[3] & 0xFF) << 8) | (d[4] & 0xFF);
-                return new int[]{w, h};
+                return new int[] {w, h};
             }
             skip(in, len - 2);
             pos += len;

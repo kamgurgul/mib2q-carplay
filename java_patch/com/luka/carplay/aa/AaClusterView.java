@@ -50,9 +50,12 @@ public final class AaClusterView {
 
     public static String name(int view) {
         switch (view) {
-            case SPORT:   return "sport";
-            case CLASSIC: return "classic";
-            default:      return "full";
+            case SPORT:
+                return "sport";
+            case CLASSIC:
+                return "classic";
+            default:
+                return "full";
         }
     }
 
@@ -73,8 +76,10 @@ public final class AaClusterView {
         b.append(s);
     }
 
-    /** ScreenModule (under its lock), on change. Fixed 2-byte record rewritten in place, like
-     *  the view record. Never throws; false = not written (retried on the next change). */
+    /**
+     * ScreenModule (under its lock), on change. Fixed 2-byte record rewritten in place, like the view record. Never
+     * throws; false = not written (retried on the next change).
+     */
     public static boolean publishHidden(boolean hidden) {
         RandomAccessFile f = null;
         try {
@@ -86,13 +91,17 @@ public final class AaClusterView {
         } catch (Throwable t) {
             return false;
         } finally {
-            if (f != null) try { f.close(); } catch (Throwable t) { /* ignore */ }
+            if (f != null)
+                try {
+                    f.close();
+                } catch (Throwable t) {
+                    /* ignore */
+                }
         }
     }
 
     /** ClusterLayerController.applyNow (serialized by its apply lock). Never throws. */
-    public static synchronized void publish(boolean largeMapView, String layoutName,
-                                            int stageDx, int mapY) {
+    public static synchronized void publish(boolean largeMapView, String layoutName, int stageDx, int mapY) {
         String r = record(viewFor(largeMapView, layoutName), stageDx, mapY);
         if (r.equals(last)) return;
         RandomAccessFile f = null;
@@ -101,12 +110,16 @@ public final class AaClusterView {
             f.seek(0);
             f.write(r.getBytes());
             last = r;
-            Log.i("AA", "cluster view -> " + r.trim() + " (view, small-stage shift, map row; "
-                + layoutName + ")");
+            Log.i("AA", "cluster view -> " + r.trim() + " (view, small-stage shift, map row; " + layoutName + ")");
         } catch (Throwable t) {
             /* retried on the next change of the layer state */
         } finally {
-            if (f != null) try { f.close(); } catch (Throwable t) { /* ignore */ }
+            if (f != null)
+                try {
+                    f.close();
+                } catch (Throwable t) {
+                    /* ignore */
+                }
         }
     }
 }

@@ -20,10 +20,19 @@
 
 #ifdef PLATFORM_MACOS
 /* Desktop GL preview build: no program-binary cache, always compile. */
-static inline int glpc_load(GLuint p, const char *t, const char *v, const char *f)
-{ (void)p; (void)t; (void)v; (void)f; return 0; }
-static inline void glpc_store(GLuint p, const char *t, const char *v, const char *f)
-{ (void)p; (void)t; (void)v; (void)f; }
+static inline int glpc_load(GLuint p, const char *t, const char *v, const char *f) {
+    (void)p;
+    (void)t;
+    (void)v;
+    (void)f;
+    return 0;
+}
+static inline void glpc_store(GLuint p, const char *t, const char *v, const char *f) {
+    (void)p;
+    (void)t;
+    (void)v;
+    (void)f;
+}
 #else
 
 #include <EGL/egl.h>
@@ -40,17 +49,20 @@ static inline void glpc_store(GLuint p, const char *t, const char *v, const char
 #ifndef GLPC_DIR
 #error "define GLPC_DIR (one persist directory per renderer) before including gl_program_cache.h"
 #endif
-#define GLPC_MAGIC 0x43504c47u          /* "GLPC" */
-#define GLPC_MAX_BINARY (512 * 1024)
+#define GLPC_MAGIC                 0x43504c47u          /* "GLPC" */
+#define GLPC_MAX_BINARY            (512 * 1024)
 #define GLPC_PROGRAM_BINARY_LENGTH 0x8741 /* GL_PROGRAM_BINARY_LENGTH_OES */
 #ifndef GL_APIENTRY
 #define GL_APIENTRY
 #endif
 
-typedef void (GL_APIENTRY *glpc_get_fn)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
-typedef void (GL_APIENTRY *glpc_put_fn)(GLuint, GLenum, const void *, GLint);
+typedef void(GL_APIENTRY *glpc_get_fn)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+typedef void(GL_APIENTRY *glpc_put_fn)(GLuint, GLenum, const void *, GLint);
 
-typedef struct { uint32_t magic, format, length, reserved; uint64_t key; } glpc_header_t;
+typedef struct {
+    uint32_t magic, format, length, reserved;
+    uint64_t key;
+} glpc_header_t;
 
 static int glpc_procs(glpc_get_fn *get, glpc_put_fn *put) {
     static int state = -1;
@@ -68,8 +80,13 @@ static int glpc_procs(glpc_get_fn *get, glpc_put_fn *put) {
 }
 
 static uint64_t glpc_mix(uint64_t h, const char *s) {
-    if (s) for (; *s; ++s) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
-    h ^= 0xff; h *= 1099511628211ULL;   /* field separator */
+    if (s)
+        for (; *s; ++s) {
+            h ^= (unsigned char)*s;
+            h *= 1099511628211ULL;
+        }
+    h ^= 0xff;
+    h *= 1099511628211ULL;   /* field separator */
     return h;
 }
 
@@ -84,8 +101,7 @@ static uint64_t glpc_key(const char *tag, const char *vs, const char *fs) {
 }
 
 static void glpc_path(char *out, size_t n, uint64_t key) {
-    snprintf(out, n, "%s/%08x%08x.bin", GLPC_DIR,
-             (unsigned)(key >> 32), (unsigned)key);
+    snprintf(out, n, "%s/%08x%08x.bin", GLPC_DIR, (unsigned)(key >> 32), (unsigned)key);
 }
 
 static int glpc_read_all(int fd, void *buf, size_t n) {
@@ -94,14 +110,16 @@ static int glpc_read_all(int fd, void *buf, size_t n) {
         ssize_t r = read(fd, p, n);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return -1;
-        p += r; n -= (size_t)r;
+        p += r;
+        n -= (size_t)r;
     }
     return 0;
 }
 
 /* 1 = program is linked from the cache; 0 = caller must compile. */
 static int glpc_load(GLuint prog, const char *tag, const char *vs, const char *fs) {
-    glpc_get_fn get; glpc_put_fn put;
+    glpc_get_fn get;
+    glpc_put_fn put;
     glpc_header_t hdr;
     char path[160];
     void *data;
@@ -113,26 +131,35 @@ static int glpc_load(GLuint prog, const char *tag, const char *vs, const char *f
     glpc_path(path, sizeof(path), key);
     fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
-    if (glpc_read_all(fd, &hdr, sizeof(hdr)) != 0 || hdr.magic != GLPC_MAGIC ||
-        hdr.key != key || !hdr.length || hdr.length > GLPC_MAX_BINARY) {
-        close(fd); unlink(path); return 0;
+    if (glpc_read_all(fd, &hdr, sizeof(hdr)) != 0 || hdr.magic != GLPC_MAGIC || hdr.key != key || !hdr.length ||
+        hdr.length > GLPC_MAX_BINARY) {
+        close(fd);
+        unlink(path);
+        return 0;
     }
     data = malloc(hdr.length);
     if (!data || glpc_read_all(fd, data, hdr.length) != 0) {
-        free(data); close(fd); unlink(path); return 0;
+        free(data);
+        close(fd);
+        unlink(path);
+        return 0;
     }
     close(fd);
-    while (glGetError() != GL_NO_ERROR) { }
+    while (glGetError() != GL_NO_ERROR) {}
     put(prog, (GLenum)hdr.format, data, (GLint)hdr.length);
     free(data);
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
-    if (glGetError() != GL_NO_ERROR || !ok) { unlink(path); return 0; }
+    if (glGetError() != GL_NO_ERROR || !ok) {
+        unlink(path);
+        return 0;
+    }
     return 1;
 }
 
 /* Best effort: a failed save only means the next launch compiles again. */
 static void glpc_store(GLuint prog, const char *tag, const char *vs, const char *fs) {
-    glpc_get_fn get; glpc_put_fn put;
+    glpc_get_fn get;
+    glpc_put_fn put;
     glpc_header_t hdr;
     char path[160], tmp[176];
     GLint len = 0, ok = 0;
@@ -147,17 +174,24 @@ static void glpc_store(GLuint prog, const char *tag, const char *vs, const char 
     data = malloc((size_t)len);
     if (!data) return;
     get(prog, len, &got, &format, data);
-    if (got <= 0 || got > len) { free(data); return; }
+    if (got <= 0 || got > len) {
+        free(data);
+        return;
+    }
     memset(&hdr, 0, sizeof(hdr));
-    hdr.magic = GLPC_MAGIC; hdr.format = format; hdr.length = (uint32_t)got;
+    hdr.magic = GLPC_MAGIC;
+    hdr.format = format;
+    hdr.length = (uint32_t)got;
     hdr.key = glpc_key(tag, vs, fs);
     glpc_path(path, sizeof(path), hdr.key);
     snprintf(tmp, sizeof(tmp), "%s.%d", path, (int)getpid());
     mkdir(GLPC_DIR, 0755);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { free(data); return; }
-    bad = write(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) ||
-          write(fd, data, (size_t)got) != (ssize_t)got;
+    if (fd < 0) {
+        free(data);
+        return;
+    }
+    bad = write(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) || write(fd, data, (size_t)got) != (ssize_t)got;
     bad |= fsync(fd) != 0;
     bad |= close(fd) != 0;
     free(data);

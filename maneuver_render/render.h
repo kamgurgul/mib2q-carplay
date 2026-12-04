@@ -31,12 +31,10 @@ int render_init(int fb_width, int fb_height);
 void render_begin_frame(void);
 
 /* Draw a colored rectangle in NDC coordinates. */
-void render_rect(float x, float y, float w, float h,
-                 float r, float g, float b, float a);
+void render_rect(float x, float y, float w, float h, float r, float g, float b, float a);
 
 /* Draw a colored triangle. */
-void render_triangle(float x0, float y0, float x1, float y1, float x2, float y2,
-                     float r, float g, float b, float a);
+void render_triangle(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a);
 
 /* End frame (no-op, swap is done by platform). */
 void render_end_frame(void);
@@ -48,21 +46,17 @@ void render_shutdown(void);
 void render_set_viewport(int fb_width, int fb_height);
 
 /* Thick line segment (rendered as quad). */
-void render_thick_line(float x0, float y0, float x1, float y1, float thickness,
-                       float r, float g, float b, float a);
+void render_thick_line(float x0, float y0, float x1, float y1, float thickness, float r, float g, float b, float a);
 
 /* Filled circle. */
-void render_disc(float cx, float cy, float radius, int segments,
-                 float r, float g, float b, float a);
+void render_disc(float cx, float cy, float radius, int segments, float r, float g, float b, float a);
 
 /* Arc (thick ring segment). Angles in radians, drawn CCW from start to end. */
-void render_arc(float cx, float cy, float radius, float thickness,
-                float start_rad, float end_rad, int segments,
+void render_arc(float cx, float cy, float radius, float thickness, float start_rad, float end_rad, int segments,
                 float r, float g, float b, float a);
 
 /* Full circle ring (convenience for render_arc 0..2pi). */
-void render_circle(float cx, float cy, float radius, float thickness, int segments,
-                   float r, float g, float b, float a);
+void render_circle(float cx, float cy, float radius, float thickness, int segments, float r, float g, float b, float a);
 
 /* Toggle perspective on/off. enabled=0 -> flat (no perspective). */
 void render_set_perspective(int enabled);
@@ -91,13 +85,13 @@ void render_set_frame_step(float frames);
 float render_frame_step(void);
 /* Pure settled projection for scene compilation; does not move the live camera. */
 void render_get_layout_matrix(float out[16]);
-void render_build_layout_matrix(float out[16],float aspect);
-void render_get_camera_pose(float *x,float *y,float *rotation);
+void render_build_layout_matrix(float out[16], float aspect);
+void render_get_camera_pose(float *x, float *y, float *rotation);
 /* Animated camera dolly plus source-pixel lens shift, additive to native travel. */
-void render_set_content_framing(float x,float y,float dolly);
+void render_set_content_framing(float x, float y, float dolly);
 void render_reset_content_offset(void);
-void render_get_content_framing(float *x,float *y,float *dolly);
-void render_build_framing_matrix(float out[16],float aspect,float dolly);
+void render_get_content_framing(float *x, float *y, float *dolly);
+void render_build_framing_matrix(float out[16], float aspect, float dolly);
 
 /* Select the shading preset used by subsequent 3D geometry draws. */
 void render_set_material(render_material_t material);
@@ -118,10 +112,9 @@ void render_get_visible_area(cr_rect_t *current, cr_rect_t *target);
 /* Screen-space panel pass, source pixels with top-left origin. Independent of
  * camera travel and route opacity; clipped to the supplied rectangle. */
 void render_begin_overlay(cr_rect_t clip);
-void render_overlay_mesh(const float *xy, int count, float x, float y,
-                         float r, float g, float b, float a);
+void render_overlay_mesh(const float *xy, int count, float x, float y, float r, float g, float b, float a);
 /* Destination RGBA attenuation in the overlay pass, before drawing the row. */
-void render_overlay_cutout(cr_rect_t area,float feather_x,float feather_y,float alpha);
+void render_overlay_cutout(cr_rect_t area, float feather_x, float feather_y, float alpha);
 void render_end_overlay(void);
 /* ================================================================
  * Single-FBO painter's algorithm mask rendering API
@@ -138,10 +131,10 @@ void render_begin_outline_mask(void);   /* bind ROAD FBO, ortho 2D, flat white *
 void render_end_outline_mask(void);
 
 /* Optional backward road fade in local maneuver coordinates. span=0 disables. */
-void render_set_mask_entry_fade(float start,float span);
+void render_set_mask_entry_fade(float start, float span);
 /* Flat-mask alpha rises from 0 to 1 along a unit local direction over span.
  * span=0 disables; usable for any road end without subdividing its mesh. */
-void render_set_mask_direction_fade(float x,float y,float dx,float dy,float span);
+void render_set_mask_direction_fade(float x, float y, float dx, float dy, float span);
 
 void render_begin_route_mask(void);     /* bind FBO_ROUTE, ortho 2D, flat blue */
 void render_select_road_fbo(int idx);   /* select road FBO slot (0=current, 1=next) */
@@ -188,13 +181,10 @@ void vb_route_v(float x, float y, float z, float nx, float ny, float nz, float p
 /* Brightness is path_weight * spatial_fill + glow, applied only to the route. */
 void render_set_route_progress(float fill, float path_weight, float glow);
 /* Preclipped receiver triangles: pos(3), signed edge distance/height gap/onset fade(3). */
-void render_contact_shadow(const float *verts,int count,float alpha,float thickness);
+void render_contact_shadow(const float *verts, int count, float alpha, float thickness);
 const cr_route_progress_map_t *render_prepare_route_progress(const cr_route_progress_point_t *points, int count);
-void vb_quad(float x0, float y0, float z0,
-             float x1, float y1, float z1,
-             float x2, float y2, float z2,
-             float x3, float y3, float z3,
-             float nx, float ny, float nz);
+void vb_quad(float x0, float y0, float z0, float x1, float y1, float z1, float x2, float y2, float z2, float x3,
+             float y3, float z3, float nx, float ny, float nz);
 void vb_flush(float r, float g, float b, float a);
 
 #ifdef __cplusplus

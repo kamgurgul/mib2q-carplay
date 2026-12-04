@@ -19,18 +19,21 @@ package com.luka.carplay.pdc;
 
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
+
+import de.audi.app.earlyfunc.core.parking.IParkingSystem;
+import de.audi.app.earlyfunc.core.parking.ParkingPopupIdentifier;
+import de.audi.app.earlyfunc.core.parking.pla.AbstractParkingSystemPLAComponent;
 import de.audi.atip.hmi.HMIService;
-import de.audi.atip.hmi.view.Screen;
 import de.audi.atip.hmi.view.IScreenManager;
+import de.audi.atip.hmi.view.Screen;
 import de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget;
 import de.esolutions.hmi.widgets.audi.base.AbstractWidget;
 import de.esolutions.hmi.widgets.audi.evo.widgets.IconController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.PartialPopupStub;
-import de.audi.app.earlyfunc.core.parking.IParkingSystem;
-import de.audi.app.earlyfunc.core.parking.ParkingPopupIdentifier;
-import de.audi.app.earlyfunc.core.parking.pla.AbstractParkingSystemPLAComponent;
-import org.dsi.ifc.carparkingsystem.DisplayContent;
+
 import org.dsi.ifc.carparkingsystem.DSICarParkingSystem;
+import org.dsi.ifc.carparkingsystem.DisplayContent;
+
 import java.io.File;
 import java.util.List;
 
@@ -42,7 +45,7 @@ public final class PdcSmallStageGuard {
     public static final int OPS_BACKGROUND_STOCK = 1007;
     public static final int OPS_BACKGROUND_TRIMMED = 2199999;
     public static final String OPS_BACKGROUND_TRIMMED_FILE =
-        "/mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh/2199999.png";
+            "/mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh/2199999.png";
 
     private static final String TAG = "PDC";
 
@@ -79,10 +82,11 @@ public final class PdcSmallStageGuard {
 
     private PdcSmallStageGuard() {}
 
-    /** Evidence attached to one queued AP 1002, not a persistent exception.
-     * Normal OPS close restores the widget immediately but the AP's 70 ms
-     * debounce may finish afterwards. A takeover revokes it; consecutive pure
-     * OPS show/hide cycles on the same CarPlay screen do not. */
+    /**
+     * Evidence attached to one queued AP 1002, not a persistent exception. Normal OPS close restores the widget
+     * immediately but the AP's 70 ms debounce may finish afterwards. A takeover revokes it; consecutive pure OPS
+     * show/hide cycles on the same CarPlay screen do not.
+     */
     public static final class ParkingTransition {
         private final int generation;
         private final HMIService hmi;
@@ -98,16 +102,24 @@ public final class PdcSmallStageGuard {
     }
 
     public static synchronized void parkingContentChanging(
-        DisplayContent content, List systems, HMIService hmiService
-    ) {
+            DisplayContent content, List systems, HMIService hmiService) {
         pureOpsContent = isPureOpsContent(content, systems);
-        Log.i(TAG, "parking intent popup=" + (content == null ? -1 : content.getPopup())
-            + " mode=" + (content == null ? -1 : content.getMode())
-            + " systems=" + systemIDs(systems) + " standaloneOPS=" + pureOpsContent);
+        Log.i(
+                TAG,
+                "parking intent popup="
+                        + (content == null ? -1 : content.getPopup())
+                        + " mode="
+                        + (content == null ? -1 : content.getMode())
+                        + " systems="
+                        + systemIDs(systems)
+                        + " standaloneOPS="
+                        + pureOpsContent);
         if (!pureOpsContent) {
-            if (content != null && content.getPopup() == DSICarParkingSystem.POPUP_NONE
-                && content.getMode() != DSICarParkingSystem.VPSMODE_TRAILERASSIST_ARA
-                && systems != null && systems.isEmpty()) releaseScreen();
+            if (content != null
+                    && content.getPopup() == DSICarParkingSystem.POPUP_NONE
+                    && content.getMode() != DSICarParkingSystem.VPSMODE_TRAILERASSIST_ARA
+                    && systems != null
+                    && systems.isEmpty()) releaseScreen();
             else reset();
             return;
         }
@@ -118,9 +130,10 @@ public final class PdcSmallStageGuard {
     private static boolean isPureOpsContent(DisplayContent content, List systems) {
         passivePla = null;
         try {
-            if (content == null || systems == null || systems.isEmpty()
-                || content.getMode() == DSICarParkingSystem.VPSMODE_TRAILERASSIST_ARA)
-                return false;
+            if (content == null
+                    || systems == null
+                    || systems.isEmpty()
+                    || content.getMode() == DSICarParkingSystem.VPSMODE_TRAILERASSIST_ARA) return false;
             /* Check DSI intent as well as registered components. Missing camera
              * or ARA components must not turn a combined request into pure OPS. */
             switch (content.getPopup()) {
@@ -137,14 +150,14 @@ public final class PdcSmallStageGuard {
             for (int i = 0; i < systems.size(); i++) {
                 Object candidate = systems.get(i);
                 if (!(candidate instanceof IParkingSystem)) return false;
-                IParkingSystem system = (IParkingSystem)candidate;
+                IParkingSystem system = (IParkingSystem) candidate;
                 if (system.getParkingSystemID() == IParkingSystem.PARKING_SYSTEM_OPS) {
                     if (ops != null) return false;
                     ops = system;
                 } else if (system.getParkingSystemID() == IParkingSystem.PARKING_SYSTEM_PLA
-                           && system instanceof AbstractParkingSystemPLAComponent) {
+                        && system instanceof AbstractParkingSystemPLAComponent) {
                     if (pla != null) return false;
-                    pla = (AbstractParkingSystemPLAComponent)system;
+                    pla = (AbstractParkingSystemPLAComponent) system;
                     /* Stock registers PLA for ordinary OPS too. setActive(true)
                      * merely forwards DisplayContent to its popin state machine;
                      * isSystemActive() tracks actual PDCPLAStatus instead. */
@@ -155,8 +168,9 @@ public final class PdcSmallStageGuard {
             }
             if (ops == null) return false;
             ParkingPopupIdentifier popup = ops.getHMIPopupID(content.getPopup());
-            if (popup == null || popup.getPopupType() != ParkingPopupIdentifier.POPUP_TYPE_PARTIAL
-                || popup.getHmiPopupID() != PURE_OPS_POPUP_ID) return false;
+            if (popup == null
+                    || popup.getPopupType() != ParkingPopupIdentifier.POPUP_TYPE_PARTIAL
+                    || popup.getHmiPopupID() != PURE_OPS_POPUP_ID) return false;
             passivePla = pla;
             return true;
         } catch (Throwable t) {
@@ -235,7 +249,7 @@ public final class PdcSmallStageGuard {
         if (popup == null) return;
         try {
             if (popup instanceof PartialPopupStub) {
-                popup = ((PartialPopupStub)popup).getSkeleton();
+                popup = ((PartialPopupStub) popup).getSkeleton();
             }
             if (popup != opsPopup || opsBackgroundIcon == null) {
                 opsPopup = popup;
@@ -249,10 +263,11 @@ public final class PdcSmallStageGuard {
 
     private static IconController findOpsBackground(Object widget) {
         if (!(widget instanceof AbstractWidget)) return null;
-        AbstractWidget w = (AbstractWidget)widget;
-        if (w instanceof IconController && w.getModelID() == OPS_BACKGROUND_CHOICE
-            && hasOpsBackgroundBitmap(w.getBitmapIndices())) {
-            return (IconController)w;
+        AbstractWidget w = (AbstractWidget) widget;
+        if (w instanceof IconController
+                && w.getModelID() == OPS_BACKGROUND_CHOICE
+                && hasOpsBackgroundBitmap(w.getBitmapIndices())) {
+            return (IconController) w;
         }
         List children = w.getChildren();
         if (children != null) {
@@ -313,8 +328,10 @@ public final class PdcSmallStageGuard {
         }
     }
 
-    /** A popup manager may still reference the previous TerminalMode screen
-     * during replacement. Only the exact protected screen owns this override. */
+    /**
+     * A popup manager may still reference the previous TerminalMode screen during replacement. Only the exact protected
+     * screen owns this override.
+     */
     public static synchronized boolean shouldKeepCarPlayScreen(Screen screen) {
         return screen != null && screen == protectedScreen && shouldKeepCarPlayScreen();
     }
@@ -350,9 +367,9 @@ public final class PdcSmallStageGuard {
             /* currentScreen remains CarPlay during a HOME fade-out; a full
              * popup can also replace only currentConnectedScreen. Partial OPS
              * changes neither. Unknown/disconnected state follows stock. */
-            return manager != null && manager.getCurrentConnectedScreen() == screen
-                && (!manager.isScreenChangePending()
-                    || manager.getPendingScreenId() == TERMINAL_MODE_SCREEN_ID);
+            return manager != null
+                    && manager.getCurrentConnectedScreen() == screen
+                    && (!manager.isScreenChangePending() || manager.getPendingScreenId() == TERMINAL_MODE_SCREEN_ID);
         } catch (Throwable t) {
             return false;
         }
@@ -365,12 +382,14 @@ public final class PdcSmallStageGuard {
             for (int i = 0; i < systems.size(); i++) {
                 if (i != 0) ids.append(',');
                 Object system = systems.get(i);
-                if (system instanceof IParkingSystem) ids.append(((IParkingSystem)system).getParkingSystemID());
+                if (system instanceof IParkingSystem) ids.append(((IParkingSystem) system).getParkingSystemID());
                 else ids.append('?');
                 if (system instanceof AbstractParkingSystemPLAComponent)
-                    ids.append(((AbstractParkingSystemPLAComponent)system).isSystemActive() ? "(active)" : "(idle)");
+                    ids.append(((AbstractParkingSystemPLAComponent) system).isSystemActive() ? "(active)" : "(idle)");
             }
-        } catch (Throwable ignored) { ids.append('?'); }
+        } catch (Throwable ignored) {
+            ids.append('?');
+        }
         return ids.toString();
     }
 
@@ -380,9 +399,10 @@ public final class PdcSmallStageGuard {
 
     public static synchronized boolean isParkingHmiDeactivation(ParkingTransition transition) {
         if (shouldKeepCarPlayScreen()) return true;
-        return transition != null && transition.generation == takeoverGeneration
-            && (transition.pla == null || !transition.pla.isSystemActive())
-            && isCurrentCarPlayScreen(transition.hmi, transition.screen);
+        return transition != null
+                && transition.generation == takeoverGeneration
+                && (transition.pla == null || !transition.pla.isSystemActive())
+                && isCurrentCarPlayScreen(transition.hmi, transition.screen);
     }
 
     public static synchronized void reset() {
@@ -399,22 +419,25 @@ public final class PdcSmallStageGuard {
     }
 
     private static void startShowRequestTimeout(final int generation) {
-        Thread timeout = new Thread(new Runnable() {
-            public void run() {
-                try {
-                    Thread.sleep(SHOW_REQUEST_TIMEOUT_MS);
-                } catch (InterruptedException e) {
-                    return;
-                }
+        Thread timeout =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    Thread.sleep(SHOW_REQUEST_TIMEOUT_MS);
+                                } catch (InterruptedException e) {
+                                    return;
+                                }
 
-                synchronized (PdcSmallStageGuard.class) {
-                    if (generation == showGeneration && state == SHOW_REQUESTED) {
-                        Log.w(TAG, "OPS guard: show request timed out");
-                        reset();
-                    }
-                }
-            }
-        }, "pdc-small-stage-timeout");
+                                synchronized (PdcSmallStageGuard.class) {
+                                    if (generation == showGeneration && state == SHOW_REQUESTED) {
+                                        Log.w(TAG, "OPS guard: show request timed out");
+                                        reset();
+                                    }
+                                }
+                            }
+                        },
+                        "pdc-small-stage-timeout");
         timeout.setDaemon(true);
         timeout.start();
     }
@@ -425,13 +448,13 @@ public final class PdcSmallStageGuard {
         try {
             Screen screen = hmiService.getRootWindow(MAIN_TERMINAL).getCurrentScreen();
             if (!(screen instanceof AbstractScreenWidget)
-                || screen.getID() != TERMINAL_MODE_SCREEN_ID
-                || !isCurrentCarPlayScreen(hmiService, screen)) {
+                    || screen.getID() != TERMINAL_MODE_SCREEN_ID
+                    || !isCurrentCarPlayScreen(hmiService, screen)) {
                 Log.w(TAG, "OPS guard: active screen is not TerminalMode 3200000");
                 return;
             }
 
-            AbstractScreenWidget widget = (AbstractScreenWidget)screen;
+            AbstractScreenWidget widget = (AbstractScreenWidget) screen;
             int originalType = widget.getSmallStageType();
             protectedScreen = widget;
             protectedHmi = hmiService;
@@ -440,8 +463,7 @@ public final class PdcSmallStageGuard {
                 widget.setSmallStageType(SMALL_STAGE_NO_CHANGE);
             }
             applyOpsBackground(true);
-            Log.i(TAG, "OPS guard: screen 3200000 smallStageType "
-                + originalType + " -> " + SMALL_STAGE_NO_CHANGE);
+            Log.i(TAG, "OPS guard: screen 3200000 smallStageType " + originalType + " -> " + SMALL_STAGE_NO_CHANGE);
         } catch (Throwable t) {
             protectedScreen = null;
             protectedHmi = null;

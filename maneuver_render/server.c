@@ -70,8 +70,7 @@ void cr_server_clear_peer_closed(void) {
 
 static void set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0)
-        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
 static void clear_event_queue(void) {
@@ -157,7 +156,7 @@ static int try_connect(void) {
         fd_set wfds;
         FD_ZERO(&wfds);
         FD_SET(fd, &wfds);
-        struct timeval tv = { .tv_sec = 0, .tv_usec = 50 * 1000 };
+        struct timeval tv = {.tv_sec = 0, .tv_usec = 50 * 1000};
         int sel = select(fd + 1, NULL, &wfds, NULL, &tv);
         if (sel <= 0) {
             close(fd);
@@ -199,8 +198,7 @@ void cr_server_poll(void) {
         struct timeval now;
         long retry_ms = g_ever_connected ? RETRY_INTERVAL_MS : FAST_RETRY_INTERVAL_MS;
         gettimeofday(&now, NULL);
-        long since_ms = (now.tv_sec - g_last_retry.tv_sec) * 1000L
-                      + (now.tv_usec - g_last_retry.tv_usec) / 1000L;
+        long since_ms = (now.tv_sec - g_last_retry.tv_sec) * 1000L + (now.tv_usec - g_last_retry.tv_usec) / 1000L;
         if (since_ms >= retry_ms || since_ms < 0) {
             g_last_retry = now;
             g_server_fd = try_connect();
@@ -240,8 +238,7 @@ int cr_server_read_cmd(cr_cmd_t *out) {
 
     memcpy(out, g_recv_buf, CR_PKT_SIZE);
     g_recv_len -= CR_PKT_SIZE;
-    if (g_recv_len > 0)
-        memmove(g_recv_buf, g_recv_buf + CR_PKT_SIZE, g_recv_len);
+    if (g_recv_len > 0) memmove(g_recv_buf, g_recv_buf + CR_PKT_SIZE, g_recv_len);
     return 1;
 }
 
@@ -271,7 +268,10 @@ void cr_server_mark_frame_cleared(void) {
     send_event(EVT_FRAME_CLEARED);
 }
 void cr_server_shutdown(void) {
-    if (g_server_fd >= 0) { close(g_server_fd); g_server_fd = -1; }
+    if (g_server_fd >= 0) {
+        close(g_server_fd);
+        g_server_fd = -1;
+    }
     g_recv_len = 0;
     clear_event_queue();
     fprintf(stderr, "server: shutdown\n");

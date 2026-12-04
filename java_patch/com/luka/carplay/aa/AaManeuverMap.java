@@ -72,7 +72,7 @@ public final class AaManeuverMap {
 
     public static final int JUNCTION_INTERSECTION = 0;
     public static final int JUNCTION_ROUNDABOUT = 1;
-    public static final int DRIVING_SIDE_RIGHT = 0;   /* right-hand traffic (US) */
+    public static final int DRIVING_SIDE_RIGHT = 0; /* right-hand traffic (US) */
     public static final int DRIVING_SIDE_LEFT = 1;
 
     /** One mapped maneuver. anglePresent=false means "omit m<i>_turn_angle". */
@@ -82,17 +82,24 @@ public final class AaManeuverMap {
         public int angle;
         public int junctionType;
         public int drivingSide;
+
         /** DEPART / NAME_CHANGE / UNKNOWN: shown only once a distance > 0 belongs to it. */
         public boolean soft;
 
         public String toString() {
-            return "type=" + type + " angle=" + (anglePresent ? String.valueOf(angle) : "-")
-                + " junction=" + junctionType + " side=" + drivingSide + (soft ? " soft" : "");
+            return "type="
+                    + type
+                    + " angle="
+                    + (anglePresent ? String.valueOf(angle) : "-")
+                    + " junction="
+                    + junctionType
+                    + " side="
+                    + drivingSide
+                    + (soft ? " soft" : "");
         }
     }
 
-    private AaManeuverMap() {
-    }
+    private AaManeuverMap() {}
 
     private static Result r(int type, int angle, boolean anglePresent) {
         Result m = new Result();
@@ -104,20 +111,19 @@ public final class AaManeuverMap {
         return m;
     }
 
-    private static Result sided(int turnSide, int leftType, int leftAngle, int rightType, int rightAngle,
-                                int noneType) {
+    private static Result sided(
+            int turnSide, int leftType, int leftAngle, int rightType, int rightAngle, int noneType) {
         if (turnSide == SIDE_LEFT) return r(leftType, leftAngle, true);
         if (turnSide == SIDE_RIGHT) return r(rightType, rightAngle, true);
         return r(noneType, 0, false);
     }
 
     /**
-     * Android Auto roundabout exit angle -> signed exit angle.  AA gives the angle travelled
-     * around the roundabout from the entry, 1..360 (Car App Library Maneuver.roundaboutExitAngle
-     * convention: 90 = first quarter, 180 = straight across, 360 = back where you came from).
-     * Right-hand traffic (counter-clockwise): 90 -> +90 (right), 180 -> 0, 270 -> -90 (left).
-     * Left-hand traffic (clockwise): mirrored.  Out of range -> Integer.MIN_VALUE (absent).
-     * ASSUMPTION: the drive logs contain no roundabout yet; the raw angle is logged.
+     * Android Auto roundabout exit angle -> signed exit angle. AA gives the angle travelled around the roundabout from
+     * the entry, 1..360 (Car App Library Maneuver.roundaboutExitAngle convention: 90 = first quarter, 180 = straight
+     * across, 360 = back where you came from). Right-hand traffic (counter-clockwise): 90 -> +90 (right), 180 -> 0, 270
+     * -> -90 (left). Left-hand traffic (clockwise): mirrored. Out of range -> Integer.MIN_VALUE (absent). ASSUMPTION:
+     * the drive logs contain no roundabout yet; the raw angle is logged.
      */
     public static int roundaboutExitAngle(int aaAngle, boolean leftHandTraffic) {
         if (aaAngle <= 0 || aaAngle > 360) return Integer.MIN_VALUE;
@@ -125,11 +131,10 @@ public final class AaManeuverMap {
     }
 
     /**
-     * Estimated AA exit angle for exit n when AA sends the exit number without an angle
-     * (seen from Google Maps, issue #17): 90 degrees per exit, as on a four-arm roundabout,
-     * so exit 1 = first quarter, 2 = straight across, 3 = third quarter.  Exit 4+ is capped at
-     * 315 (sharp, back towards the entry) instead of 360: with no geometry a U-turn would be
-     * invented on any roundabout with more than four arms.  Returns 0 for n < 1 (absent).
+     * Estimated AA exit angle for exit n when AA sends the exit number without an angle (seen from Google Maps, issue
+     * #17): 90 degrees per exit, as on a four-arm roundabout, so exit 1 = first quarter, 2 = straight across, 3 = third
+     * quarter. Exit 4+ is capped at 315 (sharp, back towards the entry) instead of 360: with no geometry a U-turn would
+     * be invented on any roundabout with more than four arms. Returns 0 for n < 1 (absent).
      */
     public static int estimatedRoundaboutAngle(int exitNumber) {
         if (exitNumber < 1) return 0;

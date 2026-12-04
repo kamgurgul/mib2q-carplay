@@ -44,7 +44,7 @@ public class CoverArt implements CarplayBus.Listener {
 
         CarplayBus bus = CarplayBus.getInstance();
         bus.on(CarplayBus.EVT_COVERART, this);
-        bus.start();   /* idempotent */
+        bus.start(); /* idempotent */
 
         Log.i(TAG, "Started (subscribed to EVT_COVERART)");
     }
@@ -61,19 +61,31 @@ public class CoverArt implements CarplayBus.Listener {
         Log.i(TAG, "Stopped");
     }
 
-    public boolean isRunning() { return running; }
+    public boolean isRunning() {
+        return running;
+    }
 
-    /** Projection-session boundary: do not let an identical CRC or stale path from the previous
-     * phone/source suppress the first artwork event of the new CarPlay session. */
+    /**
+     * Projection-session boundary: do not let an identical CRC or stale path from the previous phone/source suppress
+     * the first artwork event of the new CarPlay session.
+     */
     public synchronized void resetSession() {
         lastCrc = 0;
         artId = 0;
         currentPath = COVERART_PATH;
     }
 
-    public boolean hasCoverArt() { return lastCrc != 0; }
-    public String getPath() { return currentPath; }
-    public int getArtId() { return artId; }
+    public boolean hasCoverArt() {
+        return lastCrc != 0;
+    }
+
+    public String getPath() {
+        return currentPath;
+    }
+
+    public int getArtId() {
+        return artId;
+    }
 
     public void onFrame(int type, int flags, byte[] payload, int len) {
         if (type != CarplayBus.EVT_COVERART) return;
@@ -83,14 +95,18 @@ public class CoverArt implements CarplayBus.Listener {
         publish(crc, d.str("path", COVERART_PATH), crc == 0 && d.num64("clear", 0) == 1);
     }
 
-    /** Artwork produced inside the HMI (Android Auto, com.luka.carplay.aa.AaCoverArt): the
-     *  same path as a hook EVT_COVERART. id doubles as the CRC/picture id; never 0. */
+    /**
+     * Artwork produced inside the HMI (Android Auto, com.luka.carplay.aa.AaCoverArt): the same path as a hook
+     * EVT_COVERART. id doubles as the CRC/picture id; never 0.
+     */
     public void publishLocal(String path, int id) {
         publish(id & 0xFFFFFFFFL, path);
     }
 
-    /** The phone reports no artwork: the next now-playing update goes out without a picture.
-     *  Returns true when a picture was dropped. */
+    /**
+     * The phone reports no artwork: the next now-playing update goes out without a picture. Returns true when a picture
+     * was dropped.
+     */
     public synchronized boolean clearLocal() {
         if (lastCrc == 0) return false;
         lastCrc = 0;
@@ -108,11 +124,12 @@ public class CoverArt implements CarplayBus.Listener {
         int newArtId;
         String newPath;
         synchronized (this) {
-            if (!running || (!clear && (crc == 0 || crc == lastCrc))
+            if (!running
+                    || (!clear && (crc == 0 || crc == lastCrc))
                     || (clear && lastCrc == 0 && currentPath.length() == 0)) return;
             if (clear) currentPath = "";
             else if (path != null && path.length() > 0) currentPath = path;
-            artId = (int) crc;  /* CRC doubles as picture ID (matches reference impl) */
+            artId = (int) crc; /* CRC doubles as picture ID (matches reference impl) */
             /* Publish last: hasCoverArt() seeing the new volatile CRC also sees matching path/id. */
             lastCrc = crc;
             cb = callback;
@@ -120,8 +137,7 @@ public class CoverArt implements CarplayBus.Listener {
             newPath = currentPath;
         }
 
-        Log.i(TAG, "New cover art: crc=" + Long.toHexString(crc) + " artId=" + newArtId
-                + " path=" + newPath);
+        Log.i(TAG, "New cover art: crc=" + Long.toHexString(crc) + " artId=" + newArtId + " path=" + newPath);
 
         if (cb != null) {
             try {

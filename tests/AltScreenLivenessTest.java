@@ -5,12 +5,14 @@ import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 
 /**
- * AltScreenModule's video liveness (the renderer's /tmp/altscreen_render.live): a file with
- * "seq=" is live while seq changes within ~1 s of the module's own polls, whatever the wall
- * clock or the file's mtime say; a file without seq (an older renderer) falls back to mtime.
+ * AltScreenModule's video liveness (the renderer's /tmp/altscreen_render.live): a file with "seq=" is live while seq
+ * changes within ~1 s of the module's own polls, whatever the wall clock or the file's mtime say; a file without seq
+ * (an older renderer) falls back to mtime.
  */
 public final class AltScreenLivenessTest {
-    static void check(boolean ok, String why) { if (!ok) throw new AssertionError(why); }
+    static void check(boolean ok, String why) {
+        if (!ok) throw new AssertionError(why);
+    }
 
     static void write(File f, String text) throws Exception {
         FileOutputStream out = new FileOutputStream(f);
@@ -24,7 +26,7 @@ public final class AltScreenLivenessTest {
         AltScreenModule m = new AltScreenModule();
         Method videoLive = AltScreenModule.class.getDeclaredMethod("videoLive", new Class[0]);
         videoLive.setAccessible(true);
-        String pid = "pid=1\n";   /* pid 1 exists on any host with /proc; without /proc mtime/seq decide */
+        String pid = "pid=1\n"; /* pid 1 exists on any host with /proc; without /proc mtime/seq decide */
 
         check(!((Boolean) videoLive.invoke(m, new Object[0])).booleanValue(), "no file = not live");
 
@@ -52,7 +54,8 @@ public final class AltScreenLivenessTest {
         check(!((Boolean) videoLive.invoke(m, new Object[0])).booleanValue(), "bad pid");
         check(AltScreenModule.field("pid=42\nseq=7\n", "seq=") == 7L, "field parse");
         check(AltScreenModule.field("seq=\n", "seq=") == -1L, "empty field");
-        System.out.println("AltScreenLivenessTest: seq heartbeat independent of the wall clock, "
-            + "1 s stale limit, mtime fallback, bad pid PASS");
+        System.out.println(
+                "AltScreenLivenessTest: seq heartbeat independent of the wall clock, "
+                        + "1 s stale limit, mtime fallback, bad pid PASS");
     }
 }

@@ -19,16 +19,16 @@
 /* Key-frame refocus is on by default from 1.6 (issue #79); this file turns it off. The 1.5
  * opt-in file aa_cluster.keyframe_refocus is no longer read. */
 #ifndef AA_MARKER_REFOCUS_OFF
-#define AA_MARKER_REFOCUS_OFF  AA_MARKER_DIR "aa_cluster.keyframe_refocus_off" /* no focus bounce for a key frame */
+#define AA_MARKER_REFOCUS_OFF AA_MARKER_DIR "aa_cluster.keyframe_refocus_off" /* no focus bounce for a key frame */
 #endif
 #ifndef AA_MARKER_PAUSE_HIDDEN
 #define AA_MARKER_PAUSE_HIDDEN AA_MARKER_DIR "cluster_video.pause_hidden" /* opt-in, shared with CarPlay */
 #endif
 #ifndef AA_HIDDEN_PATH
-#define AA_HIDDEN_PATH         "/tmp/aa_cluster_hidden"                 /* Java: "1\n" hidden, "0\n" shown */
+#define AA_HIDDEN_PATH "/tmp/aa_cluster_hidden"                 /* Java: "1\n" hidden, "0\n" shown */
 #endif
 #ifndef AA_MARKER_DAYNIGHT
-#define AA_MARKER_DAYNIGHT     AA_MARKER_DIR "aa_cluster.daynight"      /* opt-in: theme follows MMI */
+#define AA_MARKER_DAYNIGHT AA_MARKER_DIR "aa_cluster.daynight"      /* opt-in: theme follows MMI */
 #endif
 #ifndef AA_MARKER_UICONFIG_LEGACY
 /* 1.4 UiConfig: content insets only, in full-frame coordinates (fallback, issue #53) */
@@ -40,58 +40,58 @@
 #endif
 /* Route guidance off (GEM / MMI "Route guidance"): the car then draws no turn card. */
 #ifndef AA_MARKER_RGD_OFF
-#define AA_MARKER_RGD_OFF      "/mnt/app/carplay_rgd.disabled"
+#define AA_MARKER_RGD_OFF "/mnt/app/carplay_rgd.disabled"
 #endif
 #ifndef AA_MARKER_RGD_OFF_TMP
-#define AA_MARKER_RGD_OFF_TMP  "/tmp/carplay_rgd.disabled"
+#define AA_MARKER_RGD_OFF_TMP "/tmp/carplay_rgd.disabled"
 #endif
 /* Files; overridable for host tests. */
 #ifndef AA_FILE_DPI
-#define AA_FILE_DPI            AA_MARKER_DIR "aa_cluster.dpi"           /* one number, 80..400 */
+#define AA_FILE_DPI AA_MARKER_DIR "aa_cluster.dpi"           /* one number, 80..400 */
 #endif
 #ifndef AA_FILE_FPS
 /* Cluster stream frame rate, shared with the CarPlay hook's override (MMI "Cluster Map Frame
  * Rate"): 60 = 60 fps, anything else or no file = 30. Android Auto knows only these two. */
-#define AA_FILE_FPS            AA_MARKER_DIR "mibr-carplay111-fps"
+#define AA_FILE_FPS AA_MARKER_DIR "mibr-carplay111-fps"
 #endif
 #ifndef AA_FILE_INSETS
-#define AA_FILE_INSETS         AA_MARKER_DIR "aa_cluster.insets"        /* see aa_uiconfig.c */
+#define AA_FILE_INSETS AA_MARKER_DIR "aa_cluster.insets"        /* see aa_uiconfig.c */
 #endif
-#define AA_LOG_PATH            "/tmp/aa_cluster_hook.log"
+#define AA_LOG_PATH "/tmp/aa_cluster_hook.log"
 #ifndef AA_UNPINNED_PATH
-#define AA_UNPINNED_PATH       "/tmp/aa_cluster.unpinned"               /* unpinned gal on trial */
+#define AA_UNPINNED_PATH "/tmp/aa_cluster.unpinned"               /* unpinned gal on trial */
 #endif
 #ifndef AA_LANES_PATH
-#define AA_LANES_PATH          "/tmp/aa_lanes"
+#define AA_LANES_PATH "/tmp/aa_lanes"
 #endif
 #ifndef AA_VIEW_PATH
-#define AA_VIEW_PATH           "/tmp/aa_cluster_view"
+#define AA_VIEW_PATH "/tmp/aa_cluster_view"
 #endif
 #ifndef AA_THEME_PATH
-#define AA_THEME_PATH          "/tmp/aa_cluster_theme"
+#define AA_THEME_PATH "/tmp/aa_cluster_theme"
 #endif
-#define AA_TEE_PORT_DEFAULT    19821
+#define AA_TEE_PORT_DEFAULT 19821
 /* Main-screen video yield to altscreen_render: the same files as the CarPlay hook's. */
 #ifndef AA_HW_YIELD_PATH
-#define AA_HW_YIELD_PATH       "/tmp/altscreen_render.hw_yield"         /* uptime ms of the last change */
+#define AA_HW_YIELD_PATH "/tmp/altscreen_render.hw_yield"         /* uptime ms of the last change */
 #endif
 #ifndef AA_HW_ACTIVE_PATH
-#define AA_HW_ACTIVE_PATH      "/tmp/altscreen_render.hw_active"        /* pid=<renderer> while it holds a decoder */
+#define AA_HW_ACTIVE_PATH "/tmp/altscreen_render.hw_active"        /* pid=<renderer> while it holds a decoder */
 #endif
 #ifndef AA_HW_YIELD_WAIT_MS
-#define AA_HW_YIELD_WAIT_MS    1500u                                    /* longest wait for the renderer */
+#define AA_HW_YIELD_WAIT_MS 1500u                                    /* longest wait for the renderer */
 #endif
 
 /* Cluster stream: 1920x1080 (codec resolution 3) with width/height margins 480 x 540,
  * so the phone lays its UI out in the centred 1440x540 viewport = the cockpit terminal. */
-#define AA_CODEC_RES_1080P     3
-#define AA_STREAM_W            1920
-#define AA_STREAM_H            1080
-#define AA_VIEW_W              1440
-#define AA_VIEW_H              540
-#define AA_MARGIN_W            (AA_STREAM_W - AA_VIEW_W)
-#define AA_MARGIN_H            (AA_STREAM_H - AA_VIEW_H)
-#define AA_DPI_DEFAULT         125   /* the 12.3" 1440x540 panel is ~125 PPI: 1:1 physical size */
+#define AA_CODEC_RES_1080P 3
+#define AA_STREAM_W        1920
+#define AA_STREAM_H        1080
+#define AA_VIEW_W          1440
+#define AA_VIEW_H          540
+#define AA_MARGIN_W        (AA_STREAM_W - AA_VIEW_W)
+#define AA_MARGIN_H        (AA_STREAM_H - AA_VIEW_H)
+#define AA_DPI_DEFAULT     125   /* the 12.3" 1440x540 panel is ~125 PPI: 1:1 physical size */
 
 void aa_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int aa_marker(const char *path);
@@ -126,8 +126,8 @@ int aa_hw_yield(const char *why);
 void aa_nav_translate(unsigned char channel, const void *shared);
 int aa_nav_state_to_legacy(const unsigned char *in, unsigned n, unsigned char *out, unsigned max,
                            const char *fallback_road);
-int aa_nav_position_to_legacy(const unsigned char *in, unsigned n, unsigned char *out, unsigned max,
-                              char *road_out, unsigned road_max);
+int aa_nav_position_to_legacy(const unsigned char *in, unsigned n, unsigned char *out, unsigned max, char *road_out,
+                              unsigned road_max);
 int aa_nav_state_lanes(const unsigned char *in, unsigned n, char *out);
 void aa_nav_set_channel(unsigned channel);
 

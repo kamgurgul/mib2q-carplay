@@ -23,6 +23,7 @@
 package com.luka.carplay.core;
 
 import com.luka.carplay.framework.Log;
+
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -32,17 +33,19 @@ public final class DomainStartRescue implements Runnable {
     private static final String TAG = "DomainRescue";
     static final String[] OFF_MARKERS = {
         "/mnt/app/root/carplay_domain_rescue.off",
-        "/fs/sda0/carplay_domain_rescue.off", "/fs/sdb0/carplay_domain_rescue.off",
-        "/net/mmx/fs/sda0/carplay_domain_rescue.off", "/net/mmx/fs/sdb0/carplay_domain_rescue.off"
+        "/fs/sda0/carplay_domain_rescue.off",
+        "/fs/sdb0/carplay_domain_rescue.off",
+        "/net/mmx/fs/sda0/carplay_domain_rescue.off",
+        "/net/mmx/fs/sdb0/carplay_domain_rescue.off"
     };
     /* Only the domain whose dropped request the logs prove; Nav is slow, not dropped. */
-    static final String[] WATCHED = { "Media" };
+    static final String[] WATCHED = {"Media"};
 
     static final long POLL_MS = 250L;
-    static final long MIN_AGE_MS = 2000L;      /* the request itself is at least this old */
-    static final long SETTLE_MS = 1000L;       /* the newer, non-matching state is at least this old */
+    static final long MIN_AGE_MS = 2000L; /* the request itself is at least this old */
+    static final long SETTLE_MS = 1000L; /* the newer, non-matching state is at least this old */
     static final long RESEND_GAP_MS = 3000L;
-    static final long WINDOW_MS = 60000L;          /* the Media request is at ~7 s */
+    static final long WINDOW_MS = 60000L; /* the Media request is at ~7 s */
     static final int MAX_RESENDS = 2;
 
     /* DomainHandler$DomainHistoryElement action codes and the stock failed bit. */
@@ -79,8 +82,7 @@ public final class DomainStartRescue implements Runnable {
                 Log.w(TAG, "disabled by carplay_domain_rescue.off");
                 return;
             }
-            Thread t = new Thread(new DomainStartRescue(framework, OFF_MARKERS, POLL_MS),
-                                  "carplay-domain-rescue");
+            Thread t = new Thread(new DomainStartRescue(framework, OFF_MARKERS, POLL_MS), "carplay-domain-rescue");
             t.setDaemon(true);
             t.start();
         } catch (Throwable t) {
@@ -91,7 +93,8 @@ public final class DomainStartRescue implements Runnable {
     public void run() {
         try {
             long giveUp = System.currentTimeMillis() + WINDOW_MS;
-            while ((handler = findHandler()) == null) {     /* normally there before we start */
+            while ((handler = findHandler()) == null) {
+                /* normally there before we start */
                 if (System.currentTimeMillis() > giveUp || !pause()) return;
             }
             if (!resolve()) return;
@@ -107,18 +110,24 @@ public final class DomainStartRescue implements Runnable {
     }
 
     private boolean pause() {
-        try { Thread.sleep(pollMs); return true; } catch (InterruptedException e) { return false; }
+        try {
+            Thread.sleep(pollMs);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
+        }
     }
 
     /** One scan of the watched domains; package-private for the test. */
     void poll(long now) throws Exception {
         Object syncer = fSyncer.get(handler);
         Object[] domains = (Object[]) fDomains.get(handler);
-        long[] req = new long[4];       /* reqTs, reqState, updTs, updated */
+        long[] req = new long[4]; /* reqTs, reqState, updTs, updated */
         for (int i = 0; i < ids.length; i++) {
             Object d = domains[ids[i]];
             if (d == null) continue;
-            synchronized (syncer) {                     /* the lock stock mutates the history under */
+            synchronized (syncer) {
+                /* the lock stock mutates the history under */
                 lastRequest(d, req);
             }
             if (req[0] != trackedReq[i]) {
@@ -126,7 +135,8 @@ public final class DomainStartRescue implements Runnable {
                 resends[i] = 0;
             }
             if (!shouldResend(now, req, resends[i], lastResend[i])) continue;
-            if (offMarkerPresent(offMarkers)) {         /* file I/O: outside the stock lock */
+            if (offMarkerPresent(offMarkers)) {
+                /* file I/O: outside the stock lock */
                 Log.w(TAG, "carplay_domain_rescue.off present; not re-sending");
                 continue;
             }
@@ -139,16 +149,26 @@ public final class DomainStartRescue implements Runnable {
                 lastRequest(d, req);
                 Object dsi = fDsi.get(handler);
                 if (dsi != null && req[0] == reqTs && shouldResend(now, req, resends[i], lastResend[i])) {
-                    mStartDomain.invoke(dsi, new Object[] { new Integer(ids[i]), new Integer((int) req[1]) });
+                    mStartDomain.invoke(dsi, new Object[] {new Integer(ids[i]), new Integer((int) req[1])});
                     sent = true;
                 }
             }
             if (!sent) continue;
             resends[i]++;
             lastResend[i] = now;
-            Log.w(TAG, WATCHED[i] + " startDomain(0x" + Integer.toHexString((int) req[1])
-                + ") unanswered " + (now - req[0]) + " ms, state 0x" + Integer.toHexString((int) req[3])
-                + " since " + (now - req[2]) + " ms: re-sent #" + resends[i]);
+            Log.w(
+                    TAG,
+                    WATCHED[i]
+                            + " startDomain(0x"
+                            + Integer.toHexString((int) req[1])
+                            + ") unanswered "
+                            + (now - req[0])
+                            + " ms, state 0x"
+                            + Integer.toHexString((int) req[3])
+                            + " since "
+                            + (now - req[2])
+                            + " ms: re-sent #"
+                            + resends[i]);
         }
     }
 
@@ -179,14 +199,14 @@ public final class DomainStartRescue implements Runnable {
     }
 
     /**
-     * The dropped-request signature: the last request is unanswered, the domain reported a newer
-     * state after it (so its app is alive and has moved on) and that state has settled.
+     * The dropped-request signature: the last request is unanswered, the domain reported a newer state after it (so its
+     * app is alive and has moved on) and that state has settled.
      */
-    static boolean shouldResend(long now, long reqTs, int reqState, long updTs, int updated,
-                                int resends, long lastResend) {
+    static boolean shouldResend(
+            long now, long reqTs, int reqState, long updTs, int updated, int resends, long lastResend) {
         if (reqTs < 0L || updTs < 0L || reqState == 0) return false;
-        if ((reqState & ~updated) == 0) return false;              /* answered (stock isIncluded) */
-        if ((updated & STATE_FAILED) != 0) return false;           /* stock isFailed: not ours */
+        if ((reqState & ~updated) == 0) return false; /* answered (stock isIncluded) */
+        if ((updated & STATE_FAILED) != 0) return false; /* stock isFailed: not ours */
         if (now - reqTs < MIN_AGE_MS || now - updTs < SETTLE_MS) return false;
         if (resends >= MAX_RESENDS) return false;
         return resends == 0 || now - lastResend >= RESEND_GAP_MS;
@@ -196,7 +216,9 @@ public final class DomainStartRescue implements Runnable {
         for (int i = 0; i < markers.length; i++) {
             try {
                 if (new File(markers[i]).exists()) return true;
-            } catch (Throwable t) { /* unreadable mount: not present */ }
+            } catch (Throwable t) {
+                /* unreadable mount: not present */
+            }
         }
         return false;
     }
@@ -235,10 +257,11 @@ public final class DomainStartRescue implements Runnable {
             fAction = field(ec, "action");
             fStatus = field(ec, "status");
             String[] names = (String[]) field(h, "DOMAIN_NAMES").get(null);
-            mMonotonic = Class.forName("de.audi.atip.base.IFrameworkAccess")
-                .getMethod("getMonotonicTime", new Class[0]);
-            mStartDomain = Class.forName("org.dsi.ifc.startup.DSIStartup")
-                .getMethod("startDomain", new Class[] { Integer.TYPE, Integer.TYPE });
+            mMonotonic =
+                    Class.forName("de.audi.atip.base.IFrameworkAccess").getMethod("getMonotonicTime", new Class[0]);
+            mStartDomain =
+                    Class.forName("org.dsi.ifc.startup.DSIStartup")
+                            .getMethod("startDomain", new Class[] {Integer.TYPE, Integer.TYPE});
             Object[] domains = (Object[]) fDomains.get(handler);
             ids = new int[WATCHED.length];
             for (int i = 0; i < WATCHED.length; i++) {
@@ -275,7 +298,9 @@ public final class DomainStartRescue implements Runnable {
                 Method m = k.getDeclaredMethod(name, args);
                 m.setAccessible(true);
                 return m;
-            } catch (NoSuchMethodException e) { /* try the superclass */ }
+            } catch (NoSuchMethodException e) {
+                /* try the superclass */
+            }
         }
         throw new NoSuchMethodException(name);
     }

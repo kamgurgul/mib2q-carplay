@@ -18,8 +18,6 @@
 COVERART_HIDDEN int coverart_jpeg_orientation(const uint8_t *data, size_t len);
 
 /* Reject dimensions before stb allocates the decoded pixel buffer. */
-COVERART_HIDDEN int coverart_image_dimensions_safe(int width, int height,
-                                                    int max_dimension,
-                                                    size_t max_pixels);
+COVERART_HIDDEN int coverart_image_dimensions_safe(int width, int height, int max_dimension, size_t max_pixels);
 
 #endif /* COVERART_JPEG_SAFETY_H */

@@ -42,8 +42,8 @@
 
 #include <libavcodec/avcodec.h>
 
-#define HW_MAX_OUT 32
-#define HW_MAX_IN  8
+#define HW_MAX_OUT  32
+#define HW_MAX_IN   8
 #define HW_FRAME_US 33333
 
 struct altr_hwdec {
@@ -91,10 +91,10 @@ struct altr_hwdec {
 
 /* ---- OMX callbacks (component threads) ---- */
 
-static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d1, OMX_U32 d2, void *p)
-{
+static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d1, OMX_U32 d2, void *p) {
     altr_hwdec_t *d = (altr_hwdec_t *)app;
-    (void)h; (void)p;
+    (void)h;
+    (void)p;
     pthread_mutex_lock(&d->lock);
     if (ev == OMX_EventCmdComplete && d1 == OMX_CommandStateSet) {
         d->state = d2;
@@ -121,19 +121,18 @@ static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d
         omx_init_struct(&def, sizeof(def));
         def.nPortIndex = 1;
         if (d->c->GetParameter(d->h, OMX_IndexParamPortDefinition, &def) == 0 &&
-            def.nBufferSize <= d->outdef.nBufferSize &&
-            def.nBufferCountActual <= (OMX_U32)d->nout &&
+            def.nBufferSize <= d->outdef.nBufferSize && def.nBufferCountActual <= (OMX_U32)d->nout &&
             def.format.video.nStride == d->outdef.format.video.nStride &&
             def.format.video.nSliceHeight == d->outdef.format.video.nSliceHeight &&
             def.format.video.eColorFormat == d->outdef.format.video.eColorFormat) {
             fprintf(stderr, "hw_decode: port settings changed, layout unchanged (%ux%u) - continuing\n",
                     def.format.video.nFrameWidth, def.format.video.nFrameHeight);
         } else {
-            fprintf(stderr, "hw_decode: port settings changed to %ux%u stride=%d slice=%u size=%u "
+            fprintf(stderr,
+                    "hw_decode: port settings changed to %ux%u stride=%d slice=%u size=%u "
                     "count=%u -> software fallback\n",
-                    def.format.video.nFrameWidth, def.format.video.nFrameHeight,
-                    (int)def.format.video.nStride, def.format.video.nSliceHeight,
-                    def.nBufferSize, def.nBufferCountActual);
+                    def.format.video.nFrameWidth, def.format.video.nFrameHeight, (int)def.format.video.nStride,
+                    def.format.video.nSliceHeight, def.nBufferSize, def.nBufferCountActual);
             d->failed = 1;
         }
     }
@@ -142,8 +141,7 @@ static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d
     return 0;
 }
 
-static OMX_ERRORTYPE on_empty_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERTYPE *b)
-{
+static OMX_ERRORTYPE on_empty_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERTYPE *b) {
     altr_hwdec_t *d = (altr_hwdec_t *)app;
     (void)h;
     pthread_mutex_lock(&d->lock);
@@ -156,8 +154,7 @@ static OMX_ERRORTYPE on_empty_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADER
 /* Calibration ruler (altr_grid_rects, the same list the GL path draws) filled by the 2D
  * blitter into the RGBA buffer that was just blitted, before it is posted: the post with
  * SCREEN_WAIT_IDLE flushes the fills too. A failed fill only costs the ruler. */
-static void draw_grid(altr_hwdec_t *d, screen_buffer_t dst)
-{
+static void draw_grid(altr_hwdec_t *d, screen_buffer_t dst) {
     /* Looked up, not linked: a libscreen without it must cost only the ruler, not the
      * renderer (an unresolved call would end the process at the first picture with the grid). */
     typedef int (*fill_fn)(screen_context_t, screen_buffer_t, const int *);
@@ -167,32 +164,36 @@ static void draw_grid(altr_hwdec_t *d, screen_buffer_t dst)
     int i, n = altr_grid_rects(d->view.view_w, d->view.view_h, r, ALTR_GRID_MAX_RECTS);
     if (!looked_up) {
         looked_up = 1;
-        fill = (fill_fn)dlsym(RTLD_DEFAULT, "screen_" "fill");
+        fill = (fill_fn)dlsym(RTLD_DEFAULT, "screen_"
+                                            "fill");
         if (!fill)
             fprintf(stderr, "hw_decode: this libscreen has no fill call; the calibration grid "
-                    "needs HW decoder OFF\n");
+                            "needs HW decoder OFF\n");
     }
     if (!fill) return;
     for (i = 0; i < n; i++) {
-        int attr[] = {
-            SCREEN_BLIT_DESTINATION_X, r[i].x, SCREEN_BLIT_DESTINATION_Y, r[i].y,
-            SCREEN_BLIT_DESTINATION_WIDTH, r[i].w, SCREEN_BLIT_DESTINATION_HEIGHT, r[i].h,
-            SCREEN_BLIT_COLOR, (int)r[i].argb,
-            SCREEN_BLIT_END
-        };
+        int attr[] = {SCREEN_BLIT_DESTINATION_X,
+                      r[i].x,
+                      SCREEN_BLIT_DESTINATION_Y,
+                      r[i].y,
+                      SCREEN_BLIT_DESTINATION_WIDTH,
+                      r[i].w,
+                      SCREEN_BLIT_DESTINATION_HEIGHT,
+                      r[i].h,
+                      SCREEN_BLIT_COLOR,
+                      (int)r[i].argb,
+                      SCREEN_BLIT_END};
         if (fill(d->sctx, dst, attr) != 0) {
             if (!d->grid_failed_logged) {
                 d->grid_failed_logged = 1;
-                fprintf(stderr, "hw_decode: calibration grid fill failed errno=%d (picture unaffected)\n",
-                        errno);
+                fprintf(stderr, "hw_decode: calibration grid fill failed errno=%d (picture unaffected)\n", errno);
             }
             return;
         }
     }
 }
 
-static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERTYPE *b)
-{
+static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERTYPE *b) {
     altr_hwdec_t *d = (altr_hwdec_t *)app;
     int idx = (int)(intptr_t)b->pAppPrivate;
     OMX_BUFFERHEADERTYPE *give_back = NULL;
@@ -213,23 +214,30 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
          * thread touches the screen while the decoder runs. */
         /* The source rectangle is the view's crop of the coded picture (the whole
          * picture for CarPlay); the blit is 1:1, never scaled. */
-        screen_buffer_t dst[4] = { NULL, NULL, NULL, NULL };
-        int rect[4] = { 0, 0, d->view.view_w, d->view.view_h };
-        int attr[] = {
-            SCREEN_BLIT_SOURCE_X, d->view.crop_x, SCREEN_BLIT_SOURCE_Y, d->view.crop_y,
-            SCREEN_BLIT_SOURCE_WIDTH, d->view.view_w, SCREEN_BLIT_SOURCE_HEIGHT, d->view.view_h,
-            SCREEN_BLIT_DESTINATION_X, 0, SCREEN_BLIT_DESTINATION_Y, 0,
-            SCREEN_BLIT_DESTINATION_WIDTH, d->view.view_w,
-            SCREEN_BLIT_DESTINATION_HEIGHT, d->view.view_h,
-            SCREEN_BLIT_END
-        };
-        if (screen_get_window_property_pv(d->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)dst) != 0 ||
-            !dst[0]) {
+        screen_buffer_t dst[4] = {NULL, NULL, NULL, NULL};
+        int rect[4] = {0, 0, d->view.view_w, d->view.view_h};
+        int attr[] = {SCREEN_BLIT_SOURCE_X,
+                      d->view.crop_x,
+                      SCREEN_BLIT_SOURCE_Y,
+                      d->view.crop_y,
+                      SCREEN_BLIT_SOURCE_WIDTH,
+                      d->view.view_w,
+                      SCREEN_BLIT_SOURCE_HEIGHT,
+                      d->view.view_h,
+                      SCREEN_BLIT_DESTINATION_X,
+                      0,
+                      SCREEN_BLIT_DESTINATION_Y,
+                      0,
+                      SCREEN_BLIT_DESTINATION_WIDTH,
+                      d->view.view_w,
+                      SCREEN_BLIT_DESTINATION_HEIGHT,
+                      d->view.view_h,
+                      SCREEN_BLIT_END};
+        if (screen_get_window_property_pv(d->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)dst) != 0 || !dst[0]) {
             fprintf(stderr, "hw_decode: no render buffer on window 99 errno=%d -> software fallback\n", errno);
             d->failed = 1;
         } else if (screen_blit(d->sctx, dst[0], d->sbuf[idx], attr) != 0) {
-            fprintf(stderr, "hw_decode: screen_blit tiled NV12 -> RGBA failed errno=%d -> software fallback\n",
-                    errno);
+            fprintf(stderr, "hw_decode: screen_blit tiled NV12 -> RGBA failed errno=%d -> software fallback\n", errno);
             d->failed = 1;
         } else {
             if (d->grid) draw_grid(d, dst[0]);
@@ -268,30 +276,35 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
 /* Deadlines on CLOCK_MONOTONIC (the condition variable is created with that clock): a wall
  * clock set forward during decoder setup made every wait time out at once, which marked
  * the decoder as hung and switched hardware decode off. */
-static int wait_state(altr_hwdec_t *d, OMX_U32 want, int ms, int abort_on_failure)
-{
+static int wait_state(altr_hwdec_t *d, OMX_U32 want, int ms, int abort_on_failure) {
     struct timespec t;
     int ok, timed_out = 0;
     clock_gettime(d->wait_clock, &t);
     t.tv_sec += ms / 1000;
     t.tv_nsec += (long)(ms % 1000) * 1000000L;
-    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    if (t.tv_nsec >= 1000000000L) {
+        t.tv_sec++;
+        t.tv_nsec -= 1000000000L;
+    }
     pthread_mutex_lock(&d->lock);
     while (d->state != want && !(abort_on_failure && d->failed))
-        if (pthread_cond_timedwait(&d->cond, &d->lock, &t) == ETIMEDOUT) { timed_out = 1; break; }
+        if (pthread_cond_timedwait(&d->cond, &d->lock, &t) == ETIMEDOUT) {
+            timed_out = 1;
+            break;
+        }
     ok = d->state == want;
     /* A component that never answers a state change is a hung core, not a
      * merely failed decoder: nothing else may be sent to it (issue #14). */
     if (!ok && timed_out) d->wedged = 1;
     pthread_mutex_unlock(&d->lock);
-    if (!ok) fprintf(stderr, "hw_decode: state %u not reached (at %u)%s\n", want, d->state,
-                     d->wedged ? ", video hardware not answering" : "");
+    if (!ok)
+        fprintf(stderr, "hw_decode: state %u not reached (at %u)%s\n", want, d->state,
+                d->wedged ? ", video hardware not answering" : "");
     return ok ? 0 : -1;
 }
 
 /* Stock enableDecoderOrderMode(true): 20-byte struct, enable=1, count=1. */
-static void enable_decode_order(altr_hwdec_t *d)
-{
+static void enable_decode_order(altr_hwdec_t *d) {
     OMX_INDEXTYPE idx = 0;
     OMX_U32 s[5];
     OMX_ERRORTYPE e;
@@ -311,9 +324,8 @@ static void enable_decode_order(altr_hwdec_t *d)
 }
 
 /* The screen buffers must hold exactly what the decoder writes. */
-static int map_screen_buffers(altr_hwdec_t *d)
-{
-    int i, stride = 0, planar[3] = { 0, 0, 0 };
+static int map_screen_buffers(altr_hwdec_t *d) {
+    int i, stride = 0, planar[3] = {0, 0, 0};
     long y_bytes = (long)d->outdef.format.video.nStride * (long)d->outdef.format.video.nSliceHeight;
     long uv_expected = (y_bytes + 8191L) & ~8191L;
 
@@ -323,8 +335,7 @@ static int map_screen_buffers(altr_hwdec_t *d)
     }
     for (i = 0; i < d->nout; ++i) {
         void *p = NULL;
-        if (!d->sbuf[i] ||
-            screen_get_buffer_property_pv(d->sbuf[i], SCREEN_PROPERTY_POINTER, &p) != 0 || !p) {
+        if (!d->sbuf[i] || screen_get_buffer_property_pv(d->sbuf[i], SCREEN_PROPERTY_POINTER, &p) != 0 || !p) {
             fprintf(stderr, "hw_decode: screen buffer %d has no CPU pointer\n", i);
             return -1;
         }
@@ -334,29 +345,31 @@ static int map_screen_buffers(altr_hwdec_t *d)
         planar[0] = planar[1] = planar[2] = 0;
         screen_get_buffer_property_iv(d->sbuf[i], SCREEN_PROPERTY_PLANAR_OFFSETS, planar);
         if (i == 0)
-            fprintf(stderr, "hw_decode: screen buffer stride=%d planar=%d/%d/%d (decoder stride=%d "
-                    "slice=%u uv@%ld size=%u)\n", stride, planar[0], planar[1], planar[2],
-                    (int)d->outdef.format.video.nStride, d->outdef.format.video.nSliceHeight,
-                    uv_expected, d->outdef.nBufferSize);
-        if (stride < (int)d->outdef.format.video.nStride ||
-            (planar[1] != 0 && planar[1] != uv_expected)) {
+            fprintf(stderr,
+                    "hw_decode: screen buffer stride=%d planar=%d/%d/%d (decoder stride=%d "
+                    "slice=%u uv@%ld size=%u)\n",
+                    stride, planar[0], planar[1], planar[2], (int)d->outdef.format.video.nStride,
+                    d->outdef.format.video.nSliceHeight, uv_expected, d->outdef.nBufferSize);
+        if (stride < (int)d->outdef.format.video.nStride || (planar[1] != 0 && planar[1] != uv_expected)) {
             fprintf(stderr, "hw_decode: screen buffer layout does not match the decoder "
-                    "-> software fallback\n");
+                            "-> software fallback\n");
             return -1;
         }
     }
     return 0;
 }
 
-static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags)
-{
+static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags) {
     struct timespec t;
     OMX_BUFFERHEADERTYPE *b;
     int idx = -1;
 
     clock_gettime(d->wait_clock, &t);
     t.tv_nsec += 200000000L;
-    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    if (t.tv_nsec >= 1000000000L) {
+        t.tv_sec++;
+        t.tv_nsec -= 1000000000L;
+    }
     pthread_mutex_lock(&d->lock);
     while (!d->nin_free && !d->failed)
         if (pthread_cond_timedwait(&d->cond, &d->lock, &t) == ETIMEDOUT) break;
@@ -398,8 +411,7 @@ static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags
     return 0;
 }
 
-static int submit_au(altr_hwdec_t *d, const uint8_t *p, size_t n)
-{
+static int submit_au(altr_hwdec_t *d, const uint8_t *p, size_t n) {
     size_t cfg = altr_config_prefix(p, n);
     if (cfg && send_input(d, p, cfg, OMX_BUFFERFLAG_CODECCONFIG) < 0) return -1;
     if (n > cfg && send_input(d, p + cfg, n - cfg, OMX_BUFFERFLAG_ENDOFFRAME) < 0) return -1;
@@ -408,8 +420,7 @@ static int submit_au(altr_hwdec_t *d, const uint8_t *p, size_t n)
 
 /* ---- decoder session (window 99 stays while it is closed and reopened) ---- */
 
-static void hw_session_reset(altr_hwdec_t *d)
-{
+static void hw_session_reset(altr_hwdec_t *d) {
     memset(d->in, 0, sizeof(d->in));
     memset(d->out, 0, sizeof(d->out));
     memset(d->sbuf, 0, sizeof(d->sbuf));
@@ -425,8 +436,7 @@ static void hw_session_reset(altr_hwdec_t *d)
 
 /* Release the OMX component, its hidden decode window and the parser; window 99
  * and its last picture stay. 0 = released, -1 = stuck (see altr_hwdec_destroy). */
-static int hw_session_close(altr_hwdec_t *d)
-{
+static int hw_session_close(altr_hwdec_t *d) {
     int i, stuck = 0;
     if (d->h) {
         pthread_mutex_lock(&d->lock);
@@ -437,8 +447,10 @@ static int hw_session_close(altr_hwdec_t *d)
              * FreeBuffer and FreeHandle calls never returned and videoCore stayed
              * deadlocked under stock's decoders until the unit rebooted. Only
              * process exit releases this session. */
-            fprintf(stderr, "hw_decode: video hardware not answering (state %u); "
-                    "leaving the decoder to process exit\n", d->state);
+            fprintf(stderr,
+                    "hw_decode: video hardware not answering (state %u); "
+                    "leaving the decoder to process exit\n",
+                    d->state);
             return -1;
         }
         if (d->state == OMX_StateExecuting) {
@@ -450,32 +462,37 @@ static int hw_session_close(altr_hwdec_t *d)
              * they live in) could let the decoder write into freed memory, and
              * FreeBuffer/FreeHandle can block forever (log set 016). Leak it all;
              * the caller restarts the process, which releases everything. */
-            fprintf(stderr, "hw_decode: decoder stuck in state %u; leaving it to process exit\n",
-                    d->state);
+            fprintf(stderr, "hw_decode: decoder stuck in state %u; leaving it to process exit\n", d->state);
             return -1;
         }
-        if (d->state == OMX_StateIdle)
-            d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateLoaded, NULL);
-        for (i = 0; i < HW_MAX_IN; ++i) if (d->in[i]) d->c->FreeBuffer(d->h, 0, d->in[i]);
-        for (i = 0; i < HW_MAX_OUT; ++i) if (d->out[i]) d->c->FreeBuffer(d->h, 1, d->out[i]);
+        if (d->state == OMX_StateIdle) d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateLoaded, NULL);
+        for (i = 0; i < HW_MAX_IN; ++i)
+            if (d->in[i]) d->c->FreeBuffer(d->h, 0, d->in[i]);
+        for (i = 0; i < HW_MAX_OUT; ++i)
+            if (d->out[i]) d->c->FreeBuffer(d->h, 1, d->out[i]);
         if (d->state == OMX_StateIdle) wait_state(d, OMX_StateLoaded, 2000, 0);
         d->omx_free_handle(d->h);
         d->h = NULL;
         d->c = NULL;
     }
     /* Never call OMX_Deinit() between sessions: see omx_core.h (waitfor_diag leak). */
-    if (d->parser) { av_parser_close(d->parser); d->parser = NULL; }
+    if (d->parser) {
+        av_parser_close(d->parser);
+        d->parser = NULL;
+    }
     if (d->pctx) avcodec_free_context(&d->pctx);
-    if (d->dwin) { screen_destroy_window(d->dwin); d->dwin = NULL; }   /* after the decoder released its buffers */
+    if (d->dwin) {
+        screen_destroy_window(d->dwin);
+        d->dwin = NULL;
+    }   /* after the decoder released its buffers */
     hw_session_reset(d);
     return 0;
 }
 
 /* Open the OMX component and its hidden decode window for d->width x d->height;
  * window 99 (d->cs) must exist. 0 = running, -1 = failed (*stuck as in create). */
-static int hw_session_open(altr_hwdec_t *d, int *stuck)
-{
-    OMX_CALLBACKTYPE cbs = { on_event, on_empty_done, on_fill_done };
+static int hw_session_open(altr_hwdec_t *d, int *stuck) {
+    OMX_CALLBACKTYPE cbs = {on_event, on_empty_done, on_fill_done};
     const altr_omx_core_t *omx;
     int i, width = d->width, height = d->height;
 
@@ -498,7 +515,8 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck)
     d->indef.format.video.nFrameHeight = (OMX_U32)height;
     d->indef.format.video.eCompressionFormat = OMX_VIDEO_CodingAVC;
     if (d->c->SetParameter(d->h, OMX_IndexParamPortDefinition, &d->indef) != 0 ||
-        d->c->GetParameter(d->h, OMX_IndexParamPortDefinition, &d->indef) != 0) goto fail;
+        d->c->GetParameter(d->h, OMX_IndexParamPortDefinition, &d->indef) != 0)
+        goto fail;
 
     omx_init_struct(&d->outdef, sizeof(d->outdef));
     d->outdef.nPortIndex = 1;
@@ -510,17 +528,16 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck)
         d->nin = d->nout = 0;
         goto fail;
     }
-    fprintf(stderr, "hw_decode: decoder %dx%d out color=0x%x stride=%d slice=%u %dx%u bytes, in %dx%u bytes\n",
-            width, height, d->outdef.format.video.eColorFormat, (int)d->outdef.format.video.nStride,
-            d->outdef.format.video.nSliceHeight, d->nout, d->outdef.nBufferSize, d->nin,
-            d->indef.nBufferSize);
+    fprintf(stderr, "hw_decode: decoder %dx%d out color=0x%x stride=%d slice=%u %dx%u bytes, in %dx%u bytes\n", width,
+            height, d->outdef.format.video.eColorFormat, (int)d->outdef.format.video.nStride,
+            d->outdef.format.video.nSliceHeight, d->nout, d->outdef.nBufferSize, d->nin, d->indef.nBufferSize);
     enable_decode_order(d);
 
     {
         const char *u = getenv("ALTR_HW_USAGE");
         int fmt = omx_screen_format_for(d->outdef.format.video.eColorFormat);
         int usage = (u && *u) ? (int)strtol(u, NULL, 0) : 0x486;   /* stock decoder allocation */
-        int size[2] = { width, height }, hidden = 0;
+        int size[2] = {width, height}, hidden = 0;
         if (screen_create_window(&d->dwin, d->sctx) != 0 ||
             screen_set_window_property_iv(d->dwin, SCREEN_PROPERTY_FORMAT, &fmt) != 0 ||
             screen_set_window_property_iv(d->dwin, SCREEN_PROPERTY_USAGE, &usage) != 0 ||
@@ -528,12 +545,14 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck)
             screen_set_window_property_iv(d->dwin, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0 ||
             screen_set_window_property_iv(d->dwin, SCREEN_PROPERTY_VISIBLE, &hidden) != 0 ||
             screen_create_window_buffers(d->dwin, d->nout) != 0) {
-            fprintf(stderr, "hw_decode: hidden decode window (fmt 0x%x usage 0x%x x%d) failed errno=%d\n",
-                    fmt, usage, d->nout, errno);
+            fprintf(stderr, "hw_decode: hidden decode window (fmt 0x%x usage 0x%x x%d) failed errno=%d\n", fmt, usage,
+                    d->nout, errno);
             goto fail;
         }
-        fprintf(stderr, "hw_decode: decode window fmt=0x%x usage=0x%x nbuf=%d (hidden), "
-                "display window 99 RGBA via screen_blit\n", fmt, usage, d->nout);
+        fprintf(stderr,
+                "hw_decode: decode window fmt=0x%x usage=0x%x nbuf=%d (hidden), "
+                "display window 99 RGBA via screen_blit\n",
+                fmt, usage, d->nout);
     }
     if (map_screen_buffers(d) != 0) goto fail;
 
@@ -546,15 +565,15 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck)
         d->in_free[d->nin_free++] = i;
     }
     for (i = 0; i < d->nout; ++i) {
-        if (d->c->UseBuffer(d->h, &d->out[i], 1, (void *)(intptr_t)i, d->outdef.nBufferSize,
-                            d->sptr[i]) != 0) {
+        if (d->c->UseBuffer(d->h, &d->out[i], 1, (void *)(intptr_t)i, d->outdef.nBufferSize, d->sptr[i]) != 0) {
             fprintf(stderr, "hw_decode: UseBuffer(out %d) failed\n", i);
             goto fail;
         }
     }
     if (wait_state(d, OMX_StateIdle, 2000, 1) != 0) goto fail;
     if (d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateExecuting, NULL) != 0 ||
-        wait_state(d, OMX_StateExecuting, 2000, 1) != 0) goto fail;
+        wait_state(d, OMX_StateExecuting, 2000, 1) != 0)
+        goto fail;
 
     pthread_mutex_lock(&d->lock);
     d->executing = 1;
@@ -569,10 +588,11 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck)
     d->parser = av_parser_init(AV_CODEC_ID_H264);
     if (!d->pctx || !d->parser) goto fail;
 
-    fprintf(stderr, "hw_decode: running (decode %dx%d into hidden 0x%x buffers, blit %dx%d at %d,%d "
-            "to displayable %d)\n", width, height,
-            omx_screen_format_for(d->outdef.format.video.eColorFormat),
-            d->view.view_w, d->view.view_h, d->view.crop_x, d->view.crop_y, d->disp_id);
+    fprintf(stderr,
+            "hw_decode: running (decode %dx%d into hidden 0x%x buffers, blit %dx%d at %d,%d "
+            "to displayable %d)\n",
+            width, height, omx_screen_format_for(d->outdef.format.video.eColorFormat), d->view.view_w, d->view.view_h,
+            d->view.crop_x, d->view.crop_y, d->disp_id);
     return 0;
 
 fail:
@@ -584,17 +604,14 @@ fail:
 
 /* ---- public ---- */
 
-altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int *stuck)
-{
+altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int *stuck) {
     cluster_surface_cfg cfg;
     altr_hwdec_t *d;
 
     if (stuck) *stuck = 0;
-    if (!view || view->view_w <= 0 || view->view_h <= 0 ||
-        view->stream_w < view->view_w || view->stream_h < view->view_h ||
-        view->crop_x < 0 || view->crop_y < 0 ||
-        view->crop_x + view->view_w > view->stream_w ||
-        view->crop_y + view->view_h > view->stream_h) {
+    if (!view || view->view_w <= 0 || view->view_h <= 0 || view->stream_w < view->view_w ||
+        view->stream_h < view->view_h || view->crop_x < 0 || view->crop_y < 0 ||
+        view->crop_x + view->view_w > view->stream_w || view->crop_y + view->view_h > view->stream_h) {
         fprintf(stderr, "hw_decode: view outside the stream -> software path\n");
         return NULL;
     }
@@ -612,8 +629,7 @@ altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int
         pthread_condattr_t ca;
         pthread_condattr_init(&ca);
         d->wait_clock = CLOCK_REALTIME;
-        if (pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) == 0 &&
-            pthread_cond_init(&d->cond, &ca) == 0) {
+        if (pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) == 0 && pthread_cond_init(&d->cond, &ca) == 0) {
             d->wait_clock = CLOCK_MONOTONIC;
         } else {
             pthread_cond_init(&d->cond, NULL);
@@ -662,36 +678,34 @@ altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int
     return d;
 }
 
-int altr_hwdec_suspend(altr_hwdec_t *d)
-{
+int altr_hwdec_suspend(altr_hwdec_t *d) {
     if (!d) return 0;
     if (hw_session_close(d) != 0) return -1;
-    fprintf(stderr, "hw_decode: suspended after %llu pictures (last picture kept)\n",
-            (unsigned long long)d->frames);
+    fprintf(stderr, "hw_decode: suspended after %llu pictures (last picture kept)\n", (unsigned long long)d->frames);
     return 0;
 }
 
-int altr_hwdec_resume(altr_hwdec_t *d, int *stuck)
-{
+int altr_hwdec_resume(altr_hwdec_t *d, int *stuck) {
     if (stuck) *stuck = 0;
     if (!d) return -1;
     if (d->h) return 0;
     return hw_session_open(d, stuck);
 }
 
-int altr_hwdec_suspended(altr_hwdec_t *d) { return d && !d->h; }
+int altr_hwdec_suspended(altr_hwdec_t *d) {
+    return d && !d->h;
+}
 
-static uint64_t mono_ms(void)
-{
+static uint64_t mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
 }
 
-int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len)
-{
+int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len) {
     if (!d || d->failed || !d->h) return -1;   /* !h: suspended */
-    if (!d->first_input_ms) d->first_input_ms = mono_ms();
+    if (!d->first_input_ms)
+        d->first_input_ms = mono_ms();
     else if (!d->frames && mono_ms() - d->first_input_ms > 2000u) {
         fprintf(stderr, "hw_decode: no picture 2 s after the first input -> software fallback\n");
         d->failed = 1;
@@ -700,8 +714,8 @@ int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len)
     while (len > 0) {
         uint8_t *au = NULL;
         int au_size = 0;
-        int used = av_parser_parse2(d->parser, d->pctx, &au, &au_size, data, (int)len,
-                                    AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+        int used =
+            av_parser_parse2(d->parser, d->pctx, &au, &au_size, data, (int)len, AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
         if (used < 0) return -1;
         data += used;
         len -= (size_t)used;
@@ -710,13 +724,20 @@ int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len)
     return d->failed ? -1 : 0;
 }
 
-uint64_t altr_hwdec_frames(altr_hwdec_t *d) { return d ? d->frames : 0; }
-int altr_hwdec_failed(altr_hwdec_t *d) { return d ? d->failed : 1; }
-unsigned altr_hwdec_damaged(altr_hwdec_t *d) { return d ? d->damaged : 0; }
-void altr_hwdec_set_grid(altr_hwdec_t *d, int on) { if (d) d->grid = on ? 1 : 0; }
+uint64_t altr_hwdec_frames(altr_hwdec_t *d) {
+    return d ? d->frames : 0;
+}
+int altr_hwdec_failed(altr_hwdec_t *d) {
+    return d ? d->failed : 1;
+}
+unsigned altr_hwdec_damaged(altr_hwdec_t *d) {
+    return d ? d->damaged : 0;
+}
+void altr_hwdec_set_grid(altr_hwdec_t *d, int on) {
+    if (d) d->grid = on ? 1 : 0;
+}
 
-int altr_hwdec_destroy(altr_hwdec_t *d)
-{
+int altr_hwdec_destroy(altr_hwdec_t *d) {
     if (!d) return 0;
     if (hw_session_close(d) != 0) return -1;
     if (d->cs) cluster_surface_destroy(d->cs);
@@ -729,16 +750,50 @@ int altr_hwdec_destroy(altr_hwdec_t *d)
 
 #else /* !PLATFORM_QNX: host build has no OMX/screen */
 
-altr_hwdec_t *altr_hwdec_create(const altr_view_t *v, int id, int *stuck)
-{ (void)v; (void)id; if (stuck) *stuck = 0; return NULL; }
-int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *p, size_t n) { (void)d; (void)p; (void)n; return -1; }
-uint64_t altr_hwdec_frames(altr_hwdec_t *d) { (void)d; return 0; }
-int altr_hwdec_failed(altr_hwdec_t *d) { (void)d; return 1; }
-unsigned altr_hwdec_damaged(altr_hwdec_t *d) { (void)d; return 0; }
-void altr_hwdec_set_grid(altr_hwdec_t *d, int on) { (void)d; (void)on; }
-int altr_hwdec_destroy(altr_hwdec_t *d) { (void)d; return 0; }
-int altr_hwdec_suspend(altr_hwdec_t *d) { (void)d; return 0; }
-int altr_hwdec_resume(altr_hwdec_t *d, int *stuck) { (void)d; if (stuck) *stuck = 0; return -1; }
-int altr_hwdec_suspended(altr_hwdec_t *d) { (void)d; return 0; }
+altr_hwdec_t *altr_hwdec_create(const altr_view_t *v, int id, int *stuck) {
+    (void)v;
+    (void)id;
+    if (stuck) *stuck = 0;
+    return NULL;
+}
+int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *p, size_t n) {
+    (void)d;
+    (void)p;
+    (void)n;
+    return -1;
+}
+uint64_t altr_hwdec_frames(altr_hwdec_t *d) {
+    (void)d;
+    return 0;
+}
+int altr_hwdec_failed(altr_hwdec_t *d) {
+    (void)d;
+    return 1;
+}
+unsigned altr_hwdec_damaged(altr_hwdec_t *d) {
+    (void)d;
+    return 0;
+}
+void altr_hwdec_set_grid(altr_hwdec_t *d, int on) {
+    (void)d;
+    (void)on;
+}
+int altr_hwdec_destroy(altr_hwdec_t *d) {
+    (void)d;
+    return 0;
+}
+int altr_hwdec_suspend(altr_hwdec_t *d) {
+    (void)d;
+    return 0;
+}
+int altr_hwdec_resume(altr_hwdec_t *d, int *stuck) {
+    (void)d;
+    if (stuck) *stuck = 0;
+    return -1;
+}
+int altr_hwdec_suspended(altr_hwdec_t *d) {
+    (void)d;
+    return 0;
+}
 
 #endif

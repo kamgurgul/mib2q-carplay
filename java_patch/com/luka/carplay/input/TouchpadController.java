@@ -26,28 +26,28 @@ public class TouchpadController {
     /* Speed axis is "touchpad units per 100 ms" (integer; no doubles in
      * the hot path).  Samples arrive
      * every ~30 ms so speeds in the 30..400 range are typical. */
-    private static final int SPEED_FAST          = 300;  /* ≥ → full sweep */
-    private static final int SPEED_SLOW          = 100;  /* ≤ → full precision */
-    private static final int DPAD_DEAD_ZONE      = 30;
+    private static final int SPEED_FAST = 300; /* ≥ → full sweep */
+    private static final int SPEED_SLOW = 100; /* ≤ → full precision */
+    private static final int DPAD_DEAD_ZONE = 30;
 
     /* Key codes the TouchSink knows how to translate back to Audi Key
      * objects.  Values are intentionally not the internal getKeyId()
      * numbers — the DSI patch owns the mapping, we just name the
      * semantic direction. */
-    public static final int KEY_DPAD_LEFT  = 1;
+    public static final int KEY_DPAD_LEFT = 1;
     public static final int KEY_DPAD_RIGHT = 2;
-    public static final int KEY_DPAD_UP    = 3;
-    public static final int KEY_DPAD_DOWN  = 4;
+    public static final int KEY_DPAD_UP = 3;
+    public static final int KEY_DPAD_DOWN = 4;
 
     /* ============================================================
      * TouchSink — implemented by the DSI patch.  Routes dpad button
      * events back through the stock DSI bridge's postButtonEvent.
      * ============================================================ */
     public interface TouchSink {
-        /** DPAD tick — KEY_DPAD_* constant above.  The sink emits a
-         *  press/release pair back-to-back; the controller never
-         *  distinguishes the two phases, they're implementation detail
-         *  of the DSI bridge's postButtonEvent. */
+        /**
+         * DPAD tick — KEY_DPAD_* constant above. The sink emits a press/release pair back-to-back; the controller never
+         * distinguishes the two phases, they're implementation detail of the DSI bridge's postButtonEvent.
+         */
         void postDpad(int keyCode);
     }
 
@@ -55,9 +55,12 @@ public class TouchpadController {
      * Singleton
      * ============================================================ */
     private static final TouchpadController INSTANCE = new TouchpadController();
-    public static TouchpadController getInstance() { return INSTANCE; }
 
-    private TouchpadController() { }
+    public static TouchpadController getInstance() {
+        return INSTANCE;
+    }
+
+    private TouchpadController() {}
 
     /* ============================================================
      * State (access synchronised on 'this')
@@ -65,15 +68,15 @@ public class TouchpadController {
     private TouchSink sink;
 
     /* touchpad anchor for relative dpad accumulation */
-    private int     lastTpX = 0;
-    private int     lastTpY = 0;
-    private int     prevCount = 0;       /* previous finger count */
+    private int lastTpX = 0;
+    private int lastTpY = 0;
+    private int prevCount = 0; /* previous finger count */
 
     /* dpad accumulators — signed; |accum| > threshold → emit tick */
-    private int     accumDx = 0;
-    private int     accumDy = 0;
-    private boolean dpadArmed = false;   /* true after we've left DEAD_ZONE */
-    private long    lastSampleMs = 0;    /* timestamp of prev one-finger sample */
+    private int accumDx = 0;
+    private int accumDy = 0;
+    private boolean dpadArmed = false; /* true after we've left DEAD_ZONE */
+    private long lastSampleMs = 0; /* timestamp of prev one-finger sample */
 
     /* ============================================================
      * Wiring
@@ -94,13 +97,18 @@ public class TouchpadController {
     private static volatile boolean dpadEnabled = true;
 
     /** False: the caller forwards touchpad fingers the stock way instead of calling us. */
-    public static boolean isDpadEnabled() { return dpadEnabled; }
+    public static boolean isDpadEnabled() {
+        return dpadEnabled;
+    }
 
-    /** Re-reads the switch.  Callers do this only at a gesture start, never mid-drag. */
+    /** Re-reads the switch. Callers do this only at a gesture start, never mid-drag. */
     public static void refreshEnabled() {
         boolean on = true;
-        try { on = !new java.io.File(OFF_MARKER).exists(); }
-        catch (Throwable t) { /* keep the default */ }
+        try {
+            on = !new java.io.File(OFF_MARKER).exists();
+        } catch (Throwable t) {
+            /* keep the default */
+        }
         if (on != dpadEnabled) Log.i(TAG, "touchpad as D-pad " + (on ? "ON" : "OFF (stock touchpad input)"));
         dpadEnabled = on;
     }
@@ -158,7 +166,7 @@ public class TouchpadController {
          * Units-per-100-ms is chosen to keep integer arithmetic in
          * the same scale as the thresholds (150..200), so the linear
          * interpolation reads naturally. */
-        int dtMs = (int)(now - lastSampleMs);
+        int dtMs = (int) (now - lastSampleMs);
         if (dtMs <= 0) dtMs = 1;
         /* Clamp long gaps: if the touchpad driver held a sample back
          * (e.g. during OS jank), we don't want that to register as
@@ -177,7 +185,7 @@ public class TouchpadController {
             /* Linear interp: threshold = FAST + (SLOW−FAST) * (1 − t)
              * where t = (speed − SLOW) / (FAST − SLOW). */
             int range = SPEED_FAST - SPEED_SLOW;
-            int pos   = speed - SPEED_SLOW;
+            int pos = speed - SPEED_SLOW;
             int bonus = (range - pos) * (DPAD_THRESHOLD_SLOW - DPAD_THRESHOLD_FAST) / range;
             threshold = DPAD_THRESHOLD_FAST + bonus;
         }
@@ -192,12 +200,22 @@ public class TouchpadController {
             int absY = accumDy < 0 ? -accumDy : accumDy;
             if (absX < threshold && absY < threshold) break;
             if (absX >= threshold) {
-                if (accumDx < 0) { emitDpad(KEY_DPAD_LEFT);  accumDx += threshold; }
-                else             { emitDpad(KEY_DPAD_RIGHT); accumDx -= threshold; }
+                if (accumDx < 0) {
+                    emitDpad(KEY_DPAD_LEFT);
+                    accumDx += threshold;
+                } else {
+                    emitDpad(KEY_DPAD_RIGHT);
+                    accumDx -= threshold;
+                }
             }
             if (absY >= threshold) {
-                if (accumDy < 0) { emitDpad(KEY_DPAD_UP);    accumDy += threshold; }
-                else             { emitDpad(KEY_DPAD_DOWN);  accumDy -= threshold; }
+                if (accumDy < 0) {
+                    emitDpad(KEY_DPAD_UP);
+                    accumDy += threshold;
+                } else {
+                    emitDpad(KEY_DPAD_DOWN);
+                    accumDy -= threshold;
+                }
             }
         }
     }
@@ -211,9 +229,11 @@ public class TouchpadController {
      * ============================================================ */
 
     private void resetTouchState() {
-        lastTpX = 0; lastTpY = 0;
+        lastTpX = 0;
+        lastTpY = 0;
         prevCount = 0;
-        accumDx = 0; accumDy = 0;
+        accumDx = 0;
+        accumDy = 0;
         dpadArmed = false;
         lastSampleMs = 0;
     }
@@ -229,11 +249,13 @@ public class TouchpadController {
     /* Null-sink warning — once per sink reset, so a silent drop isn't
      * invisible in the log. */
     private boolean warnedDpad = false;
+
     private void warnNullSinkOnce() {
         if (!warnedDpad) {
             warnedDpad = true;
-            Log.w(TAG, "TouchSink not installed yet; dropping dpad event. "
-                    + "DSI patch constructor may not have run.");
+            Log.w(
+                    TAG,
+                    "TouchSink not installed yet; dropping dpad event. " + "DSI patch constructor may not have run.");
         }
     }
 }

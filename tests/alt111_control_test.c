@@ -11,14 +11,19 @@
 #include <string.h>
 
 static int failures;
-#define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
+#define CHECK(c, msg)                  \
+    do {                               \
+        if (!(c)) {                    \
+            printf("FAIL: %s\n", msg); \
+            failures++;                \
+        }                              \
+    } while (0)
 
 static uint64_t now_ms = 1000;
 static struct alt111_command last;
 
 /* Next command, acknowledged at once; NONE when the controller waits. */
-static enum alt111_command_type step(struct alt111_control *c, int success)
-{
+static enum alt111_command_type step(struct alt111_control *c, int success) {
     struct alt111_command cmd;
     if (alt111_control_next(c, now_ms, &cmd) != ALT111_OK) return ALT111_CMD_NONE;
     alt111_control_complete(c, cmd.session, cmd.request, success, now_ms + 10);
@@ -27,36 +32,36 @@ static enum alt111_command_type step(struct alt111_control *c, int success)
     return cmd.type;
 }
 
-static int flip_show(struct alt111_control *c)
-{
+static int flip_show(struct alt111_control *c) {
     return step(c, 1) == ALT111_CMD_SHOW && last.flip;
 }
 
-static int plain_show(struct alt111_control *c)
-{
+static int plain_show(struct alt111_control *c) {
     return step(c, 1) == ALT111_CMD_SHOW && !last.flip;
 }
 
-static void settle(struct alt111_control *c)
-{
+static void settle(struct alt111_control *c) {
     int n;
     for (n = 0; n < 8 && step(c, 1) != ALT111_CMD_NONE; ++n) {}
 }
 
-static void url_tests(void)
-{
+static void url_tests(void) {
     char out[128];
 
-    CHECK(alt111_url_eta_off("maps:/car/instrumentcluster?showETA=yes&showSpeedLimit=no&showCompass=no",
-                             out, sizeof(out)) == 1 &&
-          strcmp(out, "maps:/car/instrumentcluster?showETA=no&showSpeedLimit=no&showCompass=no") == 0,
+    CHECK(alt111_url_eta_off("maps:/car/instrumentcluster?showETA=yes&showSpeedLimit=no&showCompass=no", out,
+                             sizeof(out)) == 1 &&
+              strcmp(out, "maps:/car/instrumentcluster?showETA=no&showSpeedLimit=no&showCompass=no") == 0,
           "url: first item");
-    CHECK(alt111_url_eta_off("maps:/car/instrumentcluster/map?showSpeedLimit=user&showCompass=user&showETA=yes&maneuverLayout=",
-                             out, sizeof(out)) == 1 &&
-          strcmp(out, "maps:/car/instrumentcluster/map?showSpeedLimit=user&showCompass=user&showETA=no&maneuverLayout=") == 0,
-          "url: middle item");
+    CHECK(
+        alt111_url_eta_off(
+            "maps:/car/instrumentcluster/map?showSpeedLimit=user&showCompass=user&showETA=yes&maneuverLayout=", out,
+            sizeof(out)) == 1 &&
+            strcmp(out,
+                   "maps:/car/instrumentcluster/map?showSpeedLimit=user&showCompass=user&showETA=no&maneuverLayout=") ==
+                0,
+        "url: middle item");
     CHECK(alt111_url_eta_off("maps:/car/instrumentcluster?showSpeedLimit=yes&showETA=yes", out, sizeof(out)) == 1 &&
-          strcmp(out, "maps:/car/instrumentcluster?showSpeedLimit=yes&showETA=no") == 0,
+              strcmp(out, "maps:/car/instrumentcluster?showSpeedLimit=yes&showETA=no") == 0,
           "url: last item, other yes items kept");
 
     memcpy(out, "untouched", sizeof("untouched"));
@@ -70,12 +75,11 @@ static void url_tests(void)
     CHECK(alt111_url_eta_off("maps:/car&showETA=yes", out, sizeof(out)) == 0, "url: no '?'");
     CHECK(alt111_url_eta_off("maps:/x?showETA=yes", out, 18) == 0, "url: out too short");
     CHECK(strcmp(out, "untouched") == 0, "url: out untouched when not flipped");
-    CHECK(alt111_url_eta_off("maps:/x?showETA=yes", out, 19) == 1 &&
-          strcmp(out, "maps:/x?showETA=no") == 0, "url: out exactly big enough");
+    CHECK(alt111_url_eta_off("maps:/x?showETA=yes", out, 19) == 1 && strcmp(out, "maps:/x?showETA=no") == 0,
+          "url: out exactly big enough");
 }
 
-int main(void)
-{
+int main(void) {
     struct alt111_control c;
     struct alt111_command cmd;
     uint64_t s;

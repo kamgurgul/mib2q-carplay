@@ -5,8 +5,7 @@
 
 #include "framework/logging.h"
 
-int main(void)
-{
+int main(void) {
     char path[] = "/tmp/mhi2-state-trace-logger-XXXXXX";
     char line[256];
     log_config_t config = LOG_CONFIG_DEFAULT;
@@ -24,8 +23,7 @@ int main(void)
     config.max_size = 0;
     config.max_files = 0;
     assert(log_init(&config) == HOOK_OK);
-    log_write(LOG_LEVEL_WARN, "STATE",
-              "ST ev=1 mono_ms=1 pid=1 gen=1 name=TERMINAL_RECORD");
+    log_write(LOG_LEVEL_WARN, "STATE", "ST ev=1 mono_ms=1 pid=1 gen=1 name=TERMINAL_RECORD");
 #if !ENABLE_LOGGING
     LOG_WARN("ORDINARY", "ORDINARY_LOG_MUST_STAY_DISABLED");
 #endif

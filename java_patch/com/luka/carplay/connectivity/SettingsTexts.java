@@ -8,7 +8,8 @@ import java.util.Properties;
 
 public final class SettingsTexts {
     private static final Hashtable cache = new Hashtable();
-    private SettingsTexts() { }
+
+    private SettingsTexts() {}
 
     public static synchronized String get(String locale, String key) {
         String language = language(locale);
@@ -32,10 +33,19 @@ public final class SettingsTexts {
         Properties p = (Properties) cache.get(language);
         if (p != null) return p;
         p = new Properties();
-        InputStream in = SettingsTexts.class.getResourceAsStream("/com/luka/carplay/connectivity/" + language + ".properties");
-        try { if (in != null) p.load(in); }
-        catch (java.io.IOException e) { /* fall back to English */ }
-        finally { if (in != null) try { in.close(); } catch (java.io.IOException e) { } }
+        InputStream in =
+                SettingsTexts.class.getResourceAsStream("/com/luka/carplay/connectivity/" + language + ".properties");
+        try {
+            if (in != null) p.load(in);
+        } catch (java.io.IOException e) {
+            /* fall back to English */
+        } finally {
+            if (in != null)
+                try {
+                    in.close();
+                } catch (java.io.IOException e) {
+                }
+        }
         cache.put(language, p);
         return p;
     }

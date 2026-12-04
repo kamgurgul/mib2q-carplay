@@ -39,47 +39,47 @@
 #define SD_A 1.0f
 
 /* shorthand for passing color args */
-#define ACTIVE  AC_R, AC_G, AC_B, AC_A
-#define SIDE    SD_R, SD_G, SD_B, SD_A
+#define ACTIVE AC_R, AC_G, AC_B, AC_A
+#define SIDE   SD_R, SD_G, SD_B, SD_A
 
 /* ================================================================
  * Arrow dimensions (NDC)
  * ================================================================ */
 
 /* Road thickness layers */
-#define SHAFT_T    CR_STYLE_ARROW_WIDTH
-#define OL_W       CR_STYLE_SHOULDER_WIDTH
-#define SIDE_T     CR_STYLE_ROAD_WIDTH
-#define OL_T       (SIDE_T + OL_W * 2)
-#define HEAD_SZ    (SHAFT_T * 1.3f)      /* arrowhead height */
+#define SHAFT_T CR_STYLE_ARROW_WIDTH
+#define OL_W    CR_STYLE_SHOULDER_WIDTH
+#define SIDE_T  CR_STYLE_ROAD_WIDTH
+#define OL_T    (SIDE_T + OL_W * 2)
+#define HEAD_SZ (SHAFT_T * 1.3f)      /* arrowhead height */
 
 /* Universal road lengths from junction center (y=0) */
-#define ROAD_LEN   0.55f    /* solid road length from junction (all directions) */
-#define BLUE_LEN   0.50f    /* blue active road length from junction */
-#define FADE_LEN   0.30f    /* fade distance beyond solid road */
+#define ROAD_LEN 0.55f    /* solid road length from junction (all directions) */
+#define BLUE_LEN 0.50f    /* blue active road length from junction */
+#define FADE_LEN 0.30f    /* fade distance beyond solid road */
 
 /* Derived positions */
-#define SHAFT_BOT  (-ROAD_LEN)           /* entry solid bottom */
-#define SHAFT_TOP  (BLUE_LEN)            /* straight arrow tip */
-#define SIDE_TOP   (ROAD_LEN)            /* forward road solid end */
+#define SHAFT_BOT (-ROAD_LEN)           /* entry solid bottom */
+#define SHAFT_TOP (BLUE_LEN)            /* straight arrow tip */
+#define SIDE_TOP  (ROAD_LEN)            /* forward road solid end */
 
 /* Joint helpers */
-#define JOINT_R    (SHAFT_T * 0.5f)
-#define JOINT_SEG  32
-#define WHITE  CR_STYLE_SHOULDER_R, CR_STYLE_SHOULDER_G, CR_STYLE_SHOULDER_B, 1.0f
+#define JOINT_R   (SHAFT_T * 0.5f)
+#define JOINT_SEG 32
+#define WHITE     CR_STYLE_SHOULDER_R, CR_STYLE_SHOULDER_G, CR_STYLE_SHOULDER_B, 1.0f
 
 /* Roundabout */
-#define RAB_RING_R         0.29f   /* roundabout ring radius */
-#define RAB_BLUE_LEN       0.46f   /* roundabout active exit tip radius (fits SmallFrame across all 360 deg) */
-#define RAB_ROAD_LEN       0.55f   /* roundabout solid stub outer radius (full standard road length) */
-#define RAB_FADE_LEN       0.28f   /* roundabout radial stub fade length */
-#define RAB_RING_SEG       64      /* ring/arc segments */
+#define RAB_RING_R   0.29f   /* roundabout ring radius */
+#define RAB_BLUE_LEN 0.46f   /* roundabout active exit tip radius (fits SmallFrame across all 360 deg) */
+#define RAB_ROAD_LEN 0.55f   /* roundabout solid stub outer radius (full standard road length) */
+#define RAB_FADE_LEN 0.28f   /* roundabout radial stub fade length */
+#define RAB_RING_SEG 64      /* ring/arc segments */
 
 /* U-turn */
-#define UTURN_GAP    0.18f   /* half-distance between entry/exit shafts */
-#define UTURN_TOP    0.30f   /* top of U arc */
-#define UTURN_ARROW  (-0.10f) /* arrowhead Y on exit side */
-#define UTURN_SEG    16      /* arc segments */
+#define UTURN_GAP   0.18f   /* half-distance between entry/exit shafts */
+#define UTURN_TOP   0.30f   /* top of U arc */
+#define UTURN_ARROW (-0.10f) /* arrowhead Y on exit side */
+#define UTURN_SEG   16      /* arc segments */
 
 /* Angle thresholds */
 #define ANGLE_DEDUP     5.0f    /* degrees: angles closer than this are "same direction" */
@@ -87,13 +87,13 @@
 #define ANGLE_SELF      1.0f    /* degrees: skip self when comparing angle lists */
 
 /* Highway exit branch angle (degrees) */
-#define EXIT_ANGLE_DEG  30.0f
+#define EXIT_ANGLE_DEG 30.0f
 
 /* Lane change / merge lateral offsets */
-#define LANE_SHIFT   0.35f   /* lane change lateral offset */
-#define MERGE_OFFSET 0.38f   /* merge ramp lateral offset */
-#define BEND_LO     (-0.15f) /* lower S-bend point */
-#define BEND_HI      0.15f   /* upper S-bend point */
+#define LANE_SHIFT    0.35f   /* lane change lateral offset */
+#define MERGE_OFFSET  0.38f   /* merge ramp lateral offset */
+#define BEND_LO       (-0.15f) /* lower S-bend point */
+#define BEND_HI       0.15f   /* upper S-bend point */
 #define MERGE_BEND_LO (-0.10f) /* merge lower S-bend point */
 
 /* Arrived — concentric circle destination marker (matches stock HUD icon)
@@ -102,20 +102,20 @@
  *    |X|     inner = filled (road end cap)
  *    |X|     road shaft
  */
-#define ARRIVE_CENTER_Y   0.12f       /* shared center of both circles */
-#define ARRIVE_INNER_R    0.18f       /* destination geometry independent of road stroke */
-#define ARRIVE_OUTER_R    0.28f       /* outer circle: outline ring only */
-#define ARRIVE_ROAD_TOP   ARRIVE_CENTER_Y  /* road extends into inner circle center */
-#define ARRIVE_SEG        24          /* circle segment count */
-#define SNAP_SENTINEL     999.0f      /* large value for angle snap comparison */
+#define ARRIVE_CENTER_Y 0.12f       /* shared center of both circles */
+#define ARRIVE_INNER_R  0.18f       /* destination geometry independent of road stroke */
+#define ARRIVE_OUTER_R  0.28f       /* outer circle: outline ring only */
+#define ARRIVE_ROAD_TOP ARRIVE_CENTER_Y  /* road extends into inner circle center */
+#define ARRIVE_SEG      24          /* circle segment count */
+#define SNAP_SENTINEL   999.0f      /* large value for angle snap comparison */
 
 /* Destination flag sprite */
-#define ARRIVE_FLAG_SZ    0.18f       /* half-extent of flag sprite */
-#define FLAG_ANIM_SPEED   0.35f       /* frames per render frame */
+#define ARRIVE_FLAG_SZ  0.18f       /* half-extent of flag sprite */
+#define FLAG_ANIM_SPEED 0.35f       /* frames per render frame */
 
 /* Route extrusion heights */
-#define ROUTE_BASE_Y  CR_STYLE_ROUTE_BASE_Y
-#define ROUTE_TOP_Y   CR_STYLE_ROUTE_TOP_Y
+#define ROUTE_BASE_Y CR_STYLE_ROUTE_BASE_Y
+#define ROUTE_TOP_Y  CR_STYLE_ROUTE_TOP_Y
 
 /* Cached route mesh -- rebuilt only on maneuver state change */
 static route_path_t g_route_path;
@@ -128,40 +128,48 @@ static maneuver_state_t g_cached_s;
 static maneuver_state_t g_cached_next;
 
 void maneuver_set_scene_provider(const maneuver_scene_provider_t *provider) {
-    if(provider && provider->build_route && provider->paint_masks)g_scene_provider=*provider;
-    else memset(&g_scene_provider,0,sizeof(g_scene_provider));
+    if (provider && provider->build_route && provider->paint_masks)
+        g_scene_provider = *provider;
+    else
+        memset(&g_scene_provider, 0, sizeof(g_scene_provider));
     g_cached_state_valid = 0;
     render_invalidate_masks();
 }
 static int scene_supplied(const maneuver_state_t *state) {
-    return g_scene_provider.build_route && (!g_scene_provider.handles ||
-        g_scene_provider.handles(g_scene_provider.context,state));
+    return g_scene_provider.build_route &&
+           (!g_scene_provider.handles || g_scene_provider.handles(g_scene_provider.context, state));
 }
-static void build_scene_route(const maneuver_state_t *state,route_path_t *path) {
-    if(scene_supplied(state))g_scene_provider.build_route(g_scene_provider.context,state,path);
-    else maneuver_build_route(state,path);
+static void build_scene_route(const maneuver_state_t *state, route_path_t *path) {
+    if (scene_supplied(state))
+        g_scene_provider.build_route(g_scene_provider.context, state, path);
+    else
+        maneuver_build_route(state, path);
 }
-static float route_base_y(void) { return g_scene_provider.build_route?g_scene_provider.route_base_y:ROUTE_BASE_Y; }
-static float route_top_y(void) { return g_scene_provider.build_route?g_scene_provider.route_top_y:ROUTE_TOP_Y; }
+static float route_base_y(void) {
+    return g_scene_provider.build_route ? g_scene_provider.route_base_y : ROUTE_BASE_Y;
+}
+static float route_top_y(void) {
+    return g_scene_provider.build_route ? g_scene_provider.route_top_y : ROUTE_TOP_Y;
+}
 
 /* Route animation state -- sliding window */
 static float g_route_slide = 1.0f;     /* slide parameter 0..2 (0=hidden, 1=in position, 2=pushed out) */
-static int   g_route_animating = 0;    /* 1 while any slide animation running */
+static int g_route_animating = 0;    /* 1 while any slide animation running */
 static float g_anim_start = 0.0f;     /* slide value at animation start */
 static float g_anim_target = 1.0f;    /* slide target (1.0 = arrive, 2.0 = push out) */
-static float g_route_pre_frac  = 0.0f; /* fraction of extended path before original start */
-static float g_route_end_frac  = 1.0f; /* fraction of extended path at original end */
+static float g_route_pre_frac = 0.0f; /* fraction of extended path before original start */
+static float g_route_end_frac = 1.0f; /* fraction of extended path at original end */
 static float g_t_tail = 0.0f;          /* computed tail fraction for extrusion */
 static float g_t_head = 1.0f;          /* computed head fraction for extrusion */
-static int   g_route_debug = 0;        /* debug overlay toggle */
+static int g_route_debug = 0;        /* debug overlay toggle */
 static float g_slug_override = -1.0f; /* >0: speed normalization length for combined path */
 static float g_flag_frame = 0.0f;     /* destination flag animation frame */
 static float g_tip_morph_t = 1.0f;   /* 0→1 independent timer for arrow→bulb morph */
-static int   g_tip_morph_active = 0; /* 1 when morph animation is running */
-#define TIP_MORPH_SPEED  0.07f       /* per frame (~0.5s at 30fps) */
-static int   g_flag_active = 0;      /* 1 when showing arrived icon (flag animating) */
-static int   g_masks_only_mode = 0;   /* append masks without composite/route draw */
-static int   g_combined_window_active = 0;
+static int g_tip_morph_active = 0; /* 1 when morph animation is running */
+#define TIP_MORPH_SPEED 0.07f       /* per frame (~0.5s at 30fps) */
+static int g_flag_active = 0;      /* 1 when showing arrived icon (flag animating) */
+static int g_masks_only_mode = 0;   /* append masks without composite/route draw */
+static int g_combined_window_active = 0;
 static float g_combined_start_tail_dist = 0.0f;
 static float g_combined_start_head_dist = 0.0f;
 static float g_combined_end_tail_dist = 0.0f;
@@ -174,34 +182,33 @@ static float g_next_cam_follow_dist = 0.0f;
 static float g_next_cam_release_end_dist = 0.0f;
 static float g_xfade_mid_dist = 0.0f;  /* midpoint between maneuver zones on combined path */
 static float g_man_cam_rot = 0.0f;
-static float g_man_cam_x = 0.0f,g_man_cam_y = 0.0f;
+static float g_man_cam_x = 0.0f, g_man_cam_y = 0.0f;
 static float g_cam_settle_start_x = 0.0f;
 static float g_cam_settle_start_y = 0.0f;
 static float g_cam_settle_start_rot = 0.0f;
 static float g_cam_settle_t = 0.0f;
-static int   g_cam_settle_active = 0;
+static int g_cam_settle_active = 0;
 
 static float g_light_settle_start_rot = 0.0f;
 static float g_light_settle_t = 0.0f;
-static int   g_light_settle_active = 0;
+static int g_light_settle_active = 0;
 static float g_last_combined_rot = 0.0f;
-static int   g_camera_prepared_this_frame = 0;
-#define ROUTE_SPEED_PEAK 0.045f         /* peak animation speed (NDC/frame on straight) */
-#define ROUTE_SPEED_MIN  0.010f         /* minimum speed on sharpest turns */
-#define ROUTE_EXTEND     RPATH_ANIMATION_EXTENSION           /* extension length beyond viewport */
-#define ROUTE_TAIL_FADE_DIST 0.35f      /* only the pre-extension section that is normally off-screen */
+static int g_camera_prepared_this_frame = 0;
+#define ROUTE_SPEED_PEAK       0.045f         /* peak animation speed (NDC/frame on straight) */
+#define ROUTE_SPEED_MIN        0.010f         /* minimum speed on sharpest turns */
+#define ROUTE_EXTEND           RPATH_ANIMATION_EXTENSION           /* extension length beyond viewport */
+#define ROUTE_TAIL_FADE_DIST   0.35f      /* only the pre-extension section that is normally off-screen */
 #define ROUTE_TAIL_FADE_SLICES 24
-#define TRANSITION_PAD   0.15f          /* minimum clear road between maneuver road zones */
-#define XFADE_HALF       0.20f          /* spatial crossfade half-width in path distance */
-#define CURV_WINDOW      3              /* points each side for curvature sampling */
-#define CURV_SLOWDOWN    8.0f           /* curvature sensitivity (higher = more slowdown) */
-#define CAMERA_SETTLE_SPEED 0.12f
-#define CAMERA_SETTLE_MAX_ROT 0.45f
-#define LIGHT_SETTLE_SPEED (1.0f / 50.0f)
+#define TRANSITION_PAD         0.15f          /* minimum clear road between maneuver road zones */
+#define XFADE_HALF             0.20f          /* spatial crossfade half-width in path distance */
+#define CURV_WINDOW            3              /* points each side for curvature sampling */
+#define CURV_SLOWDOWN          8.0f           /* curvature sensitivity (higher = more slowdown) */
+#define CAMERA_SETTLE_SPEED    0.12f
+#define CAMERA_SETTLE_MAX_ROT  0.45f
+#define LIGHT_SETTLE_SPEED     (1.0f / 50.0f)
 
 static void clear_combined_transition(void) {
-    if (g_combined_window_active || g_slug_override > 0.0f)
-        g_cached_state_valid = 0;
+    if (g_combined_window_active || g_slug_override > 0.0f) g_cached_state_valid = 0;
     g_slug_override = -1.0f;
     g_combined_window_active = 0;
     g_combined_start_tail_dist = 0.0f;
@@ -240,8 +247,7 @@ static void rpath_sample(const route_path_t *p, float t, float *out_x, float *ou
  * between maneuver road zones. Smoothstepped over ±XFADE_HALF. */
 static float spatial_xfade(void) {
     float total, head_dist, rel, pp;
-    if (!g_combined_window_active || g_xfade_mid_dist <= 0.0f)
-        return 0.0f;
+    if (!g_combined_window_active || g_xfade_mid_dist <= 0.0f) return 0.0f;
     total = g_route_path.total_length;
     if (total < 1e-6f) return 0.0f;
     head_dist = g_t_head * total;
@@ -279,15 +285,15 @@ int maneuver_is_animating(void) {
 }
 
 int maneuver_needs_redraw(void) {
-    return g_route_animating || g_flag_active || g_cam_settle_active
-        || g_light_settle_active || (g_tip_morph_active && g_tip_morph_t < 1.0f);
+    return g_route_animating || g_flag_active || g_cam_settle_active || g_light_settle_active ||
+           (g_tip_morph_active && g_tip_morph_t < 1.0f);
 }
 
 int maneuver_is_presentationally_settled(void) {
     /* ARRIVED intentionally redraws forever for its flag sprite. That loop
      * cannot gate completion of a route/camera/light/tip transition. */
-    return !g_route_animating && !g_cam_settle_active && !g_light_settle_active
-        && !(g_tip_morph_active && g_tip_morph_t < 1.0f);
+    return !g_route_animating && !g_cam_settle_active && !g_light_settle_active &&
+           !(g_tip_morph_active && g_tip_morph_t < 1.0f);
 }
 
 void maneuver_set_slide(float t) {
@@ -329,41 +335,50 @@ int maneuver_is_debug(void) {
 }
 
 /* Get start point and direction of a path segment */
-static void seg_start_dir(const route_seg_t *s,
-                           float *x, float *y, float *dx, float *dy) {
+static void seg_start_dir(const route_seg_t *s, float *x, float *y, float *dx, float *dy) {
     if (s->type == RSEG_LINE) {
-        *x = s->x0; *y = s->y0;
+        *x = s->x0;
+        *y = s->y0;
         float ddx = s->x1 - s->x0, ddy = s->y1 - s->y0;
         float len = sqrtf(ddx * ddx + ddy * ddy);
-        if (len < 1e-6f) { *dx = 0; *dy = 1; }
-        else { *dx = ddx / len; *dy = ddy / len; }
+        if (len < 1e-6f) {
+            *dx = 0;
+            *dy = 1;
+        } else {
+            *dx = ddx / len;
+            *dy = ddy / len;
+        }
     } else {
         *x = s->cx + s->radius * cosf(s->start_rad);
         *y = s->cy + s->radius * sinf(s->start_rad);
         float sign = (s->end_rad - s->start_rad >= 0) ? 1.0f : -1.0f;
         *dx = -sign * sinf(s->start_rad);
-        *dy =  sign * cosf(s->start_rad);
+        *dy = sign * cosf(s->start_rad);
     }
 }
 
 /* Get end point and direction of a path segment */
-static void seg_end_dir(const route_seg_t *s,
-                         float *x, float *y, float *dx, float *dy) {
+static void seg_end_dir(const route_seg_t *s, float *x, float *y, float *dx, float *dy) {
     if (s->type == RSEG_LINE) {
-        *x = s->x1; *y = s->y1;
+        *x = s->x1;
+        *y = s->y1;
         float ddx = s->x1 - s->x0, ddy = s->y1 - s->y0;
         float len = sqrtf(ddx * ddx + ddy * ddy);
-        if (len < 1e-6f) { *dx = 0; *dy = 1; }
-        else { *dx = ddx / len; *dy = ddy / len; }
+        if (len < 1e-6f) {
+            *dx = 0;
+            *dy = 1;
+        } else {
+            *dx = ddx / len;
+            *dy = ddy / len;
+        }
     } else {
         *x = s->cx + s->radius * cosf(s->end_rad);
         *y = s->cy + s->radius * sinf(s->end_rad);
         float sign = (s->end_rad - s->start_rad >= 0) ? 1.0f : -1.0f;
         *dx = -sign * sinf(s->end_rad);
-        *dy =  sign * cosf(s->end_rad);
+        *dy = sign * cosf(s->end_rad);
     }
 }
-
 
 /* Insert fillet arcs at segment junctions where tangent directions don't match.
  * Trims line segments linearly, arc segments by angular offset (stays on curve).
@@ -404,12 +419,14 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
         /* Segment arc-lengths for clamping */
         route_seg_t *prev = &new_segs[new_count - 1];
         route_seg_t *cur = &p->segs[i];
-        float prev_len = (prev->type == RSEG_LINE)
-            ? sqrtf((prev->x1-prev->x0)*(prev->x1-prev->x0)+(prev->y1-prev->y0)*(prev->y1-prev->y0))
-            : fabsf(prev->end_rad - prev->start_rad) * prev->radius;
-        float cur_len = (cur->type == RSEG_LINE)
-            ? sqrtf((cur->x1-cur->x0)*(cur->x1-cur->x0)+(cur->y1-cur->y0)*(cur->y1-cur->y0))
-            : fabsf(cur->end_rad - cur->start_rad) * cur->radius;
+        float prev_len =
+            (prev->type == RSEG_LINE)
+                ? sqrtf((prev->x1 - prev->x0) * (prev->x1 - prev->x0) + (prev->y1 - prev->y0) * (prev->y1 - prev->y0))
+                : fabsf(prev->end_rad - prev->start_rad) * prev->radius;
+        float cur_len =
+            (cur->type == RSEG_LINE)
+                ? sqrtf((cur->x1 - cur->x0) * (cur->x1 - cur->x0) + (cur->y1 - cur->y0) * (cur->y1 - cur->y0))
+                : fabsf(cur->end_rad - cur->start_rad) * cur->radius;
         float max_t = 0.45f * (prev_len < cur_len ? prev_len : cur_len);
         if (t_dist > max_t) t_dist = max_t;
         float actual_r = t_dist * tan_vh;
@@ -424,8 +441,7 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
             float orig_sweep = fabsf(orig_arc->end_rad - orig_arc->start_rad);
             float line_len = (prev->type == RSEG_LINE) ? prev_len : cur_len;
             float da = fillet_r / R;
-            if (da > 0.45f * orig_sweep)
-                da = 0.45f * orig_sweep;
+            if (da > 0.45f * orig_sweep) da = 0.45f * orig_sweep;
             float s_da = sinf(da);
             float rf = R * s_da / (1.0f - s_da);
             float tl = (R + rf) * cosf(da) - R;
@@ -444,8 +460,10 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
         if (prev->type == RSEG_LINE) {
             t1x = prev->x1 - edx * t_line_trim;
             t1y = prev->y1 - edy * t_line_trim;
-            t1dx = edx; t1dy = edy;
-            prev->x1 = t1x; prev->y1 = t1y;
+            t1dx = edx;
+            t1dy = edy;
+            prev->x1 = t1x;
+            prev->y1 = t1y;
         } else {
             float sweep = prev->end_rad - prev->start_rad;
             float da = (da_arc_trim > 0.0f) ? da_arc_trim : (t_dist / prev->radius);
@@ -456,7 +474,7 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
             t1y = prev->cy + prev->radius * sinf(new_end);
             float s = (sweep > 0) ? 1.0f : -1.0f;
             t1dx = -s * sinf(new_end);
-            t1dy =  s * cosf(new_end);
+            t1dy = s * cosf(new_end);
         }
 
         /* --- Trim next segment, get T2 and tangent at T2 --- */
@@ -465,8 +483,10 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
         if (trimmed.type == RSEG_LINE) {
             t2x = trimmed.x0 + sdx * t_line_trim;
             t2y = trimmed.y0 + sdy * t_line_trim;
-            t2dx = sdx; t2dy = sdy;
-            trimmed.x0 = t2x; trimmed.y0 = t2y;
+            t2dx = sdx;
+            t2dy = sdy;
+            trimmed.x0 = t2x;
+            trimmed.y0 = t2y;
         } else {
             float sweep = trimmed.end_rad - trimmed.start_rad;
             float da = (da_arc_trim > 0.0f) ? da_arc_trim : (t_dist / trimmed.radius);
@@ -477,7 +497,7 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
             t2y = trimmed.cy + trimmed.radius * sinf(new_start);
             float s = (sweep > 0) ? 1.0f : -1.0f;
             t2dx = -s * sinf(new_start);
-            t2dy =  s * cosf(new_start);
+            t2dy = s * cosf(new_start);
         }
 
         /* --- Compute fillet arc from actual on-curve T1/T2 and tangents --- */
@@ -486,9 +506,11 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
         /* Perpendicular to T1 tangent, towards inside of turn */
         float perp_x, perp_y;
         if (cross2 > 0) {
-            perp_x = -t1dy; perp_y = t1dx;
+            perp_x = -t1dy;
+            perp_y = t1dx;
         } else {
-            perp_x = t1dy; perp_y = -t1dx;
+            perp_x = t1dy;
+            perp_y = -t1dx;
         }
 
         /* Solve for radius so circle through T1 also passes through T2.
@@ -500,7 +522,11 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
             float d_perp = dx * perp_x + dy * perp_y;
             if (fabsf(d_perp) > 1e-6f) {
                 actual_r = -(dx * dx + dy * dy) / (2.0f * d_perp);
-                if (actual_r < 0.0f) { perp_x = -perp_x; perp_y = -perp_y; actual_r = -actual_r; }
+                if (actual_r < 0.0f) {
+                    perp_x = -perp_x;
+                    perp_y = -perp_y;
+                    actual_r = -actual_r;
+                }
             }
         }
         float fcx = t1x + perp_x * actual_r;
@@ -518,11 +544,13 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
         /* Insert fillet arc segment */
         route_seg_t *f = &new_segs[new_count++];
         f->type = RSEG_ARC;
-        f->cx = fcx; f->cy = fcy;
+        f->cx = fcx;
+        f->cy = fcy;
         f->radius = actual_r;
         f->start_rad = sa;
         f->end_rad = ea;
-        f->x0 = f->x1 = 0; f->y0 = f->y1 = 0;
+        f->x0 = f->x1 = 0;
+        f->y0 = f->y1 = 0;
 
         new_segs[new_count++] = trimmed;
     }
@@ -543,8 +571,7 @@ static void rpath_extend(route_path_t *p) {
 
     /* Shift segments up by 1 to make room for pre-segment */
     int i;
-    for (i = p->seg_count - 1; i >= 0; i--)
-        p->segs[i + 1] = p->segs[i];
+    for (i = p->seg_count - 1; i >= 0; i--) p->segs[i + 1] = p->segs[i];
 
     /* Pre-segment: extend backwards from first point */
     p->segs[0].type = RSEG_LINE;
@@ -607,15 +634,19 @@ static float path_curvature_factor(const route_path_t *p, float t) {
  * slide 0..1 = slide-in (normal), slide 1..2 = push-out through exit. */
 /* Sample position on densified path at fraction t (0..1). */
 static void rpath_sample(const route_path_t *p, float t, float *out_x, float *out_y) {
-    if (p->pt_count < 2) { *out_x = 0; *out_y = 0; return; }
+    if (p->pt_count < 2) {
+        *out_x = 0;
+        *out_y = 0;
+        return;
+    }
     float target = t * p->total_length;
     int i;
     for (i = 1; i < p->pt_count; i++) {
         if (p->dist[i] >= target) {
-            float seg_len = p->dist[i] - p->dist[i-1];
-            float frac = (seg_len > 1e-6f) ? (target - p->dist[i-1]) / seg_len : 0.0f;
-            *out_x = p->px[i-1] + frac * (p->px[i] - p->px[i-1]);
-            *out_y = p->py[i-1] + frac * (p->py[i] - p->py[i-1]);
+            float seg_len = p->dist[i] - p->dist[i - 1];
+            float frac = (seg_len > 1e-6f) ? (target - p->dist[i - 1]) / seg_len : 0.0f;
+            *out_x = p->px[i - 1] + frac * (p->px[i] - p->px[i - 1]);
+            *out_y = p->py[i - 1] + frac * (p->py[i] - p->py[i - 1]);
             return;
         }
     }
@@ -627,8 +658,7 @@ static float rpath_sample_heading(const route_path_t *p, float t) {
     float target;
     int i;
 
-    if (p->pt_count < 2)
-        return (float)(M_PI * 0.5);
+    if (p->pt_count < 2) return (float)(M_PI * 0.5);
 
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
@@ -638,16 +668,14 @@ static float rpath_sample_heading(const route_path_t *p, float t) {
         if (p->dist[i] >= target) {
             float dx = p->px[i] - p->px[i - 1];
             float dy = p->py[i] - p->py[i - 1];
-            if (dx * dx + dy * dy > 1e-8f)
-                return atan2f(dy, dx);
+            if (dx * dx + dy * dy > 1e-8f) return atan2f(dy, dx);
         }
     }
 
     {
         float dx = p->px[p->pt_count - 1] - p->px[p->pt_count - 2];
         float dy = p->py[p->pt_count - 1] - p->py[p->pt_count - 2];
-        if (dx * dx + dy * dy > 1e-8f)
-            return atan2f(dy, dx);
+        if (dx * dx + dy * dy > 1e-8f) return atan2f(dy, dx);
     }
 
     return (float)(M_PI * 0.5);
@@ -662,8 +690,6 @@ static float wrap_angle(float a) {
 static float lerp_angle(float a, float b, float t) {
     return a + wrap_angle(b - a) * t;
 }
-
-
 
 static float release_blend01(float t) {
     if (t < 0.0f) t = 0.0f;
@@ -691,7 +717,8 @@ static float light_settle_curve(float t) {
 }
 
 static void apply_camera_pose(float pan_x, float pan_y, float rot) {
-    g_man_cam_x=pan_x;g_man_cam_y=pan_y;
+    g_man_cam_x = pan_x;
+    g_man_cam_y = pan_y;
     g_man_cam_rot = rot;
     render_set_camera_pan(pan_x, pan_y);
     render_set_camera_rotation(rot);
@@ -714,8 +741,7 @@ static void update_light_settle(void) {
     render_set_light_rotation(lerp_angle(g_light_settle_start_rot, 0.0f, blend));
 
     g_light_settle_t += LIGHT_SETTLE_SPEED * render_frame_step();
-    if (g_light_settle_t >= 1.0f)
-        clear_light_settle();
+    if (g_light_settle_t >= 1.0f) clear_light_settle();
 }
 
 static void update_camera_settle(void) {
@@ -729,8 +755,7 @@ static void update_camera_settle(void) {
     /* Ease-out (quadratic): starts at full velocity, decelerates to stop.
      * Avoids the velocity hiccup when transitioning from linear slide tracking. */
     blend = 1.0f - (1.0f - g_cam_settle_t) * (1.0f - g_cam_settle_t);
-    apply_camera_pose(g_cam_settle_start_x * (1.0f - blend),
-                      g_cam_settle_start_y * (1.0f - blend),
+    apply_camera_pose(g_cam_settle_start_x * (1.0f - blend), g_cam_settle_start_y * (1.0f - blend),
                       lerp_angle(g_cam_settle_start_rot, 0.0f, blend));
 
     g_cam_settle_t += CAMERA_SETTLE_SPEED * render_frame_step();
@@ -741,7 +766,7 @@ static void update_camera_settle(void) {
 }
 
 static float g_release_cam_x = 0.0f, g_release_cam_y = 0.0f;
-static int   g_was_following = 0;
+static int g_was_following = 0;
 
 static void update_combined_camera(void) {
     float total = g_route_path.total_length;
@@ -769,8 +794,7 @@ static void update_combined_camera(void) {
         rpath_sample(&g_route_path, g_t_head, &follow_x, &follow_y);
         follow_rot = rpath_sample_heading(&g_route_path, g_t_head) - (float)(M_PI * 0.5);
         blend = 2.0f * blend - blend * blend;
-        apply_camera_pose(follow_x * blend, follow_y * blend,
-                          lerp_angle(0.0f, follow_rot, blend));
+        apply_camera_pose(follow_x * blend, follow_y * blend, lerp_angle(0.0f, follow_rot, blend));
         return;
     }
 
@@ -832,14 +856,13 @@ float maneuver_builtin_elevation(const maneuver_state_t *s) {
         if (a > 150) return ELEV_LIFT;
         return 0.0f;
     }
-    default:
-        return 0.0f;
+    default: return 0.0f;
     }
 }
 
 static float maneuver_elevation(const maneuver_state_t *s) {
     if (scene_supplied(s))
-        return g_scene_provider.elevation ? g_scene_provider.elevation(g_scene_provider.context,s) : 0.0f;
+        return g_scene_provider.elevation ? g_scene_provider.elevation(g_scene_provider.context, s) : 0.0f;
     return maneuver_builtin_elevation(s);
 }
 
@@ -848,8 +871,7 @@ void maneuver_prepare_frame(const maneuver_state_t *s, const maneuver_state_t *n
 
     g_camera_prepared_this_frame = 0;
 
-    if (s == NULL)
-        return;
+    if (s == NULL) return;
 
     if (!combined) {
         if (g_cam_settle_active)
@@ -862,10 +884,12 @@ void maneuver_prepare_frame(const maneuver_state_t *s, const maneuver_state_t *n
             render_set_light_rotation(0.0f);
         /* Standalone: no ramp restart */
         rpath_set_ramp_restart(-1.0f);
-        { float e = maneuver_elevation(s); rpath_set_elevation(e, e); }
+        {
+            float e = maneuver_elevation(s);
+            rpath_set_elevation(e, e);
+        }
         g_camera_prepared_this_frame = 1;
     }
-
 }
 
 static void compute_slide_params(void) {
@@ -885,10 +909,10 @@ static void compute_slide_params(void) {
         if (progress < 0.0f) progress = 0.0f;
         if (progress > 1.0f) progress = 1.0f;
 
-        float tail_dist = g_combined_start_tail_dist +
-                          (g_combined_end_tail_dist - g_combined_start_tail_dist) * progress;
-        float head_dist = g_combined_start_head_dist +
-                          (g_combined_end_head_dist - g_combined_start_head_dist) * progress;
+        float tail_dist =
+            g_combined_start_tail_dist + (g_combined_end_tail_dist - g_combined_start_tail_dist) * progress;
+        float head_dist =
+            g_combined_start_head_dist + (g_combined_end_head_dist - g_combined_start_head_dist) * progress;
 
         if (tail_dist < 0.0f) tail_dist = 0.0f;
         if (head_dist < 0.0f) head_dist = 0.0f;
@@ -919,19 +943,15 @@ static void compute_slide_params(void) {
 
 /* Extrude the full route into g_route_mesh. */
 static void route_extrude_body(void) {
-    rpath_extrude(&g_route_path, &g_route_mesh, SHAFT_T,
-                  route_base_y(), route_top_y(), g_t_tail, g_t_head);
+    rpath_extrude(&g_route_path, &g_route_mesh, SHAFT_T, route_base_y(), route_top_y(), g_t_tail, g_t_head);
 }
 
 /* Draw the route mesh. */
-static void route_draw_window(float t0, float t1, float alpha,
-                              int cap_start, int cap_end, int tip_end) {
-    if (alpha <= 0.001f || t1 - t0 <= 1e-5f)
-        return;
+static void route_draw_window(float t0, float t1, float alpha, int cap_start, int cap_end, int tip_end) {
+    if (alpha <= 0.001f || t1 - t0 <= 1e-5f) return;
 
-    rpath_extrude_partial(&g_route_path, &g_route_tail_mesh, SHAFT_T,
-                          route_base_y(), route_top_y(), t0, t1,
-                          cap_start, cap_end, tip_end);
+    rpath_extrude_partial(&g_route_path, &g_route_tail_mesh, SHAFT_T, route_base_y(), route_top_y(), t0, t1, cap_start,
+                          cap_end, tip_end);
     rpath_draw(&g_route_tail_mesh, AC_R, AC_G, AC_B, AC_A * alpha);
 }
 
@@ -940,8 +960,7 @@ static void route_draw_with_fade(void) {
         float fade_t = g_t_tail + (ROUTE_TAIL_FADE_DIST / g_route_path.total_length);
         int i;
 
-        if (fade_t > g_t_head)
-            fade_t = g_t_head;
+        if (fade_t > g_t_head) fade_t = g_t_head;
 
         if (fade_t > g_t_tail + 1e-5f) {
             for (i = 0; i < ROUTE_TAIL_FADE_SLICES; i++) {
@@ -951,14 +970,11 @@ static void route_draw_with_fade(void) {
                 float seg_t1 = g_t_tail + (fade_t - g_t_tail) * u1;
                 int final_tail_slice = (i == ROUTE_TAIL_FADE_SLICES - 1 && fade_t >= g_t_head - 1e-5f);
 
-                route_draw_window(seg_t0, seg_t1, smooth01(u1),
-                                  (i == 0), final_tail_slice, final_tail_slice);
+                route_draw_window(seg_t0, seg_t1, smooth01(u1), (i == 0), final_tail_slice, final_tail_slice);
             }
         }
 
-        if (fade_t < g_t_head - 1e-5f) {
-            route_draw_window(fade_t, g_t_head, 1.0f, 0, 1, 1);
-        }
+        if (fade_t < g_t_head - 1e-5f) { route_draw_window(fade_t, g_t_head, 1.0f, 0, 1, 1); }
         return;
     }
 
@@ -1007,8 +1023,8 @@ static void draw_fading_roads_batch(const fade_road_t *roads, int count) {
             float offset = (roads[r].width + OL_W) * 0.5f;
             for (int side = -1; side <= 1; side += 2) {
                 float ox = nx * offset * side, oy = ny * offset * side;
-                render_thick_line(sx + ox, sy + oy, ex + ox, ey + oy, OL_W,
-                                  CR_STYLE_SHOULDER_R, CR_STYLE_SHOULDER_G, CR_STYLE_SHOULDER_B, alpha);
+                render_thick_line(sx + ox, sy + oy, ex + ox, ey + oy, OL_W, CR_STYLE_SHOULDER_R, CR_STYLE_SHOULDER_G,
+                                  CR_STYLE_SHOULDER_B, alpha);
             }
         }
 
@@ -1021,8 +1037,7 @@ static void draw_fading_roads_batch(const fade_road_t *roads, int count) {
             if (len < 1e-6f) continue;
             float sx = roads[r].x0 + dx * t0, sy = roads[r].y0 + dy * t0;
             float ex = roads[r].x0 + dx * t1, ey = roads[r].y0 + dy * t1;
-            render_thick_line(sx, sy, ex, ey,
-                              roads[r].width, SD_R, SD_G, SD_B, alpha);
+            render_thick_line(sx, sy, ex, ey, roads[r].width, SD_R, SD_G, SD_B, alpha);
         }
     }
 }
@@ -1031,13 +1046,14 @@ static void draw_fading_roads_batch(const fade_road_t *roads, int count) {
  * At each interior point where two segments meet, replace the sharp corner
  * with a circular arc tangent to both adjacent segments.
  * fillet_r = desired fillet radius (clamped to half min adjacent segment). */
-static void build_filleted_path(route_path_t *p,
-                                 const float *xs, const float *ys, int n,
-                                 float fillet_r) {
+static void build_filleted_path(route_path_t *p, const float *xs, const float *ys, int n, float fillet_r) {
     int i;
     rpath_clear(p);
     if (n < 2) return;
-    if (n == 2) { rpath_add_line(p, xs[0], ys[0], xs[1], ys[1]); return; }
+    if (n == 2) {
+        rpath_add_line(p, xs[0], ys[0], xs[1], ys[1]);
+        return;
+    }
 
     /* For each interior vertex i (1..n-2), compute fillet arcs. */
     /* We emit: line(prev_end -> T1), arc(T1 -> T2), then next segment starts at T2. */
@@ -1047,16 +1063,17 @@ static void build_filleted_path(route_path_t *p,
 
     for (i = 1; i < n - 1; i++) {
         /* Incoming direction: from xs[i-1],ys[i-1] -> xs[i],ys[i] */
-        float in_dx = xs[i] - xs[i-1], in_dy = ys[i] - ys[i-1];
+        float in_dx = xs[i] - xs[i - 1], in_dy = ys[i] - ys[i - 1];
         float in_len = sqrtf(in_dx * in_dx + in_dy * in_dy);
         /* Outgoing direction: from xs[i],ys[i] -> xs[i+1],ys[i+1] */
-        float out_dx = xs[i+1] - xs[i], out_dy = ys[i+1] - ys[i];
+        float out_dx = xs[i + 1] - xs[i], out_dy = ys[i + 1] - ys[i];
         float out_len = sqrtf(out_dx * out_dx + out_dy * out_dy);
 
         if (in_len < 1e-6f || out_len < 1e-6f) {
             /* Degenerate segment -- just emit line to vertex */
             rpath_add_line(p, cur_sx, cur_sy, xs[i], ys[i]);
-            cur_sx = xs[i]; cur_sy = ys[i];
+            cur_sx = xs[i];
+            cur_sy = ys[i];
             continue;
         }
 
@@ -1074,7 +1091,8 @@ static void build_filleted_path(route_path_t *p,
         /* Skip fillet for near-straight (<5deg) or near-reversal (>175deg) */
         if (alpha < 0.09f || alpha > (float)M_PI * 0.97f) {
             rpath_add_line(p, cur_sx, cur_sy, xs[i], ys[i]);
-            cur_sx = xs[i]; cur_sy = ys[i];
+            cur_sx = xs[i];
+            cur_sy = ys[i];
             continue;
         }
 
@@ -1089,9 +1107,7 @@ static void build_filleted_path(route_path_t *p,
         float max_in = in_len * 0.45f;
         float max_out = out_len * 0.45f;
         float max_t = max_in < max_out ? max_in : max_out;
-        if (t_dist > max_t) {
-            t_dist = max_t;
-        }
+        if (t_dist > max_t) { t_dist = max_t; }
         float actual_r = t_dist * tan_vh;
 
         /* Tangent points */
@@ -1102,9 +1118,11 @@ static void build_filleted_path(route_path_t *p,
         /* cross > 0 -> left turn, cross < 0 -> right turn */
         float perp_x, perp_y;
         if (cross > 0) {
-            perp_x = -in_uy; perp_y = in_ux;   /* left perpendicular */
+            perp_x = -in_uy;
+            perp_y = in_ux;   /* left perpendicular */
         } else {
-            perp_x = in_uy; perp_y = -in_ux;    /* right perpendicular */
+            perp_x = in_uy;
+            perp_y = -in_ux;    /* right perpendicular */
         }
         float cx = t1x + perp_x * actual_r;
         float cy = t1y + perp_y * actual_r;
@@ -1128,11 +1146,12 @@ static void build_filleted_path(route_path_t *p,
         rpath_add_arc(p, cx, cy, actual_r, start_ang, end_ang);
 
         /* Next segment starts at T2 */
-        cur_sx = t2x; cur_sy = t2y;
+        cur_sx = t2x;
+        cur_sy = t2y;
     }
 
     /* Final segment: cur -> last point */
-    rpath_add_line(p, cur_sx, cur_sy, xs[n-1], ys[n-1]);
+    rpath_add_line(p, cur_sx, cur_sy, xs[n - 1], ys[n - 1]);
 }
 
 /* ================================================================
@@ -1142,12 +1161,11 @@ static void build_filleted_path(route_path_t *p,
 typedef struct {
     float snapped_deg;  /* snapped exit angle in degrees */
     float exit_rad;     /* math radians: (90 - snapped_deg) * PI / 180 */
-    int   snapped_idx;  /* index into junction_angles, or -1 if no snap */
+    int snapped_idx;  /* index into junction_angles, or -1 if no snap */
 } rab_snap_t;
 
-static rab_snap_t snap_roundabout_exit(float exit_angle_deg,
-                                       const float *junction_angles,
-                                       int junction_angle_count, int bap_geometry) {
+static rab_snap_t snap_roundabout_exit(float exit_angle_deg, const float *junction_angles, int junction_angle_count,
+                                       int bap_geometry) {
     rab_snap_t r;
     r.snapped_deg = exit_angle_deg;
     r.snapped_idx = -1;
@@ -1158,7 +1176,10 @@ static rab_snap_t snap_roundabout_exit(float exit_angle_deg,
         for (i = 0; i < junction_angle_count && i < MAX_JUNCTION_ANGLES; i++) {
             float diff = fabsf((float)junction_angles[i] - exit_angle_deg);
             if (diff > 180.0f) diff = 360.0f - diff;
-            if (diff < best_diff) { best_diff = diff; best = i; }
+            if (diff < best_diff) {
+                best_diff = diff;
+                best = i;
+            }
         }
         if (best_diff < 30.0f) {
             r.snapped_deg = (float)junction_angles[best];
@@ -1171,8 +1192,7 @@ static rab_snap_t snap_roundabout_exit(float exit_angle_deg,
 
 /* Compute arc start/end for roundabout traversal.
  * driving_side=0 → RHT (CCW), driving_side=1 → LHT (CW). */
-static void roundabout_arc_range(float entry_rad, float exit_rad, int driving_side,
-                                 float *arc_s, float *arc_e) {
+static void roundabout_arc_range(float entry_rad, float exit_rad, int driving_side, float *arc_s, float *arc_e) {
     *arc_s = entry_rad;
     *arc_e = exit_rad;
     if (driving_side == 0) {
@@ -1223,12 +1243,8 @@ static void build_roundabout_departure(int side, route_path_t *path) {
  * Sets arrow position. Used by draw_* functions and for path chaining. */
 void maneuver_build_route(const maneuver_state_t *state, route_path_t *path) {
     switch (state->icon) {
-    case ICON_NONE:
-        rpath_clear(path);
-        break;
-    case ICON_ROUNDABOUT_EXIT:
-        build_roundabout_departure(state->driving_side, path);
-        break;
+    case ICON_NONE: rpath_clear(path); break;
+    case ICON_ROUNDABOUT_EXIT: build_roundabout_departure(state->driving_side, path); break;
     case ICON_APPROACH: {
         float straight_end = ARRIVE_ROAD_TOP - HEAD_SZ;
         rpath_clear(path);
@@ -1250,9 +1266,9 @@ void maneuver_build_route(const maneuver_state_t *state, route_path_t *path) {
     case ICON_UTURN: {
         int go_left = (state->driving_side == 0) ? 1 : 0;
         if (state->direction != 0) go_left = (state->direction < 0) ? 1 : 0;
-        float enter_x = go_left ?  UTURN_GAP : -UTURN_GAP;
-        float exit_x  = go_left ? -UTURN_GAP :  UTURN_GAP;
-        float top_y   = UTURN_TOP;
+        float enter_x = go_left ? UTURN_GAP : -UTURN_GAP;
+        float exit_x = go_left ? -UTURN_GAP : UTURN_GAP;
+        float top_y = UTURN_TOP;
         rpath_clear(path);
         rpath_add_line(path, enter_x, SHAFT_BOT, enter_x, top_y);
         if (go_left) {
@@ -1268,8 +1284,8 @@ void maneuver_build_route(const maneuver_state_t *state, route_path_t *path) {
     case ICON_ROUNDABOUT: {
         float ring_r = RAB_RING_R;
         float entry_rad = (float)(-M_PI * 0.5);
-        rab_snap_t snap = snap_roundabout_exit((float)state->exit_angle,
-            state->junction_angles, state->junction_angle_count, state->bap_geometry);
+        rab_snap_t snap = snap_roundabout_exit((float)state->exit_angle, state->junction_angles,
+                                               state->junction_angle_count, state->bap_geometry);
         float ext = RAB_BLUE_LEN - ring_r;
         float entry_pt_x = ring_r * cosf(entry_rad);
         float entry_pt_y = ring_r * sinf(entry_rad);
@@ -1323,11 +1339,14 @@ maneuver_exit_t maneuver_get_exit(const maneuver_state_t *state) {
     switch (state->icon) {
     case ICON_ROUNDABOUT_EXIT: {
         roundabout_departure_t d = roundabout_departure(state->driving_side);
-        ex.x = d.tip_x; ex.y = d.tip_y; ex.heading = d.heading;
+        ex.x = d.tip_x;
+        ex.y = d.tip_y;
+        ex.heading = d.heading;
         break;
     }
     case ICON_APPROACH: {
-        ex.x = 0; ex.y = ARRIVE_ROAD_TOP - HEAD_SZ;
+        ex.x = 0;
+        ex.y = ARRIVE_ROAD_TOP - HEAD_SZ;
         ex.heading = (float)(M_PI * 0.5);
         break;
     }
@@ -1348,8 +1367,8 @@ maneuver_exit_t maneuver_get_exit(const maneuver_state_t *state) {
     }
     case ICON_ROUNDABOUT: {
         float ring_r = RAB_RING_R;
-        rab_snap_t snap = snap_roundabout_exit((float)state->exit_angle,
-            state->junction_angles, state->junction_angle_count, state->bap_geometry);
+        rab_snap_t snap = snap_roundabout_exit((float)state->exit_angle, state->junction_angles,
+                                               state->junction_angle_count, state->bap_geometry);
         float ext = RAB_BLUE_LEN - ring_r;
         ex.x = (ring_r + ext) * cosf(snap.exit_rad);
         ex.y = (ring_r + ext) * sinf(snap.exit_rad);
@@ -1357,7 +1376,8 @@ maneuver_exit_t maneuver_get_exit(const maneuver_state_t *state) {
         break;
     }
     case ICON_MERGE:
-        ex.x = 0; ex.y = BLUE_LEN;
+        ex.x = 0;
+        ex.y = BLUE_LEN;
         ex.heading = (float)(M_PI * 0.5);
         break;
     case ICON_LANE_CHANGE:
@@ -1369,7 +1389,8 @@ maneuver_exit_t maneuver_get_exit(const maneuver_state_t *state) {
         break;
     }
     default: /* ARRIVED -- terminal, no meaningful exit */
-        ex.x = 0; ex.y = ARRIVE_CENTER_Y;
+        ex.x = 0;
+        ex.y = ARRIVE_CENTER_Y;
         ex.heading = (float)(M_PI * 0.5);
         break;
     }
@@ -1402,14 +1423,10 @@ static maneuver_exit_t route_path_get_end_pose(const route_path_t *path) {
 
 static float maneuver_exit_road_reach(const maneuver_state_t *state);
 static float maneuver_entry_road_reach(const maneuver_state_t *state);
-static void compute_combined_transform_from_poses(maneuver_exit_t cur_end,
-                                                  maneuver_exit_t cur_exit,
-                                                  float cur_exit_reach,
-                                                  maneuver_exit_t next_start,
-                                                  float next_entry_reach,
-                                                  float *out_tx, float *out_ty,
-                                                  float *out_cos_r, float *out_sin_r,
-                                                  float *out_rot);
+static void compute_combined_transform_from_poses(maneuver_exit_t cur_end, maneuver_exit_t cur_exit,
+                                                  float cur_exit_reach, maneuver_exit_t next_start,
+                                                  float next_entry_reach, float *out_tx, float *out_ty,
+                                                  float *out_cos_r, float *out_sin_r, float *out_rot);
 
 static void bounds_include_pt(float x, float y, float *max_abs_x, float *max_abs_y) {
     float ax = fabsf(x);
@@ -1419,12 +1436,9 @@ static void bounds_include_pt(float x, float y, float *max_abs_x, float *max_abs
     if (ay > *max_abs_y) *max_abs_y = ay;
 }
 
-static void bounds_include_box(float tx, float ty, float cos_r, float sin_r,
-                               float half_w, float half_h,
+static void bounds_include_box(float tx, float ty, float cos_r, float sin_r, float half_w, float half_h,
                                float *max_abs_x, float *max_abs_y) {
-    static const float k_corners[4][2] = {
-        { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f }
-    };
+    static const float k_corners[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
     int i;
 
     for (i = 0; i < 4; i++) {
@@ -1456,32 +1470,32 @@ void maneuver_get_transition_mask_bounds(float *out_abs_x, float *out_abs_y) {
     const float local_half_h = ROAD_LEN + FADE_LEN + OL_T * 0.5f;
     const float safety = 1.05f;
     static const maneuver_state_t samples[] = {
-        { .icon = ICON_APPROACH },
-        { .icon = ICON_TURN, .exit_angle = 30 },
-        { .icon = ICON_TURN, .exit_angle = 90 },
-        { .icon = ICON_TURN, .exit_angle = 135 },
-        { .icon = ICON_TURN, .exit_angle = -30 },
-        { .icon = ICON_TURN, .exit_angle = -90 },
-        { .icon = ICON_TURN, .exit_angle = -135 },
-        { .icon = ICON_UTURN, .driving_side = 0 },
-        { .icon = ICON_UTURN, .driving_side = 1 },
-        { .icon = ICON_MERGE, .direction = -1 },
-        { .icon = ICON_MERGE, .direction = 1 },
-        { .icon = ICON_EXIT, .direction = -1 },
-        { .icon = ICON_EXIT, .direction = 1 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 90, .driving_side = 0 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 0, .driving_side = 0 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = -90, .driving_side = 0 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 180, .driving_side = 0 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 90, .driving_side = 1 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 0, .driving_side = 1 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = -90, .driving_side = 1 },
-        { .icon = ICON_ROUNDABOUT, .exit_angle = 180, .driving_side = 1 },
-        { .icon = ICON_LANE_CHANGE, .direction = -1 },
-        { .icon = ICON_LANE_CHANGE, .direction = 1 },
-        { .icon = ICON_ROUNDABOUT_EXIT, .driving_side = 0 },
-        { .icon = ICON_ROUNDABOUT_EXIT, .driving_side = 1 },
-        { .icon = ICON_ARRIVED },
+        {.icon = ICON_APPROACH},
+        {.icon = ICON_TURN, .exit_angle = 30},
+        {.icon = ICON_TURN, .exit_angle = 90},
+        {.icon = ICON_TURN, .exit_angle = 135},
+        {.icon = ICON_TURN, .exit_angle = -30},
+        {.icon = ICON_TURN, .exit_angle = -90},
+        {.icon = ICON_TURN, .exit_angle = -135},
+        {.icon = ICON_UTURN, .driving_side = 0},
+        {.icon = ICON_UTURN, .driving_side = 1},
+        {.icon = ICON_MERGE, .direction = -1},
+        {.icon = ICON_MERGE, .direction = 1},
+        {.icon = ICON_EXIT, .direction = -1},
+        {.icon = ICON_EXIT, .direction = 1},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 90, .driving_side = 0},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 0, .driving_side = 0},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = -90, .driving_side = 0},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 180, .driving_side = 0},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 90, .driving_side = 1},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 0, .driving_side = 1},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = -90, .driving_side = 1},
+        {.icon = ICON_ROUNDABOUT, .exit_angle = 180, .driving_side = 1},
+        {.icon = ICON_LANE_CHANGE, .direction = -1},
+        {.icon = ICON_LANE_CHANGE, .direction = 1},
+        {.icon = ICON_ROUNDABOUT_EXIT, .driving_side = 0},
+        {.icon = ICON_ROUNDABOUT_EXIT, .driving_side = 1},
+        {.icon = ICON_ARRIVED},
     };
     enum { SAMPLE_COUNT = (int)(sizeof(samples) / sizeof(samples[0])) };
     maneuver_exit_t start_poses[SAMPLE_COUNT];
@@ -1505,20 +1519,15 @@ void maneuver_get_transition_mask_bounds(float *out_abs_x, float *out_abs_y) {
         entry_reaches[i] = maneuver_entry_road_reach(&samples[i]);
     }
 
-    bounds_include_box(0.0f, 0.0f, 1.0f, 0.0f,
-                       local_half_w, local_half_h,
-                       &max_abs_x, &max_abs_y);
+    bounds_include_box(0.0f, 0.0f, 1.0f, 0.0f, local_half_w, local_half_h, &max_abs_x, &max_abs_y);
 
     for (i = 0; i < SAMPLE_COUNT; i++) {
         for (j = 0; j < SAMPLE_COUNT; j++) {
             float tx, ty, cos_r, sin_r, rot;
 
-            compute_combined_transform_from_poses(end_poses[i], exit_poses[i], exit_reaches[i],
-                                                  start_poses[j], entry_reaches[j],
-                                                  &tx, &ty, &cos_r, &sin_r, &rot);
-            bounds_include_box(tx, ty, cos_r, sin_r,
-                               local_half_w, local_half_h,
-                               &max_abs_x, &max_abs_y);
+            compute_combined_transform_from_poses(end_poses[i], exit_poses[i], exit_reaches[i], start_poses[j],
+                                                  entry_reaches[j], &tx, &ty, &cos_r, &sin_r, &rot);
+            bounds_include_box(tx, ty, cos_r, sin_r, local_half_w, local_half_h, &max_abs_x, &max_abs_y);
         }
     }
 
@@ -1534,26 +1543,21 @@ void maneuver_get_transition_mask_bounds(float *out_abs_x, float *out_abs_y) {
  * Exit: how far road mask extends past maneuver_get_exit() point.
  * Entry: how far road mask extends below SHAFT_BOT. */
 static float maneuver_exit_road_reach(const maneuver_state_t *state) {
-    if(scene_supplied(state))return g_scene_provider.exit_road_reach;
-    if (state != NULL && state->icon == ICON_ROUNDABOUT)
-        return (RAB_ROAD_LEN - RAB_BLUE_LEN) + RAB_FADE_LEN;
+    if (scene_supplied(state)) return g_scene_provider.exit_road_reach;
+    if (state != NULL && state->icon == ICON_ROUNDABOUT) return (RAB_ROAD_LEN - RAB_BLUE_LEN) + RAB_FADE_LEN;
     return (ROAD_LEN - BLUE_LEN) + FADE_LEN;  /* 0.05 + 0.30 = 0.35 */
 }
 
 static float maneuver_entry_road_reach(const maneuver_state_t *state) {
     (void)state;
-    if(scene_supplied(state))return g_scene_provider.entry_road_reach;
+    if (scene_supplied(state)) return g_scene_provider.entry_road_reach;
     return FADE_LEN;  /* 0.30 */
 }
 
-static void compute_combined_transform_from_poses(maneuver_exit_t cur_end,
-                                                  maneuver_exit_t cur_exit,
-                                                  float cur_exit_reach,
-                                                  maneuver_exit_t next_start,
-                                                  float next_entry_reach,
-                                                  float *out_tx, float *out_ty,
-                                                  float *out_cos_r, float *out_sin_r,
-                                                  float *out_rot) {
+static void compute_combined_transform_from_poses(maneuver_exit_t cur_end, maneuver_exit_t cur_exit,
+                                                  float cur_exit_reach, maneuver_exit_t next_start,
+                                                  float next_entry_reach, float *out_tx, float *out_ty,
+                                                  float *out_cos_r, float *out_sin_r, float *out_rot) {
     float rot = cur_end.heading - next_start.heading;
     float cos_r = cosf(rot);
     float sin_r = sinf(rot);
@@ -1582,7 +1586,6 @@ static void compute_combined_transform_from_poses(maneuver_exit_t cur_end,
     *out_sin_r = sin_r;
     *out_rot = rot;
 }
-
 
 /* ================================================================
  * Icon drawing functions -- 3 mask passes each
@@ -1616,11 +1619,9 @@ static void draw_approach(const float *side_angles, int side_count) {
         float deg = (float)side_angles[i];
         int dup = angle_near_fixed(deg, ANGLE_DEDUP);
         for (j = 0; !dup && j < n_accepted; j++) {
-            if (angle_dist(deg, accepted[j]) < ANGLE_DEDUP)
-                dup = 1;
+            if (angle_dist(deg, accepted[j]) < ANGLE_DEDUP) dup = 1;
         }
-        if (!dup)
-            accepted[n_accepted++] = deg;
+        if (!dup) accepted[n_accepted++] = deg;
     }
 
     fades[n_fades++] = (fade_road_t){0, SHAFT_BOT, 0, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f};
@@ -1643,8 +1644,7 @@ static void draw_approach(const float *side_angles, int side_count) {
         float sx = ROAD_LEN * sinf(rad), sy = ROAD_LEN * cosf(rad);
         render_thick_line(0, 0, sx, sy, OL_T, WHITE);
     }
-    if (n_accepted > 0)
-        render_disc(0, 0, OL_T * 0.5f, JOINT_SEG, WHITE);
+    if (n_accepted > 0) render_disc(0, 0, OL_T * 0.5f, JOINT_SEG, WHITE);
 
     render_thick_line(0, SHAFT_BOT, 0, SIDE_TOP, SIDE_T, SIDE);
     for (i = 0; i < n_accepted; i++) {
@@ -1652,12 +1652,10 @@ static void draw_approach(const float *side_angles, int side_count) {
         float sx = ROAD_LEN * sinf(rad), sy = ROAD_LEN * cosf(rad);
         render_thick_line(0, 0, sx, sy, SIDE_T, SIDE);
     }
-    if (n_accepted > 0)
-        render_disc(0, 0, SIDE_T * 0.5f, JOINT_SEG, SIDE);
+    if (n_accepted > 0) render_disc(0, 0, SIDE_T * 0.5f, JOINT_SEG, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* Build route path -- blue line same length as arrived */
     float straight_end = ARRIVE_ROAD_TOP - HEAD_SZ;
@@ -1708,21 +1706,16 @@ static void draw_turn(float angle_deg, const float *side_angles, int side_count)
     for (i = 0; i < side_count && i < MAX_JUNCTION_ANGLES; i++) {
         float deg = (float)side_angles[i];
         int dup = angle_near_fixed(deg, ANGLE_DEDUP);
-        if (active_has_own_stub && angle_dist(deg, angle_deg) < ANGLE_DEDUP)
-            dup = 1;
+        if (active_has_own_stub && angle_dist(deg, angle_deg) < ANGLE_DEDUP) dup = 1;
         for (j = 0; !dup && j < n_accepted; j++) {
-            if (angle_dist(deg, accepted[j]) < ANGLE_DEDUP)
-                dup = 1;
+            if (angle_dist(deg, accepted[j]) < ANGLE_DEDUP) dup = 1;
         }
-        if (!dup)
-            accepted[n_accepted++] = deg;
+        if (!dup) accepted[n_accepted++] = deg;
     }
 
-    if (fwd)
-        fades[n_fades++] = (fade_road_t){0, SIDE_TOP, 0, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f};
+    if (fwd) fades[n_fades++] = (fade_road_t){0, SIDE_TOP, 0, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f};
     fades[n_fades++] = (fade_road_t){0, SHAFT_BOT, 0, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f};
-    if (active_has_own_stub)
-        fades[n_fades++] = (fade_road_t){stub_x, stub_y, fade_x, fade_y, SIDE_T, 1.0f};
+    if (active_has_own_stub) fades[n_fades++] = (fade_road_t){stub_x, stub_y, fade_x, fade_y, SIDE_T, 1.0f};
     for (i = 0; i < n_accepted; i++) {
         float rad = accepted[i] * (float)M_PI / 180.0f;
         float sx = ROAD_LEN * sinf(rad), sy = ROAD_LEN * cosf(rad);
@@ -1735,11 +1728,9 @@ static void draw_turn(float angle_deg, const float *side_angles, int side_count)
 
     render_begin_outline_mask();
     draw_fading_roads_batch(fades, n_fades);
-    if (fwd)
-        render_thick_line(0, 0, 0, SIDE_TOP, OL_T, WHITE);
+    if (fwd) render_thick_line(0, 0, 0, SIDE_TOP, OL_T, WHITE);
     render_thick_line(0, SHAFT_BOT, 0, 0, OL_T, WHITE);
-    if (active_has_own_stub)
-        render_thick_line(0, 0, stub_x, stub_y, OL_T, WHITE);
+    if (active_has_own_stub) render_thick_line(0, 0, stub_x, stub_y, OL_T, WHITE);
     for (i = 0; i < n_accepted; i++) {
         float rad = accepted[i] * (float)M_PI / 180.0f;
         float sx = ROAD_LEN * sinf(rad), sy = ROAD_LEN * cosf(rad);
@@ -1747,11 +1738,9 @@ static void draw_turn(float angle_deg, const float *side_angles, int side_count)
     }
     render_disc(0, 0, OL_T * 0.5f, JOINT_SEG, WHITE);
 
-    if (fwd)
-        render_thick_line(0, 0, 0, SIDE_TOP, SIDE_T, SIDE);
+    if (fwd) render_thick_line(0, 0, 0, SIDE_TOP, SIDE_T, SIDE);
     render_thick_line(0, SHAFT_BOT, 0, 0, SIDE_T, SIDE);
-    if (active_has_own_stub)
-        render_thick_line(0, 0, stub_x, stub_y, SIDE_T, SIDE);
+    if (active_has_own_stub) render_thick_line(0, 0, stub_x, stub_y, SIDE_T, SIDE);
     for (i = 0; i < n_accepted; i++) {
         float rad = accepted[i] * (float)M_PI / 180.0f;
         float sx = ROAD_LEN * sinf(rad), sy = ROAD_LEN * cosf(rad);
@@ -1760,8 +1749,7 @@ static void draw_turn(float angle_deg, const float *side_angles, int side_count)
     render_disc(0, 0, SIDE_T * 0.5f, JOINT_SEG, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* Build route path with fillet at corner */
     {
@@ -1785,14 +1773,12 @@ static void draw_turn(float angle_deg, const float *side_angles, int side_count)
  * ---------------------------------------------------------------- */
 
 static void draw_uturn(int go_left) {
-    float enter_x = go_left ?  UTURN_GAP : -UTURN_GAP;
-    float exit_x  = go_left ? -UTURN_GAP :  UTURN_GAP;
-    float top_y   = UTURN_TOP;
+    float enter_x = go_left ? UTURN_GAP : -UTURN_GAP;
+    float exit_x = go_left ? -UTURN_GAP : UTURN_GAP;
+    float top_y = UTURN_TOP;
     float arrow_y = UTURN_ARROW;
-    fade_road_t fades[2] = {
-        {enter_x, SHAFT_BOT, enter_x, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f},
-        {exit_x,  SHAFT_BOT, exit_x,  SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f}
-    };
+    fade_road_t fades[2] = {{enter_x, SHAFT_BOT, enter_x, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f},
+                            {exit_x, SHAFT_BOT, exit_x, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f}};
 
     render_set_raised(0);
 
@@ -1809,8 +1795,7 @@ static void draw_uturn(int go_left) {
     render_disc(enter_x, top_y, SIDE_T * 0.5f, JOINT_SEG, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* Build route path: entry shaft -> U-arc -> exit shaft */
     rpath_clear(&g_route_path);
@@ -1840,8 +1825,8 @@ static void draw_uturn(int go_left) {
  * draw_roundabout -- outline/fill/route passes
  * ---------------------------------------------------------------- */
 
-static void draw_roundabout(float exit_angle_deg, int driving_side,
-                            const float *junction_angles, int junction_angle_count, int bap_geometry) {
+static void draw_roundabout(float exit_angle_deg, int driving_side, const float *junction_angles,
+                            int junction_angle_count, int bap_geometry) {
     float cx = 0.0f, cy = 0.0f;
     float ring_r = RAB_RING_R;
     float ring_ol = OL_T;
@@ -1892,7 +1877,10 @@ static void draw_roundabout(float exit_angle_deg, int driving_side,
         int dup = 0;
         for (j = 0; j < n_drawn; j++) {
             float d = fabsf(wrap_angle(sr - drawn_rads[j]));
-            if (d < ANGLE_DEDUP_RAD) { dup = 1; break; }
+            if (d < ANGLE_DEDUP_RAD) {
+                dup = 1;
+                break;
+            }
         }
         side_skip[i] = dup;
         if (!dup) drawn_rads[n_drawn++] = sr;
@@ -1906,15 +1894,14 @@ static void draw_roundabout(float exit_angle_deg, int driving_side,
     float exit_w = SIDE_T;
     float exit_ol = exit_w + 2.0f * OL_W;
     float side_w[MAX_JUNCTION_ANGLES];
-    for (i = 0; i < n_sides; i++)
-        side_w[i] = SIDE_T;
+    for (i = 0; i < n_sides; i++) side_w[i] = SIDE_T;
 
     {
         const float min_sep = 0.72f; /* ~41.2 deg: full-width curbs meet cleanly at ring edge */
         float base = entry_rad;      /* -pi/2 */
         float split = exit_dup ? (2.0f * (float)M_PI) : wrap_angle(exit_rad - base);
         if (!exit_dup && split <= 0.0f) split += 2.0f * (float)M_PI;
-        float bounds[3] = { 0.0f, split, 2.0f * (float)M_PI };
+        float bounds[3] = {0.0f, split, 2.0f * (float)M_PI};
         int n_sectors = exit_dup ? 1 : 2;
         int sec;
 
@@ -1942,15 +1929,18 @@ static void draw_roundabout(float exit_angle_deg, int driving_side,
             for (i = 0; i < k - 1; i++) {
                 for (j = i + 1; j < k; j++) {
                     if (rel[j] < rel[i]) {
-                        float tr = rel[i]; rel[i] = rel[j]; rel[j] = tr;
-                        int ti = idx[i]; idx[i] = idx[j]; idx[j] = ti;
+                        float tr = rel[i];
+                        rel[i] = rel[j];
+                        rel[j] = tr;
+                        int ti = idx[i];
+                        idx[i] = idx[j];
+                        idx[j] = ti;
                     }
                 }
             }
 
             float sep = min_sep;
-            if (span / (float)(k + 1) < sep)
-                sep = span / (float)(k + 1);
+            if (span / (float)(k + 1) < sep) sep = span / (float)(k + 1);
 
             /* Symmetric relaxation to enforce minimum angular spacing `sep` */
             for (int iter = 0; iter < 32; iter++) {
@@ -2009,8 +1999,7 @@ static void draw_roundabout(float exit_angle_deg, int driving_side,
     render_begin_outline_mask();
     draw_fading_roads_batch(fades, n_fades);
     render_rect(-ring_ol * 0.5f, SHAFT_BOT, ring_ol, entry_top - SHAFT_BOT, WHITE);
-    if (!exit_dup)
-        render_thick_line(ex0_x, ex0_y, ex_ol_x, ex_ol_y, exit_ol, WHITE);
+    if (!exit_dup) render_thick_line(ex0_x, ex0_y, ex_ol_x, ex_ol_y, exit_ol, WHITE);
     for (i = 0; i < n_sides; i++) {
         if (side_skip[i]) continue;
         float sr = side_rads[i];
@@ -2044,8 +2033,7 @@ static void draw_roundabout(float exit_angle_deg, int driving_side,
     }
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* === ROUTE PATH (3D mesh) === */
     {
@@ -2119,8 +2107,7 @@ static void draw_arrived(int dir) {
     render_disc(0, ARRIVE_CENTER_Y, ARRIVE_INNER_R - OL_W, ARRIVE_SEG, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* === ROUTE PATH — road ends at circle center, no arrowhead === */
     rpath_clear(&g_route_path);
@@ -2153,8 +2140,7 @@ static void draw_exit(int go_left, int through_road) {
     int n_fades = 0;
 
     fades[n_fades++] = (fade_road_t){0, SHAFT_BOT, 0, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f};
-    if (through_road)
-        fades[n_fades++] = (fade_road_t){0, SIDE_TOP, 0, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f};
+    if (through_road) fades[n_fades++] = (fade_road_t){0, SIDE_TOP, 0, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f};
     fades[n_fades++] = (fade_road_t){shift, SIDE_TOP, shift, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f};
 
     render_set_raised(0);
@@ -2177,8 +2163,7 @@ static void draw_exit(int go_left, int through_road) {
     render_thick_line(shift, bend_hi, shift, SIDE_TOP, SIDE_T, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* Build route path with fillets at S-bend corners */
     {
@@ -2205,11 +2190,9 @@ static void draw_merge(int go_right) {
     float start_x = sign * -MERGE_OFFSET;
     float bend_lo = MERGE_BEND_LO;
     float bend_hi = BEND_HI;
-    fade_road_t fades[3] = {
-        {0, SHAFT_BOT, 0, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f},
-        {0, SIDE_TOP,  0, SIDE_TOP + FADE_LEN,  SIDE_T, 1.0f},
-        {start_x, SHAFT_BOT, start_x, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f}
-    };
+    fade_road_t fades[3] = {{0, SHAFT_BOT, 0, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f},
+                            {0, SIDE_TOP, 0, SIDE_TOP + FADE_LEN, SIDE_T, 1.0f},
+                            {start_x, SHAFT_BOT, start_x, SHAFT_BOT - FADE_LEN, SIDE_T, 1.0f}};
 
     render_set_raised(0);
 
@@ -2231,8 +2214,7 @@ static void draw_merge(int go_right) {
     render_thick_line(0, bend_hi, 0, SHAFT_TOP, SIDE_T, SIDE);
     render_end_outline_mask();
 
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
 
     /* Build route path with fillets at S-bend corners */
     {
@@ -2258,16 +2240,18 @@ static void draw_roundabout_departure(int side) {
     render_begin_outline_mask();
     for (pass = 0; pass < 2; pass++) {
         float width = pass ? SIDE_T : OL_T;
-        float color[] = { WHITE };
-        if (pass) { float side[] = { SIDE }; memcpy(color, side, sizeof(color)); }
+        float color[] = {WHITE};
+        if (pass) {
+            float side[] = {SIDE};
+            memcpy(color, side, sizeof(color));
+        }
         render_thick_line(0, SHAFT_BOT, 0, d.cy, width, color[0], color[1], color[2], color[3]);
         render_arc(d.cx, d.cy, d.r, width, 0, (float)M_PI, RAB_RING_SEG, color[0], color[1], color[2], color[3]);
-        render_thick_line(d.x0, d.y0,
-            d.tip_x + 0.05f * cosf(d.heading), d.tip_y + 0.05f * sinf(d.heading), width, color[0], color[1], color[2], color[3]);
+        render_thick_line(d.x0, d.y0, d.tip_x + 0.05f * cosf(d.heading), d.tip_y + 0.05f * sinf(d.heading), width,
+                          color[0], color[1], color[2], color[3]);
     }
     render_end_outline_mask();
-    if (g_masks_only_mode)
-        return;
+    if (g_masks_only_mode) return;
     build_roundabout_departure(side, &g_route_path);
     rpath_extend(&g_route_path);
     rpath_densify(&g_route_path);
@@ -2281,18 +2265,20 @@ static void draw_roundabout_departure(int side) {
  * Main dispatch
  * ================================================================ */
 
-static void draw_supplied_scene(const maneuver_state_t *s,float tx,float ty,float cos_r,float sin_r) {
+static void draw_supplied_scene(const maneuver_state_t *s, float tx, float ty, float cos_r, float sin_r) {
     /* Providers may use the camera for local layout calculations. Restore the
      * engine's pose before compositing; road masks never steer the handoff. */
-    float cam_x=g_man_cam_x,cam_y=g_man_cam_y,cam_rot=g_man_cam_rot;
-    g_scene_provider.paint_masks(g_scene_provider.context,s,tx,ty,cos_r,sin_r);
-    apply_camera_pose(cam_x,cam_y,cam_rot);
-    if(g_masks_only_mode)
-        return;
-    build_scene_route(s,&g_route_path);
-    rpath_extend(&g_route_path);rpath_densify(&g_route_path);
+    float cam_x = g_man_cam_x, cam_y = g_man_cam_y, cam_rot = g_man_cam_rot;
+    g_scene_provider.paint_masks(g_scene_provider.context, s, tx, ty, cos_r, sin_r);
+    apply_camera_pose(cam_x, cam_y, cam_rot);
+    if (g_masks_only_mode) return;
+    build_scene_route(s, &g_route_path);
+    rpath_extend(&g_route_path);
+    rpath_densify(&g_route_path);
     compute_slide_params();
-    route_extrude_body();render_composite();route_draw_with_fade();
+    route_extrude_body();
+    render_composite();
+    route_draw_with_fade();
 }
 
 void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state) {
@@ -2306,8 +2292,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         return;
     }
     /* Track whether flag animation is active — also during push TO arrived */
-    g_flag_active = (s->icon == ICON_ARRIVED)
-                 || (next_state != NULL && next_state->icon == ICON_ARRIVED);
+    g_flag_active = (s->icon == ICON_ARRIVED) || (next_state != NULL && next_state->icon == ICON_ARRIVED);
     if (!g_flag_active) {
         g_combined_flag_x = 0.0f;
         g_combined_flag_y = 0.0f;
@@ -2329,26 +2314,21 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
     if (g_flag_active) {
         int fc = render_get_flag_frame_count();
         g_flag_frame += FLAG_ANIM_SPEED * render_frame_step();
-        if (fc > 0 && g_flag_frame >= (float)fc)
-            g_flag_frame = fmodf(g_flag_frame, (float)fc);
+        if (fc > 0 && g_flag_frame >= (float)fc) g_flag_frame = fmodf(g_flag_frame, (float)fc);
     }
 
     /* Combined path: when pushing with a known next maneuver, build joined route
      * after the draw_* pass so arrow slides continuously between maneuvers. */
     int combined = (next_state != NULL && maneuver_is_pushing());
-    if (!combined)
-        g_combined_window_active = 0;
+    if (!combined) g_combined_window_active = 0;
 
-    if (!g_cached_state_valid
-            || g_cached_combined != combined
-            || memcmp(&g_cached_s, s, sizeof(*s)) != 0
-            || (combined && memcmp(&g_cached_next, next_state, sizeof(*next_state)) != 0)) {
+    if (!g_cached_state_valid || g_cached_combined != combined || memcmp(&g_cached_s, s, sizeof(*s)) != 0 ||
+        (combined && memcmp(&g_cached_next, next_state, sizeof(*next_state)) != 0)) {
         render_invalidate_masks();
         g_cached_state_valid = 1;
         g_cached_combined = combined;
         g_cached_s = *s;
-        if (combined)
-            g_cached_next = *next_state;
+        if (combined) g_cached_next = *next_state;
     }
 
     if (!combined) {
@@ -2364,8 +2344,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
     /* Compute length-normalized slide delta.
      * Speed uses the slug length (one maneuver's road) for consistent animation pace,
      * even when the path is a combined two-maneuver path. */
-    float orig_len = (g_slug_override > 0.0f) ? g_slug_override
-                   : (g_route_path.total_length - 2.0f * ROUTE_EXTEND);
+    float orig_len = (g_slug_override > 0.0f) ? g_slug_override : (g_route_path.total_length - 2.0f * ROUTE_EXTEND);
     if (orig_len < 0.1f) orig_len = 0.1f;
 
     /* Unified animation: slide from g_anim_start -> g_anim_target.
@@ -2388,8 +2367,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
 
     /* Advance tip morph timer (independent of slide).
      * Starts when ARRIVED slide reaches 60%, or immediately after push commit. */
-    if (s != NULL && s->icon == ICON_ARRIVED && !g_tip_morph_active
-            && (g_route_slide >= 0.5f || g_anim_start >= 1.0f)) {
+    if (s != NULL && s->icon == ICON_ARRIVED && !g_tip_morph_active &&
+        (g_route_slide >= 0.5f || g_anim_start >= 1.0f)) {
         g_tip_morph_active = 1;
     }
     if (g_tip_morph_active && g_tip_morph_t < 1.0f) {
@@ -2421,9 +2400,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         } else if (s->icon == ICON_ARRIVED) {
             g_route_path.tip_blend = g_tip_morph_t;
         }
-        if (!g_combined_window_active
-                && (g_route_animating || g_route_slide != 1.0f
-                    || (g_tip_morph_active && g_tip_morph_t < 1.0f))) {
+        if (!g_combined_window_active &&
+            (g_route_animating || g_route_slide != 1.0f || (g_tip_morph_active && g_tip_morph_t < 1.0f))) {
             /* Rebuild mesh at current slide (path segments still cached in g_route_path) */
             route_extrude_body();
         }
@@ -2454,37 +2432,43 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             }
             if (combined && next_state != NULL && next_state->icon == ICON_ARRIVED) {
                 render_set_global_alpha(ba * pp);
-                render_sprite_flag(g_combined_flag_x, g_combined_flag_y, ARRIVE_FLAG_SZ,
-                                   (int)g_flag_frame);
+                render_sprite_flag(g_combined_flag_x, g_combined_flag_y, ARRIVE_FLAG_SZ, (int)g_flag_frame);
             }
             render_set_global_alpha(ba);
         }
         route_draw_with_fade();
-        if (g_route_debug)
-            rpath_draw_debug(&g_route_path, g_t_tail, g_t_head);
+        if (g_route_debug) rpath_draw_debug(&g_route_path, g_t_tail, g_t_head);
         return;
     }
 
-    /* Dispatch mask + route rendering for a state */
-    #define DISPATCH_DRAW(st) do { \
-        if(scene_supplied(st))draw_supplied_scene((st),0,0,1,0); \
-        else switch ((st)->icon) { \
+/* Dispatch mask + route rendering for a state */
+#define DISPATCH_DRAW(st)                                                                                \
+    do {                                                                                                 \
+        if (scene_supplied(st))                                                                          \
+            draw_supplied_scene((st), 0, 0, 1, 0);                                                       \
+        else                                                                                             \
+            switch ((st)->icon) {                                                                        \
             case ICON_APPROACH: draw_approach((st)->junction_angles, (st)->junction_angle_count); break; \
-            case ICON_TURN: draw_turn((float)(st)->exit_angle, (st)->junction_angles, (st)->junction_angle_count); break; \
-            case ICON_UTURN: { \
-                int _go = ((st)->driving_side == 0) ? 1 : 0; \
-                if ((st)->direction != 0) _go = ((st)->direction < 0) ? 1 : 0; \
-                draw_uturn(_go); \
-            } break; \
-            case ICON_MERGE: draw_merge((st)->direction > 0); break; \
-            case ICON_EXIT: draw_exit((st)->direction < 0, 1); break; \
-            case ICON_LANE_CHANGE: draw_exit((st)->direction < 0, 0); break; \
-            case ICON_ROUNDABOUT_EXIT: draw_roundabout_departure((st)->driving_side); break; \
-            case ICON_ROUNDABOUT: draw_roundabout((float)(st)->exit_angle, (st)->driving_side, (st)->junction_angles, (st)->junction_angle_count, (st)->bap_geometry); break; \
-            case ICON_ARRIVED: draw_arrived((st)->direction); break; \
-            default: break; \
-        } \
-    } while(0)
+            case ICON_TURN:                                                                              \
+                draw_turn((float)(st)->exit_angle, (st)->junction_angles, (st)->junction_angle_count);   \
+                break;                                                                                   \
+            case ICON_UTURN: {                                                                           \
+                int _go = ((st)->driving_side == 0) ? 1 : 0;                                             \
+                if ((st)->direction != 0) _go = ((st)->direction < 0) ? 1 : 0;                           \
+                draw_uturn(_go);                                                                         \
+            } break;                                                                                     \
+            case ICON_MERGE: draw_merge((st)->direction > 0); break;                                     \
+            case ICON_EXIT: draw_exit((st)->direction < 0, 1); break;                                    \
+            case ICON_LANE_CHANGE: draw_exit((st)->direction < 0, 0); break;                             \
+            case ICON_ROUNDABOUT_EXIT: draw_roundabout_departure((st)->driving_side); break;             \
+            case ICON_ROUNDABOUT:                                                                        \
+                draw_roundabout((float)(st)->exit_angle, (st)->driving_side, (st)->junction_angles,      \
+                                (st)->junction_angle_count, (st)->bap_geometry);                         \
+                break;                                                                                   \
+            case ICON_ARRIVED: draw_arrived((st)->direction); break;                                     \
+            default: break;                                                                              \
+            }                                                                                            \
+    } while (0)
 
     /* Render current maneuver masks into FBO 0 (+ composite if not combined) */
     render_select_road_fbo(0);
@@ -2519,11 +2503,9 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         {
             maneuver_exit_t cur_end = route_path_get_end_pose(&g_route_path);
             maneuver_exit_t cur_exit = scene_supplied(s) ? cur_end : maneuver_get_exit(s);
-            compute_combined_transform_from_poses(cur_end, cur_exit,
-                                                  maneuver_exit_road_reach(s),
-                                                  route_path_get_start_pose(&next_path),
-                                                  maneuver_entry_road_reach(next_state),
-                                                  &tx, &ty, &cos_r, &sin_r, &rot);
+            compute_combined_transform_from_poses(
+                cur_end, cur_exit, maneuver_exit_road_reach(s), route_path_get_start_pose(&next_path),
+                maneuver_entry_road_reach(next_state), &tx, &ty, &cos_r, &sin_r, &rot);
         }
         g_last_combined_rot = rot;
 
@@ -2558,13 +2540,10 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
 
         /* Part B: spatial crossfade midpoint -- halfway between road zones */
         {
-            float cur_zone_end = ROUTE_EXTEND + g_slug_override
-                               + maneuver_exit_road_reach(s);
-            float next_zone_start = g_route_path.total_length - ROUTE_EXTEND
-                                  - next_road_len
-                                  - maneuver_entry_road_reach(next_state);
-            if (next_zone_start < cur_zone_end)
-                next_zone_start = cur_zone_end;
+            float cur_zone_end = ROUTE_EXTEND + g_slug_override + maneuver_exit_road_reach(s);
+            float next_zone_start =
+                g_route_path.total_length - ROUTE_EXTEND - next_road_len - maneuver_entry_road_reach(next_state);
+            if (next_zone_start < cur_zone_end) next_zone_start = cur_zone_end;
             g_xfade_mid_dist = 0.5f * (cur_zone_end + next_zone_start);
         }
 
@@ -2585,8 +2564,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             if (start_tail > current_total) start_tail = current_total;
             if (end_tail < 0.0f) end_tail = 0.0f;
             if (end_head < 0.0f) end_head = 0.0f;
-            if (end_head > g_route_path.total_length)
-                end_head = g_route_path.total_length;
+            if (end_head > g_route_path.total_length) end_head = g_route_path.total_length;
 
             g_combined_window_active = 1;
             g_combined_start_tail_dist = start_tail;
@@ -2598,10 +2576,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             g_next_cam_rot = rot;
             g_next_cam_follow_dist = current_total + ROUTE_EXTEND;
             g_next_cam_intro_end_dist = start_head + 0.30f * g_slug_override;
-            if (g_next_cam_intro_end_dist < start_head)
-                g_next_cam_intro_end_dist = start_head;
-            if (g_next_cam_intro_end_dist > g_next_cam_follow_dist)
-                g_next_cam_intro_end_dist = g_next_cam_follow_dist;
+            if (g_next_cam_intro_end_dist < start_head) g_next_cam_intro_end_dist = start_head;
+            if (g_next_cam_intro_end_dist > g_next_cam_follow_dist) g_next_cam_intro_end_dist = g_next_cam_follow_dist;
             g_next_cam_release_end_dist = end_head;
 
             start_mid = 0.5f * (start_tail + start_head);
@@ -2609,8 +2585,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             transition_len = end_mid - start_mid;
             if (transition_len < 0.01f) transition_len = 0.01f;
 
-            if (g_slug_override > 0.01f)
-                g_anim_target = g_anim_start + transition_len / g_slug_override;
+            if (g_slug_override > 0.01f) g_anim_target = g_anim_start + transition_len / g_slug_override;
         }
 
         compute_slide_params();
@@ -2643,7 +2618,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             /* Pass 2: draw next maneuver masks into FBO 1, composite fading in. */
             render_select_road_fbo(1);
             g_masks_only_mode = 1;
-            if(scene_supplied(next_state))draw_supplied_scene(next_state,tx,ty,cos_r,sin_r);
+            if (scene_supplied(next_state))
+                draw_supplied_scene(next_state, tx, ty, cos_r, sin_r);
             else {
                 render_push_mask_transform(tx, ty, cos_r, sin_r);
                 DISPATCH_DRAW(next_state);
@@ -2668,21 +2644,18 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
             }
             if (next_state->icon == ICON_ARRIVED) {
                 render_set_global_alpha(ba * pp);
-                render_sprite_flag(g_combined_flag_x, g_combined_flag_y, ARRIVE_FLAG_SZ,
-                                   (int)g_flag_frame);
+                render_sprite_flag(g_combined_flag_x, g_combined_flag_y, ARRIVE_FLAG_SZ, (int)g_flag_frame);
             }
             render_set_global_alpha(ba);
         }
 
-        if (!g_combined_window_active)
-            route_extrude_body();
+        if (!g_combined_window_active) route_extrude_body();
         route_draw_with_fade();
     }
 
-    #undef DISPATCH_DRAW
+#undef DISPATCH_DRAW
 
-    if (g_route_debug)
-        rpath_draw_debug(&g_route_path, g_t_tail, g_t_head);
+    if (g_route_debug) rpath_draw_debug(&g_route_path, g_t_tail, g_t_head);
 }
 
 void maneuver_commit_pushed_state(const maneuver_state_t *state) {
@@ -2727,16 +2700,16 @@ void maneuver_commit_pushed_state(const maneuver_state_t *state) {
 
 const char *maneuver_icon_name(int icon) {
     switch (icon) {
-        case ICON_NONE:        return "NONE";
-        case ICON_APPROACH:    return "APPROACH";
-        case ICON_TURN:        return "TURN";
-        case ICON_UTURN:       return "UTURN";
-        case ICON_MERGE:       return "MERGE";
-        case ICON_EXIT: return "EXIT";
-        case ICON_LANE_CHANGE: return "LANE_CHANGE";
-        case ICON_ROUNDABOUT_EXIT: return "ROUNDABOUT_EXIT";
-        case ICON_ROUNDABOUT:  return "ROUNDABOUT";
-        case ICON_ARRIVED:     return "ARRIVED";
-        default:               return "UNKNOWN";
+    case ICON_NONE: return "NONE";
+    case ICON_APPROACH: return "APPROACH";
+    case ICON_TURN: return "TURN";
+    case ICON_UTURN: return "UTURN";
+    case ICON_MERGE: return "MERGE";
+    case ICON_EXIT: return "EXIT";
+    case ICON_LANE_CHANGE: return "LANE_CHANGE";
+    case ICON_ROUNDABOUT_EXIT: return "ROUNDABOUT_EXIT";
+    case ICON_ROUNDABOUT: return "ROUNDABOUT";
+    case ICON_ARRIVED: return "ARRIVED";
+    default: return "UNKNOWN";
     }
 }

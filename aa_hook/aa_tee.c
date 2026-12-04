@@ -55,10 +55,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TEE_AU_MAX        (2u * 1024u * 1024u)   /* one AU */
-#define TEE_CACHE_BYTES   (8u * 1024u * 1024u)   /* ~8 s at the phone's 1080p rate */
-#define TEE_CACHE_AUS     512u
-#define TEE_CODEC_MAX     4096u
+#define TEE_AU_MAX      (2u * 1024u * 1024u)   /* one AU */
+#define TEE_CACHE_BYTES (8u * 1024u * 1024u)   /* ~8 s at the phone's 1080p rate */
+#define TEE_CACHE_AUS   512u
+#define TEE_CODEC_MAX   4096u
 
 struct au {
     struct au *next;
@@ -90,15 +90,13 @@ static int stream_lost;              /* an AU was dropped mid-stream: nothing mo
  * clock on a condition variable of the other would all be in the past (a busy loop in gal). */
 static clockid_t tee_clock = CLOCK_REALTIME;
 
-static uint64_t tee_mono_ms(void)
-{
+static uint64_t tee_mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)(t.tv_nsec / 1000000L);
 }
 
-int aa_tee_keyframe_wanted(void)
-{
+int aa_tee_keyframe_wanted(void) {
     int w;
     pthread_mutex_lock(&lock);
     w = keyframe_wanted;
@@ -107,15 +105,13 @@ int aa_tee_keyframe_wanted(void)
 }
 
 /* The client got a key frame, or is gone: nothing is wanted any more. */
-static void keyframe_done(void)
-{
+static void keyframe_done(void) {
     pthread_mutex_lock(&lock);
     keyframe_wanted = 0;
     pthread_mutex_unlock(&lock);
 }
 
-unsigned aa_nal_types(const void *data, size_t size)
-{
+unsigned aa_nal_types(const void *data, size_t size) {
     const unsigned char *p = data;
     size_t i;
     unsigned types = 0;
@@ -126,8 +122,7 @@ unsigned aa_nal_types(const void *data, size_t size)
 }
 
 /* caller holds lock */
-static void drop_oldest_locked(void)
-{
+static void drop_oldest_locked(void) {
     struct au *a = head;
     if (!a) return;
     head = a->next;
@@ -138,32 +133,35 @@ static void drop_oldest_locked(void)
 }
 
 /* caller holds lock */
-static void clear_locked(void)
-{
+static void clear_locked(void) {
     while (head) drop_oldest_locked();
 }
 
-void aa_tee_codec(const void *data, size_t size)
-{
+void aa_tee_codec(const void *data, size_t size) {
     unsigned types;
     if (!data || !size) return;
     types = aa_nal_types(data, size);
     pthread_mutex_lock(&lock);
     /* Codec messages normally carry SPS and PPS together. Keep split messages too,
      * starting over when a new SPS announces a new configuration. */
-    if (types & (1u << 7)) { codec_size = 0; codec_types = 0; need_idr = 1; }
+    if (types & (1u << 7)) {
+        codec_size = 0;
+        codec_types = 0;
+        need_idr = 1;
+    }
     if (size <= sizeof(codec) - codec_size) {
         memcpy(codec + codec_size, data, size);
         codec_size += size;
         codec_types |= types;
     } else {
-        codec_size = 0; codec_types = 0; need_idr = 1;
+        codec_size = 0;
+        codec_types = 0;
+        need_idr = 1;
     }
     pthread_mutex_unlock(&lock);
 }
 
-void aa_tee_frame(const void *data, size_t size)
-{
+void aa_tee_frame(const void *data, size_t size) {
     struct au *a;
     unsigned types;
     size_t extra;
@@ -175,11 +173,22 @@ void aa_tee_frame(const void *data, size_t size)
     pthread_mutex_lock(&lock);
     if (!key && need_idr) goto out;
     /* A keyframe is only decodable with its SPS (7) and PPS (8). */
-    if (key && ((types | codec_types) & 0x180u) != 0x180u) { lost = "key frame without SPS/PPS"; goto drop; }
+    if (key && ((types | codec_types) & 0x180u) != 0x180u) {
+        lost = "key frame without SPS/PPS";
+        goto drop;
+    }
     extra = key && !(types & 0x180u) ? codec_size : 0;
-    if (size > TEE_AU_MAX - extra) { drops++; lost = "picture over 2 MB"; goto drop; }
+    if (size > TEE_AU_MAX - extra) {
+        drops++;
+        lost = "picture over 2 MB";
+        goto drop;
+    }
     a = malloc(sizeof(*a) + extra + size);
-    if (!a) { drops++; lost = "out of memory"; goto drop; }
+    if (!a) {
+        drops++;
+        lost = "out of memory";
+        goto drop;
+    }
     if (extra) memcpy(a->data, codec, extra);
     memcpy(a->data + extra, data, size);
     a->size = extra + size;
@@ -188,12 +197,14 @@ void aa_tee_frame(const void *data, size_t size)
     a->next = NULL;
     /* A keyframe starts a new self-contained group: older AUs are no longer needed. */
     if (key) clear_locked();
-    if (tail) tail->next = a; else head = a;
+    if (tail)
+        tail->next = a;
+    else
+        head = a;
     tail = a;
     cache_bytes += a->size;
     cache_aus++;
-    while (head != tail && (cache_bytes > TEE_CACHE_BYTES || cache_aus > TEE_CACHE_AUS))
-        drop_oldest_locked();
+    while (head != tail && (cache_bytes > TEE_CACHE_BYTES || cache_aus > TEE_CACHE_AUS)) drop_oldest_locked();
     need_idr = 0;
     if (key) stream_lost = 0;
     pthread_cond_broadcast(&more);
@@ -202,8 +213,10 @@ drop:
     /* Mid-stream (a group was running): every later AU is dropped until the phone's next
      * key frame. The writer asks for one for a client that has caught up (writer()). At
      * stream start nothing was shown yet, and the phone's first key frame is on its way. */
-    if (need_idr) lost = NULL;
-    else stream_lost = 1;
+    if (need_idr)
+        lost = NULL;
+    else
+        stream_lost = 1;
     need_idr = 1;
     pthread_cond_broadcast(&more);
 out:
@@ -211,8 +224,7 @@ out:
     if (lost) aa_log("tee.drop %s mid-stream: waiting for the phone's next key frame", lost);
 }
 
-void aa_tee_reset(const char *reason)
-{
+void aa_tee_reset(const char *reason) {
     pthread_mutex_lock(&lock);
     clear_locked();
     codec_size = 0;
@@ -227,8 +239,7 @@ void aa_tee_reset(const char *reason)
 
 /* ---- writer thread ---- */
 
-static int send_all(int fd, const unsigned char *p, size_t n)
-{
+static int send_all(int fd, const unsigned char *p, size_t n) {
     while (n) {
         ssize_t w = send(fd, p, n, 0);
         if (w < 0 && errno == EINTR) continue;
@@ -243,9 +254,7 @@ static int send_all(int fd, const unsigned char *p, size_t n)
  * *buf. Returns its size, 0 when there is nothing yet; *keyless is set when the client
  * needs a key frame and the list holds none, *key when the AU returned is one. caller
  * holds lock. */
-static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap, int *keyless,
-                             int *key)
-{
+static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap, int *keyless, int *key) {
     struct au *a = head;
     if (!a) return 0;
     if (*cursor == 0 || *cursor + 1 < a->seq) {
@@ -271,9 +280,8 @@ static size_t next_au_locked(uint64_t *cursor, unsigned char **buf, size_t *cap,
     return a->size;
 }
 
-static int accept_client(int lfd)
-{
-    struct timeval tv = { 2, 0 };
+static int accept_client(int lfd) {
+    struct timeval tv = {2, 0};
     int fd = accept(lfd, NULL, NULL);
     if (fd < 0) return -1;
     /* A stuck consumer must not hold the writer forever: give up the client instead. */
@@ -289,8 +297,7 @@ struct kf_wait {
     int had_none;
 };
 
-static void kf_wait_served(struct kf_wait *w, uint64_t seq)
-{
+static void kf_wait_served(struct kf_wait *w, uint64_t seq) {
     unsigned long long ms;
     if (!w->since) return;
     ms = (unsigned long long)(tee_mono_ms() - w->since);
@@ -306,8 +313,7 @@ static void kf_wait_served(struct kf_wait *w, uint64_t seq)
 
 /* The client goes before its key frame came: say how long it had waited for the phone. Its
  * request goes with it; the next client raises its own if it has to wait. */
-static void kf_wait_dropped(struct kf_wait *w)
-{
+static void kf_wait_dropped(struct kf_wait *w) {
     if (w->since && w->had_none)
         aa_log("tee.client gone after waiting %llu ms for the phone's next key frame",
                (unsigned long long)(tee_mono_ms() - w->since));
@@ -316,11 +322,10 @@ static void kf_wait_dropped(struct kf_wait *w)
     keyframe_done();
 }
 
-static void *writer(void *arg)
-{
+static void *writer(void *arg) {
     int lfd = (int)(intptr_t)arg, cfd = -1;
     uint64_t cursor = 0, client_epoch = 0;
-    struct kf_wait kw = { 0, 0, 0 };
+    struct kf_wait kw = {0, 0, 0};
     unsigned char *buf = NULL;
     size_t cap = 0;
     sigset_t pipe_sig;
@@ -350,7 +355,10 @@ static void *writer(void *arg)
         if (select(lfd + 1, &rd, NULL, NULL, &tv) > 0 && FD_ISSET(lfd, &rd)) {
             int nfd = accept_client(lfd);
             if (nfd >= 0) {
-                if (cfd >= 0) { close(cfd); kf_wait_dropped(&kw); }
+                if (cfd >= 0) {
+                    close(cfd);
+                    kf_wait_dropped(&kw);
+                }
                 cfd = nfd;
                 cursor = 0;
                 pthread_mutex_lock(&lock);
@@ -371,11 +379,10 @@ static void *writer(void *arg)
             unsigned char in[16];
             ssize_t r = -1;
             fd_set crd;
-            struct timeval now0 = { 0, 0 };
+            struct timeval now0 = {0, 0};
             FD_ZERO(&crd);
             FD_SET(cfd, &crd);
-            if (select(cfd + 1, &crd, NULL, NULL, &now0) > 0 && FD_ISSET(cfd, &crd))
-                r = recv(cfd, in, sizeof(in), 0);
+            if (select(cfd + 1, &crd, NULL, NULL, &now0) > 0 && FD_ISSET(cfd, &crd)) r = recv(cfd, in, sizeof(in), 0);
             if (r == 0) {
                 close(cfd);
                 cfd = -1;
@@ -416,7 +423,10 @@ static void *writer(void *arg)
         if (!n) {
             clock_gettime(tee_clock, &until);
             until.tv_nsec += 100000000L;
-            if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+            if (until.tv_nsec >= 1000000000L) {
+                until.tv_sec++;
+                until.tv_nsec -= 1000000000L;
+            }
             pthread_cond_timedwait(&more, &lock, &until);
             pthread_mutex_unlock(&lock);
             continue;
@@ -436,8 +446,7 @@ static void *writer(void *arg)
     return NULL;
 }
 
-int aa_tee_start(int port)
-{
+int aa_tee_start(int port) {
     struct sockaddr_in sa;
     pthread_t t;
     int one = 1, fd;

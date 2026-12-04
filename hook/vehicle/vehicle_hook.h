@@ -22,23 +22,23 @@
 
 extern const hook_module_def_t vehicle_module_def;
 
-#define VEH_ENGINE_GASOLINE     0
-#define VEH_ENGINE_DIESEL       1
-#define VEH_ENGINE_ELECTRIC     2
-#define VEH_ENGINE_CNG          3
+#define VEH_ENGINE_GASOLINE 0
+#define VEH_ENGINE_DIESEL   1
+#define VEH_ENGINE_ELECTRIC 2
+#define VEH_ENGINE_CNG      3
 
 /* CMD_VEHICLE valid bits and gear values. */
-#define VEH_VALID_SPEED         0x01
-#define VEH_VALID_GEAR          0x02
-#define VEH_VALID_RANGE         0x04
-#define VEH_VALID_TEMP          0x08
-#define VEH_VALID_WARNING       0x10
-#define VEH_GEAR_UNKNOWN        0
-#define VEH_GEAR_DRIVE          1
-#define VEH_GEAR_REVERSE        2
-#define VEH_GEAR_NEUTRAL        3
-#define VEH_GEAR_PARK           4
-#define VEH_CMD_LEN             14
+#define VEH_VALID_SPEED   0x01
+#define VEH_VALID_GEAR    0x02
+#define VEH_VALID_RANGE   0x04
+#define VEH_VALID_TEMP    0x08
+#define VEH_VALID_WARNING 0x10
+#define VEH_GEAR_UNKNOWN  0
+#define VEH_GEAR_DRIVE    1
+#define VEH_GEAR_REVERSE  2
+#define VEH_GEAR_NEUTRAL  3
+#define VEH_GEAR_PARK     4
+#define VEH_CMD_LEN       14
 
 typedef struct {
     uint8_t valid;
@@ -52,9 +52,9 @@ typedef struct {
 bool veh_parse_cmd(const uint8_t* p, size_t len, veh_cmd_t* out);
 
 /* StartVehicleStatusUpdates params -> mask of what the phone wants. */
-#define VEH_WANT_RANGE          0x01    /* param 3 */
-#define VEH_WANT_TEMP           0x02    /* param 4 */
-#define VEH_WANT_WARNING        0x04    /* param 6 */
+#define VEH_WANT_RANGE   0x01    /* param 3 */
+#define VEH_WANT_TEMP    0x02    /* param 4 */
+#define VEH_WANT_WARNING 0x04    /* param 6 */
 uint8_t veh_parse_start_status(const uint8_t* payload, size_t len);
 
 /* VehicleStatusUpdate 0xA101 body with the wanted, valid fields; 0 when there is none. */
@@ -72,7 +72,7 @@ typedef struct {
     uint8_t gear;
 } veh_sample_t;
 
-#define VEH_PASCD_MAX_SAMPLES   10
+#define VEH_PASCD_MAX_SAMPLES 10
 
 /* One NUL-terminated $PASCD sentence with its checksum; returns strlen, 0 on overflow. */
 size_t veh_format_pascd(char* out, size_t out_max, const veh_sample_t* s, size_t n);

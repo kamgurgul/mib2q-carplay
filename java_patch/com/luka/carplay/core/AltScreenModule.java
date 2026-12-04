@@ -37,7 +37,7 @@ public final class AltScreenModule implements Module {
 
     /* Must match altscreen_render's ALTR_LIVE_FILE default. Overridable for tests. */
     private static final String LIVE_FILE =
-        System.getProperty("carplay.altscreen.liveFile", "/tmp/altscreen_render.live");
+            System.getProperty("carplay.altscreen.liveFile", "/tmp/altscreen_render.live");
     private static final long POLL_MS = 250L;
     /* Renderer rewrites the file at least every 200 ms while a frame is on screen.
      * Older than this means the writer is gone even if the file was never unlinked. */
@@ -59,7 +59,9 @@ public final class AltScreenModule implements Module {
     private int generation;
     private boolean stopRequested;
 
-    public String name() { return "altscreen"; }
+    public String name() {
+        return "altscreen";
+    }
 
     public boolean start(FrameworkRef fw) {
         if (fw == null || !fw.isReady()) return false;
@@ -83,15 +85,23 @@ public final class AltScreenModule implements Module {
             }
         }
         if (previous != null) {
-            try { previous.join(1000); }
-            catch (InterruptedException e) { /* caller is the lifecycle thread */ }
+            try {
+                previous.join(1000);
+            } catch (InterruptedException e) {
+                /* caller is the lifecycle thread */
+            }
         }
         synchronized (this) {
             if (generation != gen || stopRequested) return true;
             if (worker != null && worker.isAlive()) return true;
-            Thread t = new Thread(new Runnable() {
-                public void run() { pollLoop(gen); }
-            }, "carplay-altscreen-poll");
+            Thread t =
+                    new Thread(
+                            new Runnable() {
+                                public void run() {
+                                    pollLoop(gen);
+                                }
+                            },
+                            "carplay-altscreen-poll");
             t.setDaemon(true);
             worker = t;
             t.start();
@@ -111,7 +121,7 @@ public final class AltScreenModule implements Module {
     }
 
     private void pollLoop(int gen) {
-        int miss = MISS_DEBOUNCE;     /* start assuming no video */
+        int miss = MISS_DEBOUNCE; /* start assuming no video */
         while (true) {
             synchronized (this) {
                 if (gen != generation) return;
@@ -130,20 +140,28 @@ public final class AltScreenModule implements Module {
                 ScreenModule.setAltScreenActive(false);
             }
 
-            try { Thread.sleep(POLL_MS); }
-            catch (InterruptedException e) { return; }
+            try {
+                Thread.sleep(POLL_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
         }
     }
 
     /* File exists, was rewritten recently, and its pid is still a live process. */
     private boolean videoLive() {
         try {
-            if (!liveFile.isFile()) { lastSeq = -1L; return false; }
+            if (!liveFile.isFile()) {
+                lastSeq = -1L;
+                return false;
+            }
             String text = read(liveFile);
             long seq = field(text, "seq=");
             if (seq >= 0L) {
-                if (seq != lastSeq) { lastSeq = seq; pollsSinceSeq = 0; }
-                else if (++pollsSinceSeq > STALE_POLLS) return false;
+                if (seq != lastSeq) {
+                    lastSeq = seq;
+                    pollsSinceSeq = 0;
+                } else if (++pollsSinceSeq > STALE_POLLS) return false;
             } else {
                 long modified = liveFile.lastModified();
                 long age = System.currentTimeMillis() - modified;
@@ -171,7 +189,11 @@ public final class AltScreenModule implements Module {
             return "";
         } finally {
             if (in != null) {
-                try { in.close(); } catch (Throwable t) { /* best-effort */ }
+                try {
+                    in.close();
+                } catch (Throwable t) {
+                    /* best-effort */
+                }
             }
         }
     }
@@ -188,7 +210,10 @@ public final class AltScreenModule implements Module {
             end++;
         }
         if (end == i) return -1L;
-        try { return Long.parseLong(s.substring(i, end)); }
-        catch (NumberFormatException e) { return -1L; }
+        try {
+            return Long.parseLong(s.substring(i, end));
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
     }
 }

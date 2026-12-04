@@ -16,23 +16,21 @@ final class SideStreets {
     private SideStreets() {}
 
     /* Exit angle bins used by tbt_renderer (from init tables) */
-    private static final float[] EXITS_FULL_17 = new float[]{
-        -180.0f, -157.5f, -135.0f, -112.5f, -90.0f, -67.5f, -45.0f, -22.5f,
-           0.0f,
-          22.5f,  45.0f,  67.5f,  90.0f, 112.5f, 135.0f, 157.5f, 180.0f
-    };
+    private static final float[] EXITS_FULL_17 =
+            new float[] {
+                -180.0f, -157.5f, -135.0f, -112.5f, -90.0f, -67.5f, -45.0f, -22.5f, 0.0f, 22.5f, 45.0f, 67.5f, 90.0f,
+                112.5f, 135.0f, 157.5f, 180.0f
+            };
 
     /* Same bins without +/-180 */
-    private static final float[] EXITS_15 = new float[]{
-        -157.5f, -135.0f, -112.5f, -90.0f, -67.5f, -45.0f, -22.5f,
-           0.0f,
-          22.5f,  45.0f,  67.5f,  90.0f, 112.5f, 135.0f, 157.5f
-    };
+    private static final float[] EXITS_15 =
+            new float[] {
+                -157.5f, -135.0f, -112.5f, -90.0f, -67.5f, -45.0f, -22.5f, 0.0f, 22.5f, 45.0f, 67.5f, 90.0f, 112.5f,
+                135.0f, 157.5f
+            };
 
     /* Intersection bins (7 entries) */
-    private static final float[] EXITS_7 = new float[]{
-        135.0f, 90.0f, 45.0f, 0.0f, -45.0f, -90.0f, -135.0f
-    };
+    private static final float[] EXITS_7 = new float[] {135.0f, 90.0f, 45.0f, 0.0f, -45.0f, -90.0f, -135.0f};
 
     /* Sentinel used by MHI3 when exit angle field is missing */
     private static final int EXIT_ANGLE_MISSING = 1000;
@@ -48,16 +46,18 @@ final class SideStreets {
     private static final int SIDE_FIXED_RIGHT = 64;
     private static final int SIDE_FIXED_ZERO = 0;
 
-    static byte[] calcSideStreetsBytes(int maneuverType, int junctionType, int drivingSide, int[] junctionAngles, int exitAngle) {
+    static byte[] calcSideStreetsBytes(
+            int maneuverType, int junctionType, int drivingSide, int[] junctionAngles, int exitAngle) {
         int[] dirs = calcSideStreetDirections(maneuverType, junctionType, drivingSide, junctionAngles, exitAngle);
         return toByteArray(dirs);
     }
 
     /**
-     * Returns direction codes (0..240 step 16) to be packed into sideStreets.
-     * If there is nothing to show, returns an empty array.
+     * Returns direction codes (0..240 step 16) to be packed into sideStreets. If there is nothing to show, returns an
+     * empty array.
      */
-    static int[] calcSideStreetDirections(int maneuverType, int junctionType, int drivingSide, int[] junctionAngles, int exitAngle) {
+    static int[] calcSideStreetDirections(
+            int maneuverType, int junctionType, int drivingSide, int[] junctionAngles, int exitAngle) {
         /*
          * Fixed sidestreet patterns (from MHI3 sub_2B9C90).
          */
@@ -67,13 +67,13 @@ final class SideStreets {
         }
         if (maneuverType == ManeuverMapper.MT_ENTER_ROUNDABOUT) {
             /* fixed 1-entry table depending on driving side */
-            return new int[]{(drivingSide == ManeuverMapper.DRIVING_SIDE_LEFT) ? SIDE_FIXED_LEFT : SIDE_FIXED_RIGHT};
+            return new int[] {(drivingSide == ManeuverMapper.DRIVING_SIDE_LEFT) ? SIDE_FIXED_LEFT : SIDE_FIXED_RIGHT};
         }
         if (maneuverType == ManeuverMapper.MT_OFF_RAMP
                 || maneuverType == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_LEFT
                 || maneuverType == ManeuverMapper.MT_HIGHWAY_OFF_RAMP_RIGHT) {
             /* OFF_RAMP / HWY_OFF_RAMP: fixed table containing 0 */
-            return new int[]{SIDE_FIXED_ZERO};
+            return new int[] {SIDE_FIXED_ZERO};
         }
 
         /*
@@ -246,11 +246,17 @@ final class SideStreets {
             a[n++] = e;
         }
 
-        int size() { return n; }
+        int size() {
+            return n;
+        }
 
-        Entry get(int i) { return a[i]; }
+        Entry get(int i) {
+            return a[i];
+        }
 
-        void set(int i, Entry e) { a[i] = e; }
+        void set(int i, Entry e) {
+            a[i] = e;
+        }
     }
 
     private static void appendEntries(EntryList out, int[] sidestreets, float[] exits) {
@@ -409,6 +415,7 @@ final class SideStreets {
     private static final class SplitAngles {
         final int[] below;
         final int[] above;
+
         SplitAngles(int[] below, int[] above) {
             this.below = (below != null) ? below : new int[0];
             this.above = (above != null) ? above : new int[0];
@@ -470,10 +477,22 @@ final class SideStreets {
      */
     private static boolean computesSidestreets(int maneuverType, int junctionType) {
         switch (maneuverType) {
-            case 11: case 16: case 19: case 51:
+            case 11:
+            case 16:
+            case 19:
+            case 51:
                 return true;
-            case 1: case 2: case 3: case 13: case 14:
-            case 20: case 21: case 47: case 48: case 49: case 50:
+            case 1:
+            case 2:
+            case 3:
+            case 13:
+            case 14:
+            case 20:
+            case 21:
+            case 47:
+            case 48:
+            case 49:
+            case 50:
                 return junctionType == 0;
             default:
                 return maneuverType >= 28 && maneuverType <= 46 && junctionType == 1;

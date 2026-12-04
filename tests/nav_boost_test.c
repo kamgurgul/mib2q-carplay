@@ -21,11 +21,15 @@
 
 int nav_boost_main(int argc, char **argv);
 
-#define MAXP 8
-#define MAXT 8
+#define MAXP    8
+#define MAXT    8
 #define FD_BASE 1000
 
-typedef struct { int tid; int prio; unsigned long long start; } fthread;
+typedef struct {
+    int tid;
+    int prio;
+    unsigned long long start;
+} fthread;
 typedef struct {
     int used, pid, parent;
     unsigned long long start;
@@ -37,41 +41,49 @@ typedef struct {
 static fproc P[MAXP];
 static int checks;
 
-static void check(int ok, const char *why)
-{
+static void check(int ok, const char *why) {
     checks++;
-    if (!ok) { fprintf(stderr, "FAIL: %s\n", why); exit(1); }
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", why);
+        exit(1);
+    }
 }
 
-static fproc *proc_at(int i) { return (i >= 0 && i < MAXP && P[i].used) ? &P[i] : NULL; }
+static fproc *proc_at(int i) {
+    return (i >= 0 && i < MAXP && P[i].used) ? &P[i] : NULL;
+}
 
-static fproc *add_proc(int slot, int pid, int parent, unsigned long long start, const char *name)
-{
+static fproc *add_proc(int slot, int pid, int parent, unsigned long long start, const char *name) {
     fproc *p = &P[slot];
     memset(p, 0, sizeof *p);
-    p->used = 1; p->pid = pid; p->parent = parent; p->start = start; p->name = name;
+    p->used = 1;
+    p->pid = pid;
+    p->parent = parent;
+    p->start = start;
+    p->name = name;
     return p;
 }
 
-static void add_thread(fproc *p, int tid, int prio, unsigned long long start)
-{
-    p->t[p->nt].tid = tid; p->t[p->nt].prio = prio; p->t[p->nt].start = start;
+static void add_thread(fproc *p, int tid, int prio, unsigned long long start) {
+    p->t[p->nt].tid = tid;
+    p->t[p->nt].prio = prio;
+    p->t[p->nt].start = start;
     p->nt++;
 }
 
-static int prio_of(int slot, int tid)
-{
+static int prio_of(int slot, int tid) {
     int i;
-    for (i = 0; i < P[slot].nt; i++) if (P[slot].t[i].tid == tid) return P[slot].t[i].prio;
+    for (i = 0; i < P[slot].nt; i++)
+        if (P[slot].t[i].tid == tid) return P[slot].t[i].prio;
     return -1;
 }
 
 /* ---- the QNX calls nav_boost makes ---- */
 
-int devctl(int fd, int dcmd, void *data, size_t nbytes, int *info)
-{
+int devctl(int fd, int dcmd, void *data, size_t nbytes, int *info) {
     fproc *p = proc_at(fd - FD_BASE);
-    (void)nbytes; (void)info;
+    (void)nbytes;
+    (void)info;
     if (p == NULL) return EBADF;
     if (dcmd == DCMD_PROC_MAPDEBUG_BASE) {
         char *path = ((procfs_debuginfo *)data)->path;
@@ -80,7 +92,9 @@ int devctl(int fd, int dcmd, void *data, size_t nbytes, int *info)
     }
     if (dcmd == DCMD_PROC_INFO) {
         procfs_info *pi = data;
-        pi->pid = p->pid; pi->parent = p->parent; pi->start_time = p->start;
+        pi->pid = p->pid;
+        pi->parent = p->parent;
+        pi->start_time = p->start;
         return EOK;
     }
     if (dcmd == DCMD_PROC_TIDSTATUS) {
@@ -90,33 +104,37 @@ int devctl(int fd, int dcmd, void *data, size_t nbytes, int *info)
         for (i = 0; i < p->nt; i++)
             if (p->t[i].tid >= st->tid && (best == NULL || p->t[i].tid < best->tid)) best = &p->t[i];
         if (best == NULL) return ESRCH;
-        st->pid = p->pid; st->tid = best->tid; st->start_time = best->start;
+        st->pid = p->pid;
+        st->tid = best->tid;
+        st->start_time = best->start;
         st->priority = st->real_priority = (uint8_t)best->prio;
         return EOK;
     }
     return ENOSYS;
 }
 
-int SchedSet(pid_t pid, int tid, int policy, const struct sched_param *param)
-{
+int SchedSet(pid_t pid, int tid, int policy, const struct sched_param *param) {
     int i, j;
     (void)policy;
     for (i = 0; i < MAXP; i++) {
         if (!P[i].used || P[i].pid != pid) continue;
         for (j = 0; j < P[i].nt; j++)
-            if (P[i].t[j].tid == tid) { P[i].t[j].prio = param->sched_priority; return 0; }
+            if (P[i].t[j].tid == tid) {
+                P[i].t[j].prio = param->sched_priority;
+                return 0;
+            }
     }
     errno = ESRCH;
     return -1;
 }
 
 int __real_open(const char *path, int flags, ...);
-int __wrap_open(const char *path, int flags, ...)
-{
+int __wrap_open(const char *path, int flags, ...) {
     int pid, i;
     char tail[8];
     if (sscanf(path, "/proc/%d/%7s", &pid, tail) == 2 && strcmp(tail, "as") == 0) {
-        for (i = 0; i < MAXP; i++) if (P[i].used && P[i].pid == pid) return FD_BASE + i;
+        for (i = 0; i < MAXP; i++)
+            if (P[i].used && P[i].pid == pid) return FD_BASE + i;
         errno = ENOENT;
         return -1;
     }
@@ -124,28 +142,35 @@ int __wrap_open(const char *path, int flags, ...)
 }
 
 int __real_close(int fd);
-int __wrap_close(int fd) { return fd >= FD_BASE ? 0 : __real_close(fd); }
+int __wrap_close(int fd) {
+    return fd >= FD_BASE ? 0 : __real_close(fd);
+}
 
 static struct dirent fake_ent;
 static int fake_dir_pos;
 static int fake_dir_token;
 DIR *__real_opendir(const char *name);
-DIR *__wrap_opendir(const char *name)
-{
+DIR *__wrap_opendir(const char *name) {
     if (strcmp(name, "/proc") != 0) return __real_opendir(name);
     fake_dir_pos = 0;
     return (DIR *)&fake_dir_token;
 }
 
 struct dirent *__real_readdir(DIR *d);
-struct dirent *__wrap_readdir(DIR *d)
-{
+struct dirent *__wrap_readdir(DIR *d) {
     if (d != (DIR *)&fake_dir_token) return __real_readdir(d);
-    if (fake_dir_pos == 0) { fake_dir_pos++; strcpy(fake_ent.d_name, "self"); return &fake_ent; }
+    if (fake_dir_pos == 0) {
+        fake_dir_pos++;
+        strcpy(fake_ent.d_name, "self");
+        return &fake_ent;
+    }
     while (fake_dir_pos - 1 < MAXP) {
         fproc *p = proc_at(fake_dir_pos - 1);
         fake_dir_pos++;
-        if (p) { snprintf(fake_ent.d_name, sizeof fake_ent.d_name, "%d", p->pid); return &fake_ent; }
+        if (p) {
+            snprintf(fake_ent.d_name, sizeof fake_ent.d_name, "%d", p->pid);
+            return &fake_ent;
+        }
     }
     return NULL;
 }
@@ -153,20 +178,23 @@ struct dirent *__wrap_readdir(DIR *d)
 /* 0: pass through; 1: no space at all; 2: only half of the record fits */
 static int fail_write;
 ssize_t __real_write(int fd, const void *buf, size_t n);
-ssize_t __wrap_write(int fd, const void *buf, size_t n)
-{
-    if (fail_write == 1) { errno = ENOSPC; return -1; }
+ssize_t __wrap_write(int fd, const void *buf, size_t n) {
+    if (fail_write == 1) {
+        errno = ENOSPC;
+        return -1;
+    }
     if (fail_write == 2) return __real_write(fd, buf, n / 2);
     return __real_write(fd, buf, n);
 }
 
 int __real_closedir(DIR *d);
-int __wrap_closedir(DIR *d) { return d == (DIR *)&fake_dir_token ? 0 : __real_closedir(d); }
+int __wrap_closedir(DIR *d) {
+    return d == (DIR *)&fake_dir_token ? 0 : __real_closedir(d);
+}
 
 /* ---- driver ---- */
 
-static int run(const char *a0, ...)
-{
+static int run(const char *a0, ...) {
     char *argv[16];
     int argc = 0;
     va_list ap;
@@ -195,8 +223,7 @@ static int run(const char *a0, ...)
     }
 }
 
-int main(void)
-{
+int main(void) {
     char state[] = "/tmp/nav_boost_test.XXXXXX";
     int fd = mkstemp(state);
     fproc *a, *b, *c;
@@ -206,7 +233,9 @@ int main(void)
 
     /* navStartup: t1 at 10, t2 already at 12 (stock), t3 at 15; an unrelated process at 10. */
     a = add_proc(0, 100, 1, 5000, "navStartup");
-    add_thread(a, 1, 10, 5001); add_thread(a, 2, 12, 5002); add_thread(a, 3, 15, 5003);
+    add_thread(a, 1, 10, 5001);
+    add_thread(a, 2, 12, 5002);
+    add_thread(a, 3, 15, 5003);
     c = add_proc(2, 300, 1, 7000, "io-pkt");
     add_thread(c, 1, 10, 7001);
 
@@ -218,7 +247,8 @@ int main(void)
      * whose threads start at 12 too; AppStartATF then adds a thread at 10. */
     add_thread(a, 4, 12, 5004);
     b = add_proc(1, 200, 100, 6000, "AppStartATF");
-    add_thread(b, 1, 12, 6001); add_thread(b, 2, 12, 6002);
+    add_thread(b, 1, 12, 6001);
+    add_thread(b, 2, 12, 6002);
     check(run("10", "12", state, "navStartup", "AppStartATF", NULL) == 0, "boost 2");
     add_thread(b, 3, 10, 6003);
     check(run("10", "12", state, "navStartup", "AppStartATF", NULL) == 0, "boost 3");
@@ -256,7 +286,11 @@ int main(void)
         check(run("10", "12", state, "navStartup", NULL) == 1, "write failure reported");
         check(prio_of(0, 1) == 10, "nothing raised without a record");
         f = fopen(state, "r");
-        if (f) { fseek(f, 0L, SEEK_END); size = ftell(f); fclose(f); }
+        if (f) {
+            fseek(f, 0L, SEEK_END);
+            size = ftell(f);
+            fclose(f);
+        }
         check(size == 0, "partial record cut back");
     }
     fail_write = 0;
@@ -269,7 +303,8 @@ int main(void)
     a = add_proc(0, 100, 1, 5000, "navStartup");
     add_thread(a, 1, 10, 5001);
     b = add_proc(1, 200, 100, 6000, "AppStartATF");
-    add_thread(b, 1, 12, 6001); add_thread(b, 2, 10, 6002);
+    add_thread(b, 1, 12, 6001);
+    add_thread(b, 2, 10, 6002);
     check(run("10", "12", state, "navStartup", "AppStartATF", NULL) == 0, "boost both present");
     check(prio_of(1, 2) == 12, "child's 10 raised");
     check(run("10", "12", state, "navStartup", "AppStartATF", NULL) == 0, "boost both present 2");
@@ -278,6 +313,7 @@ int main(void)
     check(prio_of(1, 2) == 10 && prio_of(0, 1) == 10, "raised threads restored");
 
     printf("nav_boost_test: raise/record order, restore of boosted, thread- and spawn-inherited "
-           "threads, stock 12 kept, pid reuse, write failure, %d checks PASS\n", checks);
+           "threads, stock 12 kept, pid reuse, write failure, %d checks PASS\n",
+           checks);
     return 0;
 }

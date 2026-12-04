@@ -13,37 +13,95 @@
 #include <assert.h>
 
 /* The other hook units, not under test. */
-int aa_tee_start(int port) { (void)port; return 0; }
-void aa_tee_codec(const void *data, size_t size) { (void)data; (void)size; }
-void aa_tee_frame(const void *data, size_t size) { (void)data; (void)size; }
-void aa_tee_reset(const char *reason) { (void)reason; }
-unsigned aa_nal_types(const void *data, size_t size) { (void)data; (void)size; return 0; }
-void aa_nav_translate(unsigned char channel, const void *shared) { (void)channel; (void)shared; }
-void aa_nav_set_channel(unsigned channel) { (void)channel; }
-int aa_dpi(void) { return AA_DPI_DEFAULT; }
-int aa_fps(void) { return 30; }
-void aa_uiconfig_sink(void *sink) { (void)sink; }
-void aa_uiconfig_media(void *media) { (void)media; }
-void aa_relayout_tick(void *sink) { (void)sink; }
-void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) { (void)sink; (void)set_focus; }
-void aa_focus_setup_done(void *sink) { (void)sink; }
-int aa_tee_keyframe_wanted(void) { return 0; }
+int aa_tee_start(int port) {
+    (void)port;
+    return 0;
+}
+void aa_tee_codec(const void *data, size_t size) {
+    (void)data;
+    (void)size;
+}
+void aa_tee_frame(const void *data, size_t size) {
+    (void)data;
+    (void)size;
+}
+void aa_tee_reset(const char *reason) {
+    (void)reason;
+}
+unsigned aa_nal_types(const void *data, size_t size) {
+    (void)data;
+    (void)size;
+    return 0;
+}
+void aa_nav_translate(unsigned char channel, const void *shared) {
+    (void)channel;
+    (void)shared;
+}
+void aa_nav_set_channel(unsigned channel) {
+    (void)channel;
+}
+int aa_dpi(void) {
+    return AA_DPI_DEFAULT;
+}
+int aa_fps(void) {
+    return 30;
+}
+void aa_uiconfig_sink(void *sink) {
+    (void)sink;
+}
+void aa_uiconfig_media(void *media) {
+    (void)media;
+}
+void aa_relayout_tick(void *sink) {
+    (void)sink;
+}
+void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
+    (void)sink;
+    (void)set_focus;
+}
+void aa_focus_setup_done(void *sink) {
+    (void)sink;
+}
+int aa_tee_keyframe_wanted(void) {
+    return 0;
+}
 
 static int yields;
 static const char *last_yield = "";
-int aa_hw_yield(const char *why) { yields++; last_yield = why; return AA_YIELD_NONE; }
+int aa_hw_yield(const char *why) {
+    yields++;
+    last_yield = why;
+    return AA_YIELD_NONE;
+}
 
 static int forwarded;
-static int fake_sink_int(void *s, int v) { (void)s; forwarded++; return v + 100; }
-static int fake_codec(void *s, void *d, unsigned n) { (void)s; (void)d; forwarded++; return (int)n + 200; }
-static int fake_shutdown(void *r) { (void)r; forwarded++; return 7; }
+static int fake_sink_int(void *s, int v) {
+    (void)s;
+    forwarded++;
+    return v + 100;
+}
+static int fake_codec(void *s, void *d, unsigned n) {
+    (void)s;
+    (void)d;
+    forwarded++;
+    return (int)n + 200;
+}
+static int fake_shutdown(void *r) {
+    (void)r;
+    forwarded++;
+    return 7;
+}
 
 static int acked;
-static int fake_ack(void *sink, int session, unsigned n) { (void)sink; (void)session; (void)n; return ++acked; }
+static int fake_ack(void *sink, int session, unsigned n) {
+    (void)sink;
+    (void)session;
+    (void)n;
+    return ++acked;
+}
 
 /* Point the resolved receiver symbols at the offsets of profile p from a fake load base. */
-static void load_receiver(const struct aa_profile *p, uintptr_t base)
-{
+static void load_receiver(const struct aa_profile *p, uintptr_t base) {
     real_register = (register_fn)(base + p->reg);
     sink_vtable = (void *)(base + p->sink_vt);
     base_vtable = (void *)(base + p->base_vt);
@@ -53,10 +111,11 @@ static void load_receiver(const struct aa_profile *p, uintptr_t base)
     ack_frames = (ack_fn)(base + p->ack);
 }
 
-static int exists(const char *path) { return access(path, F_OK) == 0; }
+static int exists(const char *path) {
+    return access(path, F_OK) == 0;
+}
 
-int main(void)
-{
+int main(void) {
     const struct aa_profile *p5152 = &profiles[1], *got;
     int pinned;
     unsigned char sink[0x50] = {0};

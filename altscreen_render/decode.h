@@ -44,7 +44,10 @@ void altr_yuv_matrix(int colorspace, int full_range, altr_yuv_matrix_t *m);
  * lines every 60 px (red 60, orange 120, yellow 180, green 240, cyan 300, blue 360,
  * magenta 420, white 480), grey verticals every 180 px, a grey border. Returns the count
  * (at most max). */
-typedef struct altr_rect { int x, y, w, h; uint32_t argb; } altr_rect_t;
+typedef struct altr_rect {
+    int x, y, w, h;
+    uint32_t argb;
+} altr_rect_t;
 #define ALTR_GRID_MAX_RECTS 24
 int altr_grid_rects(int width, int height, altr_rect_t *out, int max);
 
