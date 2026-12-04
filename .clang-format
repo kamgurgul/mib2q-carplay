@@ -1,0 +1,22 @@
+# C style for clang-format. scripts/format.sh pins the version (clang-format 23); editors
+# with clang-format 16 or newer read this file too. Of the variants measured against the
+# existing sources, this one changed the fewest lines.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+# Files differ (char *p / char* p): each keeps its own majority, new files get Right.
+DerivePointerAlignment: true
+PointerAlignment: Right
+# Include order matters for the QNX 6.5 headers; never re-sort.
+SortIncludes: Never
+# Comments are hand-wrapped and often hold aligned tables or byte layouts.
+ReflowComments: false
+AlignTrailingComments:
+  Kind: Leave
+AlignConsecutiveMacros: AcrossComments
+AlignEscapedNewlines: Left
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always

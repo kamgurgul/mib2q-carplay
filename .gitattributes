@@ -11,6 +11,7 @@
 *.map           text eol=lf
 Makefile        text eol=lf
 *.md            text eol=lf
+.clang-format*  text eol=lf
 
 # M.I.B. custom-script entry points (no extension implied here, but they are .sh).
 mods/install_MoreIncredibleBash/mod/*.sh      text eol=lf

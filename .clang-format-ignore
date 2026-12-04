@@ -1,0 +1,3 @@
+# Not ours: keep byte-identical to upstream (clang-format 18+ skips these).
+hook/coverart/stb_image.h
+toolchain/qnx65-abi/include/screen/screen.h

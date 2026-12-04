@@ -22,6 +22,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 - [Recovery: head unit stuck on the boot logo](#recovery-head-unit-stuck-on-the-boot-logo)
 - [Logs and diagnostics](#logs-and-diagnostics)
 - [Tests](#tests)
+- [Formatting](#formatting)
 - [Repository layout](#repository-layout)
 - [Credits](#credits)
 - [License](#license)
@@ -441,6 +442,28 @@ The Java suites need `stock/base.jar` and a host JDK 8 in `stock/jdk/` (or set `
 GitHub Actions runs `run_tests.sh` on every push and pull request
 ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)); the Java suites stay local
 because the stock HMI jar cannot be published.
+
+## Formatting
+
+C and Java have one formatter each, pinned and run in Docker by
+[`scripts/format.sh`](scripts/format.sh); CI runs its `--check`:
+
+| Files | Formatter | Settings |
+| --- | --- | --- |
+| C (`*.c`, `*.h`) | clang-format | [`.clang-format`](.clang-format): LLVM base, 4-space indent, 120 columns |
+| Java | google-java-format | AOSP style (4-space indent), 120 columns |
+
+```sh
+bash scripts/format.sh                 # format every tracked C and Java file
+bash scripts/format.sh --check         # change nothing, list what needs formatting (exit 1)
+bash scripts/format.sh java            # one language: c or java
+bash scripts/format.sh path/to/file.c  # only the given files
+```
+
+Not formatted: `java_patch/de/` (full replacements of stock classes, kept in the decompiled
+layout so `tests/audit_java_sources.py` diffs them cleanly against stock) and the vendored
+headers in [`.clang-format-ignore`](.clang-format-ignore). Editors read `.clang-format`
+directly (clang-format 16 or newer).
 
 ## Repository layout
 

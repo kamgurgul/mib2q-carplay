@@ -22,8 +22,9 @@
 #define CMD_PERSPECTIVE  0x04    /* Perspective: payload[0] = 0 (off) / 1 (on) */
 #define CMD_DEBUG        0x05    /* Toggle debug overlay */
 #define CMD_PROGRESS     0x06    /* Arrow progress: payload[0]=remaining level(0-16), [1]=mode, [2]=phase */
-#define CMD_CLEAR        0x07    /* Blank the popup (CarPlay/route off) — drop maneuver+progress,
-                                  * render fully transparent.  Keeps the link; renderer stays alive. */
+/* Blank the popup (CarPlay/route off) — drop maneuver+progress, render fully transparent.
+ * Keeps the link; renderer stays alive. On one line, as scripts/check_local_protocols.py reads it. */
+#define CMD_CLEAR        0x07
 #define CMD_VISIBLE_AREA 0x08   /* payload: x,y,w,h as four BE u16; source pixels, top-left origin */
 
 /* Renderer -> Java events (high bit set to distinguish from commands) */
