@@ -224,7 +224,7 @@ First car pass 2026-11-29 as v1181 (dongle log `applogs-2026-11-29_20-13-40`, he
 `pwr phone PowerUpdate level=60 state=0`; iOS sends level and charging state in separate
 updates. On the head unit `iPhone battery 60% charging=0` and in Java
 `iPhone battery 59% -> VC level 59`. Not covered yet: a phone Wi-Fi reconnect (replay path) and
-a long drive.
+a long drive. The release image v1180 itself was then car-tested as well (reported 2026-12-03).
 
 ### Main-screen SETUP window (stock, every image)
 
@@ -503,6 +503,11 @@ of frames, `nal_ok=1 bad=0`):
 
 ## Build history
 
+The `fw/hw301_v*.tar` paths below were committed up to `640d74c` (2026-12-03) and are read from
+there now (`git show 640d74c:dongle/hw301/fw/hw301_v1178.tar > hw301_v1178.tar`). From 1.6 on,
+CI builds the newest image for each release and attaches it as a release asset
+(`scripts/build_hw301_release.sh`).
+
 | code | what | status |
 |---|---|---|
 | 1126-1131 | early shims: AddScreenDisplay hook, probe, CF tracer, diag, mirror (gate-NOP) | obsolete |
@@ -528,7 +533,7 @@ of frames, `nal_ok=1 bad=0`):
 | 1177 | **same version as v1176**, also contains enabled logging (`build_dual.sh optA`, `v1177-20261104084350`) | `fw/hw301_v1177.tar` |
 | **1178** | v1176 + the car's latest `updateViewArea` as `initialViewArea`/`adjacentViewAreas` in a reconnecting phone's `/info` (issue #68; source `9f9983d`, `build_dual.sh release`, `v1178-20261124092549`, SHA-256 `79e3c36d45a47cfbc105a3e52aaff260047e89e3aad89549846a8e7fc0c1b8f0`). `test_hw301.sh` passed; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. Car test passed (reported 2026-11-25, no logs saved) | `fw/hw301_v1178.tar` |
 | 1179 | **same version as v1178**, also contains enabled logging (`build_dual.sh optA`, `v1179-20261124092559`, SHA-256 `28ee00a657172716526d7ac6cd102be0c44c54f2bdedda3f7555adc7aa752885`; 42 imports resolve) | `fw/hw301_v1179.tar` |
-| **1180** | v1178 + battery bridge (iAP2 power 0xAE00-0xAE02, battery level and charging state only; `build_dual.sh release`, `v1180-20261129185611`, SHA-256 `83879a7f572d67453b86d9766a23182b000cf0f82b1d6e09f9c816c46f13507c`). `test_hw301.sh` passed, also with ASan/UBSan; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. First car pass 2026-11-29 as v1181 | **newest image**, `fw/hw301_v1180.tar` |
+| **1180** | v1178 + battery bridge (iAP2 power 0xAE00-0xAE02, battery level and charging state only; `build_dual.sh release`, `v1180-20261129185611`, SHA-256 `83879a7f572d67453b86d9766a23182b000cf0f82b1d6e09f9c816c46f13507c`). `test_hw301.sh` passed, also with ASan/UBSan; 41 non-weak imports resolve, v129 ABI hashes match; OTA dry run 4,147,712 bytes, 127 chunks. First car pass 2026-11-29 as v1181; v1180 car-tested (reported 2026-12-03) | **newest image**: car-tested build `fw/hw301_v1180.tar`; releases from 1.6 attach their own build |
 | 1181 | **same version as v1180**, also contains enabled logging (`build_dual.sh optA`, `v1181-20261129185623`, SHA-256 `6246497626456b7c3c2368ed1b9aa47b07f6073f6c096ef6f8943687a5980df7`; 42 imports resolve) | `fw/hw301_v1181.tar` |
 
 ## Open items

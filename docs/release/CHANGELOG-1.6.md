@@ -63,6 +63,17 @@ tests but have not been driven yet.
   session start. To go back to the phone map, long-press again. Deleting the file also works, but only from the next car
   start, because the choice is read once when the MMI starts.
 
+- **HW301 dongle images are release assets, no longer in the repository.** Every published
+  release now carries the newest image, built by CI from that release's source:
+  `hw301_v1180.tar` (the image to flash), `hw301_v1181.tar` (the same version with logging) and
+  `hw301_SHA256SUMS.txt`. Download them from the release page instead of
+  `dongle/hw301/fw/` in a checkout; the flashing steps are otherwise unchanged
+  ([HW301 dongle](../deploy/hw301-dongle.md)). A rebuild changes only the `clbuild.txt` marker:
+  rebuilt from the same source, v1180 and v1181 matched the car-tested images file for file apart
+  from that marker. Earlier images (v1160 to v1179) are in git history
+  ([list](../../dongle/hw301/README.md#earlier-images)). The stock v1.26 / v1.29 images and the
+  FEL restore image stay in `dongle/hw301/fw/`.
+
 ## Fixed
 
 - **TV (DTV) dropped frames after one phone session until the next reboot** (issue
@@ -109,9 +120,8 @@ tests but have not been driven yet.
   `initialViewArea` and `adjacentViewAreas` from the car's latest `updateViewArea`, which the
   dongle already keeps for replay. An index outside the display keeps the car's own view, and
   an adjacency that is not a list of other views is dropped. Dongle log: `/info
-  initialViewArea=N from the car's last updateViewArea`. This part is in the new dongle image
-  `dongle/hw301/fw/hw301_v1178.tar` (marker `v1178-20261124092549`);
-  `dongle/hw301/fw/hw301_v1179.tar` (marker `v1179-20261124092559`) is the same version
+  initialViewArea=N from the car's last updateViewArea`. This part is in dongle image v1178
+  (car-tested build `v1178-20261124092549`); v1179 (`v1179-20261124092559`) is the same version
   with logging. Otherwise identical to v1176, which stays available. Car-tested (reported
   2026-11-25). The archived v1167 image builds its own `/info` and is unchanged.
   The other half of #68, the roller not zooming Yandex, is the app: iOS accepts our `changeMapZoomLevel`
@@ -182,11 +192,13 @@ tests but have not been driven yet.
   again when it reconnects), and its PowerUpdate goes to the car with those two values only.
   If the iPhone rejects the Identify, the dongle drops the battery and keeps route guidance.
   First car pass 2026-11-29 as v1181 (SD logs 010/011 and the dongle log): the iPhone accepted
-  the Identify and its battery reached the cockpit (`iPhone battery 59% -> VC level 59`). Nothing changes
-  on the head unit, which already reads PowerUpdate. New dongle image
-  `dongle/hw301/fw/hw301_v1180.tar` (marker `v1180-20261129185611`), now the newest HW301
-  image; `dongle/hw301/fw/hw301_v1181.tar` (marker `v1181-20261129185623`) is the same version
-  with logging. Otherwise identical to v1178, which stays available. Off switch: `/mnt/UDISK/cluster_battery.off` on the dongle.
+  the Identify and its battery reached the cockpit (`iPhone battery 59% -> VC level 59`). The
+  release image v1180 itself is car-tested too (reported 2026-12-03). Nothing changes
+  on the head unit, which already reads PowerUpdate. New dongle image v1180
+  (`hw301_v1180.tar`, attached to this release), now the newest HW301 image; `hw301_v1181.tar`
+  is the same version with logging. The car-tested builds were `v1180-20261129185611` and
+  `v1181-20261129185623`; the release's own builds differ only in that marker. Otherwise
+  identical to v1178, which stays available. Off switch: `/mnt/UDISK/cluster_battery.off` on the dongle.
 
 - **Android Auto cluster key frame on demand: no second stream restart 10 s after the first**
   (issue [#79](https://github.com/kamgurgul/mib2q-carplay/issues/79), car log 001). This is the

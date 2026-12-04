@@ -38,8 +38,9 @@ main-screen behaviour and adds the phone's cluster map on the Virtual Cockpit:
 - the iPhone's battery level and charging state reach the cockpit's phone tab (new in v1180).
   The stock dongle never passed them on.
 
-v1180 passed a first car test on 2026-11-29 (as v1181, the same image with logging): the
-iPhone sent its battery and the cockpit showed it. If an iPhone refuses the battery, v1180
+v1180 is car-tested (reported 2026-12-03). Its first car pass on 2026-11-29 ran as v1181,
+the same image with logging: the iPhone sent its battery and the cockpit showed it. If an
+iPhone refuses the battery, v1180
 switches it off and keeps everything else. The previous image **v1178** passed its car test
 (reported 2026-11-25): everything above except the last point. v1176 is the image before that, without the view fix for a reconnecting
 phone.
@@ -71,18 +72,16 @@ cluster map kept running.
 - A computer with Python 3 and a checkout of this repository.
 - A USB charger or power bank to power the dongle on the bench.
 
+The custom images are attached to each [release](https://github.com/kamgurgul/mib2q-carplay/releases/latest)
+(from 1.6 on); they are not in the repository. Download them next to the checkout, e.g. to
+`~/Downloads`, and check them with `sha256sum -c hw301_SHA256SUMS.txt` (macOS:
+`shasum -a 256 -c hw301_SHA256SUMS.txt`). The stock images come with the checkout.
+
 | File | What it is |
 | --- | --- |
-| `dongle/hw301/fw/hw301_v1180.tar` | **the custom image you flash** (marker `v1180-20261129185611`) |
-| `dongle/hw301/fw/hw301_v1181.tar` | the same version as v1180, but it also contains enabled logging. Flash it only to collect logs for a bug report (`--version 1181`, marker `v1181-20261129185623`) |
-| `dongle/hw301/fw/hw301_v1178.tar` | the previous custom image (marker `v1178-20261124092549`), car-tested, without the battery |
-| `dongle/hw301/fw/hw301_v1179.tar` | the same version as v1178 with enabled logging (`--version 1179`, marker `v1179-20261124092559`) |
-| `dongle/hw301/fw/hw301_v1176.tar` | the previous custom image (marker `v1176-20261104084344`), without the view fix for a reconnecting phone |
-| `dongle/hw301/fw/hw301_v1177.tar` | the same version as v1176 with enabled logging (`--version 1177`, marker `v1177-20261104084350`) |
-| `dongle/hw301/fw/hw301_v1172.tar` | the previous custom image (marker `v1172-20261027093548`), no route guidance |
-| `dongle/hw301/fw/hw301_v1167.tar` | the previous custom image (marker `v1167-20261025192423`), URLs and SafeAreas built in |
-| `dongle/hw301/fw/hw301_v1162.tar` | an older custom image (marker `v1162-20261020152434`), no Sport-skin layout |
-| `dongle/hw301/fw/hw301_v1160.tar` | the same version as v1162 with enabled logging (`--version 1160`, marker `v1160-20261021065350`) |
+| `hw301_v1180.tar` (release asset) | **the custom image you flash** |
+| `hw301_v1181.tar` (release asset) | the same version as v1180, but it also contains enabled logging. Flash it only to collect logs for a bug report (`--version 1181`) |
+| `hw301_SHA256SUMS.txt` (release asset) | SHA-256 of both images |
 | `dongle/hw301/fw/hw301_v129.tar` | official stock v1.29, the rollback image |
 | `dongle/hw301/fw/hw301_v126.tar` | official stock v1.26 |
 | `dongle/hw301/fw/rollback/restore-app-v129-at-0x7e0000.bin` | FEL recovery image (see below) |
@@ -103,27 +102,35 @@ cluster map kept running.
 4. Check the image without writing anything:
 
    ```bash
-   python3 dongle/hw301/work/tools/flash_local.py dongle/hw301/fw/hw301_v1180.tar --version 1180 --dry-run
+   python3 dongle/hw301/work/tools/flash_local.py ~/Downloads/hw301_v1180.tar --version 1180 --dry-run
    ```
 
    The dry run prints the tar size and `127` chunks, and says it is not sending.
 5. Flash it:
 
    ```bash
-   python3 dongle/hw301/work/tools/flash_local.py dongle/hw301/fw/hw301_v1180.tar --version 1180
+   python3 dongle/hw301/work/tools/flash_local.py ~/Downloads/hw301_v1180.tar --version 1180
    ```
 
    Wait until both the upload bar and the flash percent finish.
-6. Optional check: `curl http://192.168.5.1/clbuild.txt` prints `v1180-20261129185611`.
+6. Optional check: `curl http://192.168.5.1/clbuild.txt` prints `v1180-` and the date and time
+   the image was built.
 7. Unplug the dongle and plug it back into the charger once. Then install it in the car.
 8. Connect the phone through the dongle. The Virtual Cockpit shows the phone's map. A long
    press of the left steering-wheel roller switches between that map and the Audi map. A short
    press still toggles the route-info line.
 
-To go back to v1178, v1176, v1172 or v1167 use the same steps with `hw301_v1178.tar` / `--version 1178`,
-`hw301_v1176.tar` / `--version 1176`, `hw301_v1172.tar` / `--version 1172` or `hw301_v1167.tar` /
-`--version 1167`; `clbuild.txt` then prints `v1178-20261124092549`, `v1176-20261104084344`,
-`v1172-20261027093548` or `v1167-20261025192423`. Design and
+To go back to v1178, v1176, v1172 or v1167, take the image from git history (release 1.4 also
+has v1176 attached) and use the same steps with its own code:
+
+```bash
+git show 640d74c:dongle/hw301/fw/hw301_v1178.tar > ~/Downloads/hw301_v1178.tar
+python3 dongle/hw301/work/tools/flash_local.py ~/Downloads/hw301_v1178.tar --version 1178
+```
+
+`clbuild.txt` then prints `v1178-20261124092549`, `v1176-20261104084344`,
+`v1172-20261027093548` or `v1167-20261025192423`. All earlier images are listed in
+[dongle/hw301/README.md](../../dongle/hw301/README.md#earlier-images). Design and
 protocol details of v1172, v1176, v1178 and v1180:
 [HW301 findings](../../dongle/hw301/FINDINGS.md#current-source-v1172-native-proxy-candidate).
 
@@ -155,7 +162,8 @@ The full procedure covers entering FEL, backing up the flash first, writing
 | CarPlay does not start at all after the flash | Flash stock v1.29 (above) and report it with the dongle logs. |
 | Dongle dead after a flash (no LED, no Wi-Fi) | [FEL recovery](#recovery-when-the-dongle-no-longer-starts). |
 
-Dongle logs: flash v1173 (logging) for the drive, then on bench power run `python3 dongle/hw301/work/tools/getlogs.py --out dongle/hw301/work/logs`
+Dongle logs: flash `hw301_v1181.tar` (the release image with logging, `--version 1181`) for
+the drive, then on bench power run `python3 dongle/hw301/work/tools/getlogs.py --out dongle/hw301/work/logs`
 and attach `dmesg.log`. The script does not upload anything to the vendor.
 
 How the image works is described in [dongle/hw301/FINDINGS.md](../../dongle/hw301/FINDINGS.md).

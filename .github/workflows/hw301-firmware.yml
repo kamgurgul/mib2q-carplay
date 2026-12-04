@@ -1,0 +1,64 @@
+name: HW301 firmware
+
+# Every published release carries the newest HW301 dongle images, built from the release's own
+# source: hw301_v<code>.tar (the image users flash), the same version with logging, and
+# hw301_SHA256SUMS.txt. The images are not committed (dongle/.gitignore).
+#
+# Run it by hand to re-attach the images to a release (tag set), or to build them as a workflow
+# artifact only (tag empty, e.g. before a car test).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the images to (empty: build a workflow artifact only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # gh release upload
+
+concurrency:
+  group: hw301-firmware-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.ref }}
+
+      # clang as cc, as in tests.yml (Ubuntu's gcc defaults to _FORTIFY_SOURCE).
+      # squashfs-tools: build.sh unpacks the stock v129 app.img and repacks the image.
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang squashfs-tools
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$(command -v clang)" "$RUNNER_TEMP/bin/cc"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: HW301 bridge tests
+        run: sh scripts/test_hw301.sh
+
+      - name: Build images
+        run: bash scripts/build_hw301_release.sh "$RUNNER_TEMP/hw301"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hw301-firmware
+          path: ${{ runner.temp }}/hw301/
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/hw301/* --clobber -R "$GITHUB_REPOSITORY"

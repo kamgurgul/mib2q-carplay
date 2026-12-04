@@ -96,3 +96,5 @@ if command -v sha256sum >/dev/null 2>&1; then SHA="sha256sum"; else SHA="shasum 
 (cd "$PROJECT_DIR/release" && rm -f "$NAME.zip" && zip -qr "$NAME.zip" "$NAME")
 echo "Release: $OUT"
 echo "Zip:     $PROJECT_DIR/release/$NAME.zip ($(du -h "$PROJECT_DIR/release/$NAME.zip" | cut -f1))"
+echo "HW301:   not in the zip; publishing the release runs .github/workflows/hw301-firmware.yml,"
+echo "         which builds the newest dongle images and attaches them to it"
