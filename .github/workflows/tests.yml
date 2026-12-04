@@ -13,6 +13,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format:
+    # C and Java must match scripts/format.sh (pinned clang-format and google-java-format,
+    # run in Docker). Fix locally with: bash scripts/format.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check formatting
+        run: bash scripts/format.sh --check
+
   host:
     # C + shell suites (scripts/run_tests.sh). The Java suites need the proprietary stock
     # HMI jar (stock/base.jar), which cannot be published, so they stay local.

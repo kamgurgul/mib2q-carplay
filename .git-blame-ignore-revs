@@ -1,0 +1,5 @@
+# Formatting-only commits. GitHub's blame view skips them; for local `git blame` run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format C and Java with scripts/format.sh
+59116fb7644f6b044532a009d4e183ea81b0e2ae
