@@ -105,8 +105,12 @@ public final class ScreenModule implements Module {
      * own terminal 1, keep it until the hand-back.
      */
     public static boolean admitStockContext(int ctx) {
-        if (ctx >= 0 && ctx < CTX_CLUSTER) stockCtxRequest = ctx;
-        return !ownsClusterTerminal();
+        synchronized (LOCK) {
+            if (ctx >= 0 && ctx < CTX_CLUSTER) stockCtxRequest = ctx;
+            if (!ownsClusterTerminal()) return true;
+            if (ctx >= 0 && ctx < CTX_CLUSTER) stockCtxBlocked = true;
+            return false;
+        }
     }
 
     /**
@@ -114,8 +118,12 @@ public final class ScreenModule implements Module {
      * apply it now; false = we own terminal 1 (our contexts run at 30).
      */
     public static boolean admitStockRate(int fps) {
-        if (fps >= 0) stockRateRequest = fps;
-        return !ownsClusterTerminal();
+        synchronized (LOCK) {
+            if (fps >= 0) stockRateRequest = fps;
+            if (!ownsClusterTerminal()) return true;
+            if (fps >= 0) stockRateBlocked = true;
+            return false;
+        }
     }
 
     static boolean isPlatformSupported(FrameworkRef fw) {
@@ -141,6 +149,9 @@ public final class ScreenModule implements Module {
     /* Last terminal-1 context / update rate a stock controller asked for, -1 = none this boot. */
     private static volatile int stockCtxRequest = -1;
     private static volatile int stockRateRequest = -1;
+    /* True when a stock write was actually blocked while ownsTerminal was set (guarded by LOCK). */
+    private static boolean stockCtxBlocked = false;
+    private static boolean stockRateBlocked = false;
     private static volatile boolean connected = false;
     private static volatile boolean navActive = false;
     /* A phone route owns BAP route guidance (published together with navActive). */
@@ -464,6 +475,8 @@ public final class ScreenModule implements Module {
                 dm = d;
                 currentCtx = CTX_STOCK_CLUSTER;
                 ownsTerminal = false;
+                stockCtxBlocked = false;
+                stockRateBlocked = false;
             }
             connected = true;
             navActive = false;
@@ -529,6 +542,7 @@ public final class ScreenModule implements Module {
             int target;
             IDisplayManager d;
             boolean reconcileOnly = false;
+            boolean releaseOnly = false;
             synchronized (LOCK) {
                 while (dm == null) {
                     try {
@@ -538,18 +552,30 @@ public final class ScreenModule implements Module {
                     }
                 }
                 if (desiredCtx == currentCtx) {
-                    try {
-                        if (isOurCarPlayContext(desiredCtx)) LOCK.wait(CONTEXT_RECONCILE_MS);
-                        else LOCK.wait();
-                    } catch (InterruptedException e) {
-                        /* persistent worker */
+                    if (desiredCtx == CTX_STOCK_CLUSTER && ownsTerminal) {
+                        /* A transient 80/81/82 claimed ownership and returned to stock before the
+                         * worker ever switched terminal 1 away from stock. Release ownership and
+                         * replay only stock requests actually blocked during that window. */
+                        releaseOnly = true;
+                    } else {
+                        try {
+                            if (isOurCarPlayContext(desiredCtx)) LOCK.wait(CONTEXT_RECONCILE_MS);
+                            else LOCK.wait();
+                        } catch (InterruptedException e) {
+                            /* persistent worker */
+                        }
+                        if (dm == null || desiredCtx != currentCtx) continue;
+                        if (desiredCtx == CTX_STOCK_CLUSTER && ownsTerminal) continue;
+                        if (!isOurCarPlayContext(desiredCtx)) continue;
+                        reconcileOnly = true;
                     }
-                    if (dm == null || desiredCtx != currentCtx) continue;
-                    if (!isOurCarPlayContext(desiredCtx)) continue;
-                    reconcileOnly = true;
                 }
                 target = desiredCtx;
                 d = dm;
+            }
+            if (releaseOnly) {
+                releaseUnappliedOwnership(d);
+                continue;
             }
             if (reconcileOnly) {
                 int actual;
@@ -615,6 +641,47 @@ public final class ScreenModule implements Module {
     }
 
     /**
+     * Release ownsTerminal after a transient 80/81/82 desiredCtx reverted to stock before the worker ever wrote
+     * terminal 1. Replays only stock writes actually blocked during that window, without forcing setUpdateRate(10) when
+     * we never changed the rate.
+     */
+    private void releaseUnappliedOwnership(IDisplayManager d) {
+        try {
+            while (true) {
+                int replayCtx = -1;
+                int replayFps = -1;
+                synchronized (LOCK) {
+                    if (dm != d || isOurCarPlayContext(desiredCtx)) return;
+                    if (!stockCtxBlocked && !stockRateBlocked) {
+                        ownsTerminal = false;
+                        return;
+                    }
+                    if (stockCtxBlocked) {
+                        replayCtx = stockCtxRequest;
+                        stockCtxBlocked = false;
+                    }
+                    if (stockRateBlocked) {
+                        replayFps = stockRateRequest;
+                        stockRateBlocked = false;
+                    }
+                }
+                if (replayCtx >= 0) d.switchContext(replayCtx, TERMINAL_CLUSTER, null);
+                if (replayFps >= 0) d.setUpdateRate(TERMINAL_CLUSTER, replayFps);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "transient ownership release failed: " + t);
+            synchronized (LOCK) {
+                if (dm == d && !isOurCarPlayContext(desiredCtx)) currentCtx = -1;
+            }
+            try {
+                Thread.sleep(BOUNCE_SLEEP_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
      * Perform ONE context switch (bounce + settle + select). Only this thread ever writes the DM, so there is no
      * cross-worker race; the loop re-runs if desiredCtx changed during the settle. Note: a stop()/start() landing in
      * the tiny window between the post-sleep recheck and the switchContext write can still cause ONE transient physical
@@ -656,15 +723,26 @@ public final class ScreenModule implements Module {
                 /* Hand terminal 1 back to stock (issue #75): the context and rate stock last
                  * asked for, not ctx 74 at our 30 fps, which kept the cluster encoder at 30 fps
                  * on the shared video core until the next reboot. Stop before the switch as
-                 * before, and never leave terminal 1 parked at 0 fps (a frozen cockpit map). */
-                handBack(d);
-                boolean changed;
-                synchronized (LOCK) {
-                    if (!isOurCarPlayContext(desiredCtx)) ownsTerminal = false;
-                    changed = !ownsTerminal && (handedCtx != stockContext() || handedFps != stockRate());
+                 * before, and never leave terminal 1 parked at 0 fps (a frozen cockpit map).
+                 * Keep ownsTerminal held until handBack matches the latest stock request, so no
+                 * blocked stock write can be lost or race with a second handBack(). */
+                while (true) {
+                    synchronized (LOCK) {
+                        stockCtxBlocked = false;
+                        stockRateBlocked = false;
+                    }
+                    handBack(d);
+                    synchronized (LOCK) {
+                        if (dm != d || isOurCarPlayContext(desiredCtx)) break;
+                        if (!stockCtxBlocked
+                                && !stockRateBlocked
+                                && handedCtx == stockContext()
+                                && handedFps == stockRate()) {
+                            ownsTerminal = false;
+                            break;
+                        }
+                    }
                 }
-                /* Asked for while we were writing (blocked, recorded): apply it now. */
-                if (changed) handBack(d);
                 clusterActive = false;
             }
             synchronized (LOCK) {

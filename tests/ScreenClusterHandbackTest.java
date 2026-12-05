@@ -29,6 +29,7 @@ public final class ScreenClusterHandbackTest {
 
     static final List<String> writes = new ArrayList<String>();
     static volatile int physical = 74;
+    static volatile Runnable onHandbackSwitch;
 
     static IDisplayManager recorder() {
         return (IDisplayManager)
@@ -42,6 +43,11 @@ public final class ScreenClusterHandbackTest {
                                 synchronized (writes) {
                                     writes.add("ctx " + a[0]);
                                     writes.notifyAll();
+                                }
+                                Runnable hook = onHandbackSwitch;
+                                if (hook != null && (Integer) a[0] == ScreenModule.CTX_STOCK_CLUSTER) {
+                                    onHandbackSwitch = null;
+                                    hook.run();
                                 }
                             } else if (n.equals("setUpdateRate") && (Integer) a[0] == ScreenModule.TERMINAL_CLUSTER) {
                                 synchronized (writes) {
@@ -81,6 +87,18 @@ public final class ScreenClusterHandbackTest {
         Field f = ScreenModule.class.getDeclaredField(name);
         f.setAccessible(true);
         f.set(null, value);
+    }
+
+    static Object getStaticField(String name) throws Exception {
+        Field f = ScreenModule.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(null);
+    }
+
+    static void waitUnowned(String why) throws Exception {
+        long deadline = System.currentTimeMillis() + 3000L;
+        while (ScreenModule.ownsClusterTerminal() && System.currentTimeMillis() < deadline) Thread.sleep(20L);
+        check(!ScreenModule.ownsClusterTerminal(), why);
     }
 
     /** Waits until the worker has written exactly `expected` (in order), then takes them. */
@@ -153,8 +171,58 @@ public final class ScreenClusterHandbackTest {
         expect("hand-back at disconnect", "fps 0", "ctx 74", "fps 10");
         check(!ScreenModule.ownsClusterTerminal(), "terminal 1 still owned after disconnect");
 
+        /* Transient 81 -> 74 before the worker ever switches away from stock: ownership must be
+         * released without touching terminal 1 (no forced 10 fps write). */
+        Object lock = getStaticField("LOCK");
+        check(screen.start(fw), "screen start (transient)");
+        synchronized (lock) {
+            ScreenModule.setAltScreenActive(true);
+            check(ScreenModule.ownsClusterTerminal(), "transient 81 did not claim ownership");
+            ScreenModule.setAltScreenActive(false);
+        }
+        waitUnowned("transient 81 -> 74 leaked ownsTerminal");
+        expect("transient 81 -> 74 with no blocked stock call wrote terminal 1");
+
+        /* Transient 81 -> 74 with a stock context blocked during that window: replay ONLY that stock
+         * context (still no forced setUpdateRate). */
+        synchronized (lock) {
+            ScreenModule.setAltScreenActive(true);
+            check(!ScreenModule.admitStockContext(72), "stock ctx 72 not blocked during transient ownership");
+            ScreenModule.setAltScreenActive(false);
+        }
+        expect("transient 81 -> 74 replayed blocked stock ctx only", "ctx 72");
+        waitUnowned("transient 81 -> 74 with blocked ctx leaked ownsTerminal");
+        screen.stop();
+        expect("stop after transient ownership wrote terminal 1");
+
+        /* Stock writes arriving while handBack() is in flight stay blocked (ownsTerminal still
+         * held) and are applied before ownership is released. */
+        staticField("stockCtxRequest", Integer.valueOf(-1));
+        staticField("stockRateRequest", Integer.valueOf(-1));
+        check(screen.start(fw), "screen start (mid-handback)");
+        ScreenModule.setAltScreenActive(true);
+        expect("take-over before mid-handback test", "ctx 72", "ctx 81", "fps 30");
+        final boolean[] midBlocked = new boolean[2];
+        onHandbackSwitch =
+                () -> {
+                    midBlocked[0] = !ScreenModule.admitStockContext(76);
+                    midBlocked[1] = !ScreenModule.admitStockRate(1);
+                };
+        screen.stop();
+        expect(
+                "mid-handback stock writes replayed before release",
+                "fps 0",
+                "ctx 74",
+                "fps 10",
+                "fps 0",
+                "ctx 76",
+                "fps 1");
+        check(midBlocked[0] && midBlocked[1], "mid-handback stock writes were not held under ownsTerminal");
+        waitUnowned("terminal 1 still owned after mid-handback replay");
+
         System.out.println(
                 "ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "
-                        + "30 fps, stock's context/rate restored, 10 fps fallback PASS");
+                        + "30 fps, stock's context/rate restored, 10 fps fallback, transient release, "
+                        + "mid-handback replay PASS");
     }
 }
