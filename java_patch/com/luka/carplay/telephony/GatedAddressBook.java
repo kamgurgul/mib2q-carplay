@@ -24,6 +24,7 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
     private static final int DOWNLOAD_STATE_NO_PHONE_BOOK_AVAILABLE = 0;
 
     private static GatedAddressBook instance;
+    private static boolean carPlayDesired;
 
     private final CombiBAPServiceAddressBook real;
     private boolean gated;
@@ -36,6 +37,7 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
         synchronized (GatedAddressBook.class) {
             instance = this;
         }
+        syncGated();
     }
 
     /** Wraps once: a second registration must not stack wrappers. */
@@ -48,9 +50,18 @@ public class GatedAddressBook implements CombiBAPServiceAddressBook {
     static void setCarPlay(boolean on) {
         GatedAddressBook g;
         synchronized (GatedAddressBook.class) {
+            carPlayDesired = on;
             g = instance;
         }
-        if (g != null) g.setGated(on);
+        if (g != null) g.syncGated();
+    }
+
+    private synchronized void syncGated() {
+        boolean on;
+        synchronized (GatedAddressBook.class) {
+            on = carPlayDesired;
+        }
+        setGated(on);
     }
 
     private synchronized void setGated(boolean on) {

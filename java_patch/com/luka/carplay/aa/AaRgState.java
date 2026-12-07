@@ -70,6 +70,8 @@ public final class AaRgState {
     private String pendingKey;
     /* lanes of the current step ("" = none) and the lane event id */
     private AaLaneFeed.Lanes lanes = AaLaneFeed.NONE;
+    private String lastLaneSeq = "";
+    private String staleLaneSeq = "";
     private int laneEvent;
     private AaTripFeed.Trip trip;
     private long tripAfterMs;
@@ -129,7 +131,24 @@ public final class AaRgState {
      * changed. Does not touch lastAction (the turn/distance log reads it).
      */
     public synchronized boolean onLanes(AaLaneFeed.Lanes l) {
-        AaLaneFeed.Lanes n = l == null || !routeActive ? AaLaneFeed.NONE : l;
+        if (!routeActive) {
+            if (l != null && l.seq.length() > 0) staleLaneSeq = l.seq;
+            if (AaLaneFeed.NONE.key.equals(lanes.key)) return false;
+            lanes = AaLaneFeed.NONE;
+            return true;
+        }
+        AaLaneFeed.Lanes n;
+        if (l == null || l.count <= 0) {
+            n = AaLaneFeed.NONE;
+        } else if (l.seq.length() > 0 && l.seq.equals(staleLaneSeq)) {
+            n = AaLaneFeed.NONE;
+        } else {
+            n = l;
+            if (l.seq.length() > 0) {
+                staleLaneSeq = "";
+                lastLaneSeq = l.seq;
+            }
+        }
         if (n.key.equals(lanes.key)) return false;
         lanes = n;
         if (n.count > 0) laneEvent++;
@@ -143,6 +162,10 @@ public final class AaRgState {
      */
     public synchronized boolean onTrip(AaTripFeed.Trip sample, long systemMs, long utcMs) {
         if (!routeActive) return false;
+        if (systemMs < tripAfterMs) {
+            trip = null;
+            tripAfterMs = systemMs;
+        }
         if (sample != null) trip = sample;
         String name = "";
         int meters = -1, seconds = -1;
@@ -186,6 +209,17 @@ public final class AaRgState {
     }
 
     public synchronized boolean onTurn(String road, int turnSide, int event, int turnAngle, int turnNumber, int valid) {
+        return onTurn(road, turnSide, event, turnAngle, turnNumber, valid, false);
+    }
+
+    public synchronized boolean onTurn(
+            String road,
+            int turnSide,
+            int event,
+            int turnAngle,
+            int turnNumber,
+            int valid,
+            boolean defaultLeftHandTraffic) {
         if (valid == NO_GUIDANCE) return endRoute("Android Auto reports no active guidance (valid=2)");
         if (valid != VALID) {
             lastAction = "ignored turn valid=" + valid;
@@ -193,7 +227,10 @@ public final class AaRgState {
         }
         String rd = road == null ? "" : road;
         String k = key(event, turnSide, turnAngle, turnNumber, rd);
-        if (k.equals(curKey) && pending == null) {
+        if (k.equals(curKey)) {
+            pending = null;
+            pendingRoad = null;
+            pendingKey = null;
             lastAction = "same maneuver repeated";
             return false;
         }
@@ -201,7 +238,7 @@ public final class AaRgState {
             lastAction = "same held maneuver repeated";
             return false;
         }
-        AaManeuverMap.Result m = AaManeuverMap.map(event, turnSide, turnAngle, turnNumber);
+        AaManeuverMap.Result m = AaManeuverMap.map(event, turnSide, turnAngle, turnNumber, defaultLeftHandTraffic);
         if (m.soft && projected && !routeActive) {
             pending = null;
             pendingRoad = null;
@@ -277,6 +314,7 @@ public final class AaRgState {
     /** Guidance ended (valid=2, native focus, watchdog, session end). */
     public synchronized boolean endRoute(String why) {
         clearTrip();
+        if (lastLaneSeq.length() > 0) staleLaneSeq = lastLaneSeq;
         pending = null;
         pendingRoad = null;
         pendingKey = null;
@@ -294,6 +332,12 @@ public final class AaRgState {
         nEnds++;
         lastAction = "route end: " + why;
         return true;
+    }
+
+    /** Guidance ended with optional PROJECTED focus clear (e.g. inactivity watchdog). */
+    public synchronized boolean endRoute(String why, boolean clearProjected) {
+        if (clearProjected) projected = false;
+        return endRoute(why);
     }
 
     /** Phone session start/end: forget everything except the monotonic counters. */
@@ -407,7 +451,7 @@ public final class AaRgState {
         b.append("m0_type:n:").append(cur.type).append('\n');
         if (cur.anglePresent) b.append("m0_turn_angle:n:").append(cur.angle).append('\n');
         b.append("m0_junction_type:n:").append(cur.junctionType).append('\n');
-        b.append("m0_driving_side:n:").append(cur.drivingSide).append('\n');
+        if (cur.drivingSide >= 0) b.append("m0_driving_side:n:").append(cur.drivingSide).append('\n');
         if (stepM > 0) b.append("m0_distance:n:").append(stepM).append('\n');
         if (curRoad.length() > 0) b.append("m0_after_road:s:").append(clean(curRoad)).append('\n');
         appendLanes(b, lanes);

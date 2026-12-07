@@ -71,7 +71,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             ACT_DIAL = 6,
             ACT_MUTE_ON = 7,
             ACT_MUTE_OFF = 8,
-            ACT_RESET_MISSED = 9;
+            ACT_RESET_MISSED = 9,
+            ACT_DIAL_ADB = 10;
     /* hook/telephony CMD_TEL actions: MuteStatusUpdate, HoldStatusUpdate, AcceptCall, EndCall, SwapCalls,
      * InitiateCall by AddressBookID ([6][u8 service][id UTF-8]). */
     private static final int TEL_CMD_MUTE = 1,
@@ -166,9 +167,10 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     /* CarPlay recents/favorites from hook/telephony (iAP2 ListUpdate) and our mic mute. */
     private CombiBAPCallStackEntry[] recents = new CombiBAPCallStackEntry[0];
     private CombiBAPFavoriteNumberEntry[] favorites = new CombiBAPFavoriteNumberEntry[0];
-    /* Parallel to favorites: AddressBookID and Service, for favorites iOS sends without a number. */
+    /* Parallel to favorites: AddressBookID, Service, and whether entry had a dialable number. */
     private String[] favoriteIds = new String[0];
     private int[] favoriteServices = new int[0];
+    private boolean[] favoriteHasNumber = new boolean[0];
     private boolean muted;
 
     /* CarPlay calls: slot order follows DSICarplay's array.
@@ -179,8 +181,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private CallState[] calls = new CallState[0];
     private final java.util.HashSet ignoredCallKeys = new java.util.HashSet();
     private int hangupSeq;
-    private final String[] activeIds = new String[SLOTS];
-    private final long[] activeSince = new long[SLOTS];
+    private final java.util.HashMap activeSinceByKey = new java.util.HashMap();
 
     public GatedPhoneService(CombiBAPServicePhone r) {
         this.real = r;
@@ -251,6 +252,15 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         return g != null && g.handle(ACT_DIAL, number, name);
     }
 
+    /** A VC dial from a call-stack / address-book entry. */
+    static boolean onVcDialAdb(String number, String name) {
+        GatedPhoneService g;
+        synchronized (GatedPhoneService.class) {
+            g = instance;
+        }
+        return g != null && g.handle(ACT_DIAL_ADB, number, name);
+    }
+
     private synchronized boolean handle(int action, String number, String name) {
         if (!gated) return false;
         Commands c = commands;
@@ -265,8 +275,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                 /* iAP2 EndCall, action 0, no UUID: iOS ends the frontmost call,
                  * dialing included. Always OK, so the VC never stays on "Ending call";
                  * a 1 s watchdog drops an orphaned entry if no CallStateUpdate follows. */
-                if (liveCalls() > 0) {
-                    tel(TEL_CMD_END, false);
+                if (liveCalls() > 0 && tel(TEL_CMD_END, false)) {
                     scheduleHangupWatchdog();
                 }
                 result = RESULT_OK;
@@ -305,6 +314,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                 result = RESULT_OK;
                 break;
             case ACT_DIAL:
+            case ACT_DIAL_ADB:
                 {
                     String n = dialable(number);
                     if (c != null && n != null) {
@@ -327,7 +337,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                                         + (number == null ? 0 : number.length())
                                         + " chars)");
                     }
-                    real.dialNumberResult(result);
+                    if (action == ACT_DIAL_ADB) real.dialNumberFromAdbEntryResult(result);
+                    else real.dialNumberResult(result);
                     break;
                 }
             default:
@@ -368,8 +379,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
      */
     private boolean dialFavoriteContact(String name) {
         if (name == null || name.length() == 0) return false;
-        for (int i = 0; i < favorites.length && i < favoriteIds.length; i++) {
-            if (!name.equals(favorites[i].getName()) || favoriteIds[i].length() == 0) continue;
+        for (int i = 0; i < favorites.length && i < favoriteIds.length && i < favoriteHasNumber.length; i++) {
+            if (favoriteHasNumber[i] || !name.equals(favorites[i].getName()) || favoriteIds[i].length() == 0) continue;
             byte[] id;
             try {
                 id = favoriteIds[i].getBytes("UTF-8");
@@ -526,6 +537,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     private static boolean sameOrOrphanedCall(CallState candidate, CallState ref) {
         String d1 = normDigits(candidate.phoneNumber), d2 = normDigits(ref.phoneNumber);
         if (d1.length() > 0 && d1.equals(d2)) return true;
+        if (d1.length() > 0 && d2.length() > 0) return false;
         boolean id1Empty = str(candidate.uniqueCallID).length() == 0;
         boolean id2Empty = str(ref.uniqueCallID).length() == 0;
         if (id1Empty != id2Empty && candidate.direction == ref.direction) return true;
@@ -547,6 +559,11 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             else {
                 ignoredCallKeys.clear();
                 calls = new CallState[0];
+                activeSinceByKey.clear();
+                missedResetTs = 0L;
+                newestRecentTs = 0L;
+                missedCalls = 0;
+                missedNumbers = 0;
                 replayStock();
             } /* no stale call on the next session */
             return;
@@ -671,16 +688,19 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         CombiBAPFavoriteNumberEntry[] f = new CombiBAPFavoriteNumberEntry[fn];
         String[] fid = new String[fn];
         int[] fsvc = new int[fn];
+        boolean[] fhas = new boolean[fn];
         for (int i = 0; i < fn; i++) {
             String num = d.str("f." + i + ".a", ""), name = d.str("f." + i + ".b", "");
             f[i] = new CombiBAPFavoriteNumberEntry(i, isNumber(name) ? "" : name, num);
             fid[i] = d.str("f." + i + ".id", "");
             fsvc[i] = d.num("f." + i + ".svc", 0);
+            fhas[i] = dialable(num) != null;
         }
         recents = r;
         favorites = f;
         favoriteIds = fid;
         favoriteServices = fsvc;
+        favoriteHasNumber = fhas;
         Log.i(TAG, "CarPlay lists: recents=" + rn + " favorites=" + fn);
         if (gated) publishLists();
     }
@@ -923,6 +943,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         CombiBAPCallInfo[] infos = new CombiBAPCallInfo[SLOTS];
         CallStartTime[] durations = noDurations();
         long now = System.currentTimeMillis();
+        java.util.HashSet liveActiveKeys = new java.util.HashSet();
         int n = 0;
         for (int i = 0; i < calls.length && n < SLOTS; i++) {
             CallState c = calls[i];
@@ -934,18 +955,25 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             states[n].setCallOptionResumeCallEnabled(st == BAP_HELD);
             infos[n] = new CombiBAPCallInfo(name(c), str(c.phoneNumber), BAP_CALL_TYPE_VOICE, 0);
             if (st == BAP_ACTIVE || st == BAP_HELD) {
-                String id = str(c.uniqueCallID);
-                if (!id.equals(activeIds[n])) {
-                    activeIds[n] = id;
-                    activeSince[n] = now;
+                String key = callKey(c);
+                liveActiveKeys.add(key);
+                Long since = (Long) activeSinceByKey.get(key);
+                if (since == null) {
+                    since = new Long(now);
+                    activeSinceByKey.put(key, since);
                 }
-                durations[n] = elapsed(now - activeSince[n]);
-            } else {
-                activeIds[n] = null;
+                durations[n] = elapsed(now - since.longValue());
             }
             n++;
         }
-        for (int i = n; i < SLOTS; i++) activeIds[i] = null;
+        if (liveActiveKeys.isEmpty()) {
+            activeSinceByKey.clear();
+        } else if (!activeSinceByKey.isEmpty()) {
+            java.util.Iterator it = activeSinceByKey.keySet().iterator();
+            while (it.hasNext()) {
+                if (!liveActiveKeys.contains(it.next())) it.remove();
+            }
+        }
         real.updateCallStates(states, false);
         real.updateCallInfo(infos);
         real.updateCallDurations(durations);
@@ -980,7 +1008,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     }
 
     private static CallStartTime elapsed(long ms) {
-        int s = (int) (ms / 1000);
+        if (ms < 0L) ms = 0L;
+        int s = (int) (ms / 1000L);
         return new CallStartTime(s / 3600, (s / 60) % 60, s % 60);
     }
 

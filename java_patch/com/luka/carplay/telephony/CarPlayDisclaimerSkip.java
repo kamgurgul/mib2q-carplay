@@ -33,11 +33,13 @@ public final class CarPlayDisclaimerSkip {
     /** The CarPlay popup is about to be entered by {@code source}: go to CarPlay instead. */
     public static void press(IFrameworkAccess framework, String source) {
         long now = System.currentTimeMillis();
+        long prev;
         synchronized (CarPlayDisclaimerSkip.class) {
             if (now >= lastPress && now - lastPress < REPRESS_GUARD_MS) {
                 Log.i(TAG, "CarPlay popup skip already pressed " + (now - lastPress) + " ms ago (" + source + ")");
                 return;
             }
+            prev = lastPress;
             lastPress = now;
         }
         try {
@@ -45,6 +47,9 @@ public final class CarPlayDisclaimerSkip {
             m.setValue(m.getValue() == 0 ? 1 : 0);
             Log.i(TAG, "CarPlay popup skipped (" + source + ") -> Apple CarPlay");
         } catch (Throwable t) {
+            synchronized (CarPlayDisclaimerSkip.class) {
+                if (lastPress == now) lastPress = prev;
+            }
             Log.w(TAG, "CarPlay popup skip failed: " + t); /* stock popup stays */
         }
     }

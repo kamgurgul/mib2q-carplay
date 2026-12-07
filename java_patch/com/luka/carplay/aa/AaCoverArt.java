@@ -22,6 +22,7 @@
  */
 package com.luka.carplay.aa;
 
+import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.coverart.CoverArt;
 import com.luka.carplay.framework.Log;
 
@@ -43,12 +44,14 @@ public final class AaCoverArt {
     private static final int JPEG_MAX_SIDE = 1024;
 
     private static final Object LOCK = new Object();
+    /* Lock order: PUBLISH_LOCK -> LOCK (never LOCK -> PUBLISH_LOCK). */
+    private static final Object PUBLISH_LOCK = new Object();
     private static boolean session;
     private static int sessionGen;
     private static boolean hasRequest;
     private static String requestUrl;
     private static long requestSeq;
-    private static long currentCrc;
+    private static long currentCrc = -1L;
     private static int lastId;
     private static String currentFile, previousFile;
     private static Thread worker;
@@ -73,7 +76,7 @@ public final class AaCoverArt {
         synchronized (LOCK) {
             session = true;
             sessionGen++;
-            currentCrc = 0;
+            currentCrc = -1L;
             ensureWorkerLocked();
             LOCK.notifyAll();
         }
@@ -81,13 +84,16 @@ public final class AaCoverArt {
 
     /** Android Auto session end: drop the art and our files. */
     public static void sessionEnd() {
-        synchronized (LOCK) {
-            session = false;
-            sessionGen++;
-            hasRequest = false;
-            requestUrl = null;
-            currentCrc = 0;
-            LOCK.notifyAll();
+        synchronized (PUBLISH_LOCK) {
+            synchronized (LOCK) {
+                session = false;
+                sessionGen++;
+                hasRequest = false;
+                requestUrl = null;
+                currentCrc = -1L;
+                LOCK.notifyAll();
+            }
+            if (!CarPlayApp.isActive()) CoverArt.getInstance().clearLocal();
         }
     }
 
@@ -132,17 +138,35 @@ public final class AaCoverArt {
             }
         }
         if (cleanup) {
-            deleteFile(currentFile);
-            deleteFile(previousFile);
+            String dropCur, dropPrev;
             synchronized (LOCK) {
+                dropCur = currentFile;
+                dropPrev = previousFile;
                 currentFile = null;
                 previousFile = null;
+            }
+            deleteFile(dropCur);
+            deleteFile(dropPrev);
+            synchronized (PUBLISH_LOCK) {
+                boolean active;
+                synchronized (LOCK) {
+                    active = session;
+                }
+                if (!active && !CarPlayApp.isActive()) CoverArt.getInstance().clearLocal();
             }
             return;
         }
         if (url == null) {
             if (!waitQuiet(CLEAR_GRACE_MS, gen, seq)) return;
-            if (CoverArt.getInstance().clearLocal()) Log.i(TAG, "art cleared (phone reports none)");
+            boolean cleared = false;
+            synchronized (PUBLISH_LOCK) {
+                synchronized (LOCK) {
+                    if (gen != sessionGen || !session || seq != requestSeq) return;
+                    currentCrc = -1L;
+                }
+                if (!CarPlayApp.isActive()) cleared = CoverArt.getInstance().clearLocal();
+            }
+            if (cleared) Log.i(TAG, "art cleared (phone reports none)");
             return;
         }
         for (int attempt = 0; ; attempt++) {
@@ -231,8 +255,11 @@ public final class AaCoverArt {
             if (gen != sessionGen || !session || seq != requestSeq) return; /* superseded */
             if (crc == currentCrc) return; /* same picture */
             id = (int) (crc & 0x7FFFFFFFL);
-            if (id == lastId) id = (id + 1) & 0x7FFFFFFF; /* same art after a clear: refresh */
             if (id == 0) id = 1;
+            if (id == lastId) {
+                id = (id + 1) & 0x7FFFFFFF; /* same art after a clear: refresh */
+                if (id == 0) id = 1;
+            }
             lastId = id;
         }
         File dir = new File(DIR);
@@ -250,19 +277,35 @@ public final class AaCoverArt {
         }
 
         String drop;
-        synchronized (LOCK) {
-            if (gen != sessionGen || !session || seq != requestSeq) {
-                dst.delete();
-                return;
+        String curPath;
+        String prevPath;
+        boolean superseded = false;
+        synchronized (PUBLISH_LOCK) {
+            synchronized (LOCK) {
+                if (gen != sessionGen || !session || seq != requestSeq) {
+                    superseded = true;
+                    drop = null;
+                    curPath = null;
+                    prevPath = null;
+                } else {
+                    drop = previousFile;
+                    previousFile = currentFile;
+                    currentFile = dst.getPath();
+                    curPath = currentFile;
+                    prevPath = previousFile;
+                    currentCrc = crc;
+                }
             }
-            drop = previousFile;
-            previousFile = currentFile;
-            currentFile = dst.getPath();
-            currentCrc = crc;
+            if (!superseded) {
+                Log.i(TAG, url + " -> " + curPath + " (" + out.length + " bytes, id " + id + ")");
+                if (!CarPlayApp.isActive()) CoverArt.getInstance().publishLocal(curPath, id);
+            }
         }
-        if (drop != null && !drop.equals(currentFile) && !drop.equals(previousFile)) deleteFile(drop);
-        Log.i(TAG, url + " -> " + dst.getPath() + " (" + out.length + " bytes, id " + id + ")");
-        CoverArt.getInstance().publishLocal(dst.getPath(), id);
+        if (superseded) {
+            dst.delete();
+            return;
+        }
+        if (drop != null && !drop.equals(curPath) && !drop.equals(prevPath)) deleteFile(drop);
     }
 
     private static void deleteFile(String path) {

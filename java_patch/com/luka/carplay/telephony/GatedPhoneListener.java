@@ -39,7 +39,7 @@ public class GatedPhoneListener implements CombiBAPServicePhoneListener {
     }
 
     public void dialNumberFromAdbEntry(String s, String s1, CombiBAPCallStackEntry combibapcallstackentry) {
-        if (!GatedPhoneService.onVcDial(adbNumber(s, combibapcallstackentry), s1))
+        if (!GatedPhoneService.onVcDialAdb(adbNumber(s, combibapcallstackentry), s1))
             real.dialNumberFromAdbEntry(s, s1, combibapcallstackentry);
     }
 
