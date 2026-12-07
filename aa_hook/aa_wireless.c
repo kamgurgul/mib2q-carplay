@@ -103,7 +103,8 @@ struct usbd_urb {
 };
 
 struct usbd_pipe {
-    struct usbd_device *dev;
+    struct usbd_connection *conn;
+    struct usbd_pipe *next;
     uint8_t ep_addr; /* 0x00=ctrl, 0x81=bulk IN, 0x02=bulk OUT */
     int wake_fd[2];
     pthread_mutex_t mu;
@@ -113,6 +114,9 @@ struct usbd_pipe {
     int inflight;
     int aborted;
     int closed;
+    int abort_waiters;
+    int self_closed;
+    int counted_in_pipe;
     int has_thread;
     pthread_t thread;
 };
@@ -143,6 +147,8 @@ struct usbd_connection {
     int wake_fd[2];
     pthread_mutex_t mu;
     pthread_cond_t cv;
+    int refcount;
+    struct usbd_pipe *pipes;
     int inserted;
     int removed;
     int dead;
@@ -209,24 +215,90 @@ static int ident_matches_aoap(const usbd_device_ident_t *id) {
     return 1;
 }
 
+static struct usbd_connection *conn_retain(struct usbd_connection *conn) {
+    if (!conn) return NULL;
+    pthread_mutex_lock(&conn->mu);
+    conn->refcount++;
+    pthread_mutex_unlock(&conn->mu);
+    return conn;
+}
+
+static void conn_release(struct usbd_connection *conn) {
+    int destroy = 0;
+    if (!conn) return;
+    pthread_mutex_lock(&conn->mu);
+    if (conn->refcount > 0) conn->refcount--;
+    destroy = (conn->refcount == 0);
+    pthread_mutex_unlock(&conn->mu);
+    if (destroy) {
+        if (conn->sock_fd >= 0) {
+            close(conn->sock_fd);
+            conn->sock_fd = -1;
+        }
+        close_wake_pipe(conn->wake_fd);
+        pthread_cond_destroy(&conn->cv);
+        pthread_mutex_destroy(&conn->mu);
+        free(conn);
+    }
+}
+
+static void conn_wake_pipes_locked(struct usbd_connection *conn) {
+    struct usbd_pipe *p;
+    for (p = conn->pipes; p != NULL; p = p->next) { wake_write(p->wake_fd[1]); }
+}
+
 static void conn_mark_dead(struct usbd_connection *conn) {
-    int fd = -1;
     if (!conn) return;
     pthread_mutex_lock(&conn->mu);
     if (!conn->dead) {
         conn->dead = 1;
-        fd = conn->sock_fd;
+        if (conn->sock_fd >= 0) { shutdown(conn->sock_fd, SHUT_RDWR); }
         pthread_cond_broadcast(&conn->cv);
+        wake_write(conn->wake_fd[1]);
+        conn_wake_pipes_locked(conn);
+    }
+    pthread_mutex_unlock(&conn->mu);
+}
+
+static void pipe_unlink_conn(struct usbd_pipe *pipe) {
+    struct usbd_connection *conn = pipe->conn;
+    struct usbd_pipe **pp;
+    if (!conn) return;
+    pthread_mutex_lock(&conn->mu);
+    for (pp = &conn->pipes; *pp != NULL; pp = &(*pp)->next) {
+        if (*pp == pipe) {
+            *pp = pipe->next;
+            pipe->next = NULL;
+            break;
+        }
+    }
+    if (pipe->counted_in_pipe) {
+        pipe->counted_in_pipe = 0;
+        if (conn->in_pipe_open > 0) conn->in_pipe_open--;
         wake_write(conn->wake_fd[1]);
     }
     pthread_mutex_unlock(&conn->mu);
-    if (fd >= 0) { shutdown(fd, SHUT_RDWR); }
+}
+
+static void pipe_destroy(struct usbd_pipe *pipe) {
+    pthread_mutex_lock(&pipe->mu);
+    while (pipe->abort_waiters > 0) { pthread_cond_wait(&pipe->cv, &pipe->mu); }
+    pthread_mutex_unlock(&pipe->mu);
+
+    pipe_unlink_conn(pipe);
+    conn_release(pipe->conn);
+    pipe->conn = NULL;
+    close_wake_pipe(pipe->wake_fd);
+    pthread_cond_destroy(&pipe->cv);
+    pthread_mutex_destroy(&pipe->mu);
+    free(pipe);
 }
 
 static int connect_loopback(uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in sa;
     int one = 1;
+    int fl;
     if (fd < 0) return -1;
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
@@ -236,6 +308,13 @@ static int connect_loopback(uint16_t port) {
         close(fd);
         return -1;
     }
+    fl = fcntl(fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
+        close(fd);
+        return -1;
+    }
+    fl = fcntl(fd, F_GETFD, 0);
+    if (fl >= 0) (void)fcntl(fd, F_SETFD, fl | FD_CLOEXEC);
     (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
 #ifdef SO_NOSIGPIPE
@@ -273,7 +352,10 @@ static void *conn_monitor_thread(void *arg) {
         pthread_mutex_lock(&conn->mu);
         stopped = conn->stop;
         pthread_mutex_unlock(&conn->mu);
-        if (stopped) return NULL;
+        if (stopped) {
+            conn_release(conn);
+            return NULL;
+        }
 
         fd = connect_loopback(conn->port);
         if (fd >= 0) break;
@@ -290,6 +372,7 @@ static void *conn_monitor_thread(void *arg) {
     if (fd < 0) {
         aa_log("wireless.usbdi connect 127.0.0.1:%u failed after retries", (unsigned)conn->port);
         conn_mark_dead(conn);
+        conn_release(conn);
         return NULL;
     }
 
@@ -297,6 +380,7 @@ static void *conn_monitor_thread(void *arg) {
     if (conn->stop) {
         pthread_mutex_unlock(&conn->mu);
         close(fd);
+        conn_release(conn);
         return NULL;
     }
     conn->sock_fd = fd;
@@ -313,6 +397,7 @@ static void *conn_monitor_thread(void *arg) {
     }
 
     /* Wait until the TCP bridge closes or usbd_disconnect stops us. */
+    int unread_peeked = 0;
     for (;;) {
         struct pollfd pfds[2];
         int nfds = 1;
@@ -326,13 +411,14 @@ static void *conn_monitor_thread(void *arg) {
 
         if (stop) break;
         if (dead) break;
+        if (in_open) unread_peeked = 0;
 
         pfds[0].fd = conn->wake_fd[0];
         pfds[0].events = POLLIN;
         pfds[0].revents = 0;
         if (!in_open) {
             pfds[1].fd = fd;
-            pfds[1].events = POLLIN;
+            pfds[1].events = unread_peeked ? 0 : POLLIN;
             pfds[1].revents = 0;
             nfds = 2;
         }
@@ -349,6 +435,7 @@ static void *conn_monitor_thread(void *arg) {
                 conn_mark_dead(conn);
                 break;
             }
+            if (r > 0) unread_peeked = 1;
         }
     }
 
@@ -368,6 +455,7 @@ static void *conn_monitor_thread(void *arg) {
             conn->funcs.removal(conn, &inst);
         }
     }
+    conn_release(conn);
     return NULL;
 }
 
@@ -377,12 +465,7 @@ static int wait_socket_or_wake(int sock_fd, short events, int wake_fd, uint32_t 
     struct pollfd pfds[2];
     int wait_ms = -1;
 
-    if (timeout_ms != USBD_TIME_DEFAULT && timeout_ms != USBD_TIME_INFINITY) {
-        uint64_t now = now_mono_ms();
-        if (now >= deadline_ms) return 0; /* timed out */
-        uint64_t rem = deadline_ms - now;
-        wait_ms = rem > 60000u ? 60000 : (int)rem;
-    }
+    int has_deadline = (timeout_ms != USBD_TIME_DEFAULT && timeout_ms != USBD_TIME_INFINITY);
 
     pfds[0].fd = wake_fd;
     pfds[0].events = POLLIN;
@@ -392,9 +475,18 @@ static int wait_socket_or_wake(int sock_fd, short events, int wake_fd, uint32_t 
     pfds[1].revents = 0;
 
     for (;;) {
+        if (has_deadline) {
+            uint64_t now = now_mono_ms();
+            if (now >= deadline_ms) return 0; /* timed out */
+            uint64_t rem = deadline_ms - now;
+            wait_ms = rem > 60000u ? 60000 : (int)rem;
+        }
         int rc = poll(pfds, 2, wait_ms);
         if (rc < 0 && errno == EINTR) continue;
-        if (rc == 0) return 0; /* timeout */
+        if (rc == 0) {
+            if (has_deadline && now_mono_ms() < deadline_ms) continue;
+            return 0; /* timeout */
+        }
         if (rc < 0) return -2; /* poll error */
         if (pfds[0].revents & POLLIN) {
             wake_drain(wake_fd);
@@ -412,8 +504,9 @@ static int wait_socket_or_wake(int sock_fd, short events, int wake_fd, uint32_t 
 
 static void *pipe_worker_thread(void *arg) {
     struct usbd_pipe *pipe = (struct usbd_pipe *)arg;
-    struct usbd_connection *conn = pipe->dev->conn;
+    struct usbd_connection *conn = pipe->conn;
     int is_in = (pipe->ep_addr & USB_ENDPOINT_IN) != 0;
+    int self_closed = 0;
     {
         sigset_t pipe_sig;
         sigemptyset(&pipe_sig);
@@ -441,6 +534,7 @@ static void *pipe_worker_thread(void *arg) {
             urb->next = NULL;
             pipe->inflight = 1;
         } else if (pipe->closed) {
+            self_closed = pipe->self_closed;
             pthread_mutex_unlock(&pipe->mu);
             break;
         }
@@ -449,8 +543,8 @@ static void *pipe_worker_thread(void *arg) {
             complete_urb(urb, pipe, USBD_STATUS_ABORTED, 0);
             pthread_mutex_lock(&pipe->mu);
             pipe->inflight = 0;
-            if (!pipe->head && pipe->aborted) {
-                pipe->aborted = 0;
+            if (!pipe->head) {
+                if (pipe->aborted && !pipe->closed) pipe->aborted = 0;
                 pthread_cond_broadcast(&pipe->cv);
             }
             pthread_mutex_unlock(&pipe->mu);
@@ -475,12 +569,19 @@ static void *pipe_worker_thread(void *arg) {
                 for (;;) {
                     int w = wait_socket_or_wake(sock_fd, POLLIN, pipe->wake_fd[0], urb->timeout_ms, deadline);
                     if (w == -1) {
-                        int ab;
+                        int ab, cdead;
                         pthread_mutex_lock(&pipe->mu);
                         ab = pipe->aborted || pipe->closed;
                         pthread_mutex_unlock(&pipe->mu);
                         if (ab) {
                             status = USBD_STATUS_ABORTED;
+                            break;
+                        }
+                        pthread_mutex_lock(&conn->mu);
+                        cdead = conn->dead;
+                        pthread_mutex_unlock(&conn->mu);
+                        if (cdead) {
+                            status = USBD_STATUS_CMP_ERR | USBD_STATUS_DEV_NOANSWER;
                             break;
                         }
                         continue;
@@ -519,12 +620,19 @@ static void *pipe_worker_thread(void *arg) {
             while (sent < urb->len && urb->buf) {
                 int w = wait_socket_or_wake(sock_fd, POLLOUT, pipe->wake_fd[0], urb->timeout_ms, deadline);
                 if (w == -1) {
-                    int ab;
+                    int ab, cdead;
                     pthread_mutex_lock(&pipe->mu);
                     ab = pipe->aborted || pipe->closed;
                     pthread_mutex_unlock(&pipe->mu);
                     if (ab) {
                         status = USBD_STATUS_ABORTED;
+                        break;
+                    }
+                    pthread_mutex_lock(&conn->mu);
+                    cdead = conn->dead;
+                    pthread_mutex_unlock(&conn->mu);
+                    if (cdead) {
+                        status = USBD_STATUS_CMP_ERR | USBD_STATUS_DEV_NOANSWER;
                         break;
                     }
                     continue;
@@ -549,18 +657,23 @@ static void *pipe_worker_thread(void *arg) {
                 status = USBD_STATUS_CMP_ERR | USBD_STATUS_DEV_NOANSWER;
                 break;
             }
+            if ((status == USBD_STATUS_ABORTED || status == USBD_STATUS_TIMEOUT) && sent > 0 && sent < urb->len) {
+                /* A partial Bulk OUT leaves an incomplete AAP/TLS frame on the TCP stream. */
+                conn_mark_dead(conn);
+            }
             complete_urb(urb, pipe, status, sent);
         }
 
         pthread_mutex_lock(&pipe->mu);
         pipe->inflight = 0;
-        if (!pipe->head && pipe->aborted) {
-            pipe->aborted = 0;
+        if (!pipe->head) {
+            if (pipe->aborted && !pipe->closed) pipe->aborted = 0;
             pthread_cond_broadcast(&pipe->cv);
         }
         pthread_mutex_unlock(&pipe->mu);
     }
 
+    if (self_closed) { pipe_destroy(pipe); }
     return NULL;
 }
 
@@ -602,8 +715,11 @@ EXPORT int usbd_connect(usbd_connect_parm_t *parm, struct usbd_connection **conn
     }
     pthread_mutex_init(&conn->mu, NULL);
     pthread_cond_init(&conn->cv, NULL);
+    conn->refcount = 2; /* caller handle + conn_monitor_thread */
 
+    pthread_mutex_lock(&conn->mu);
     if (pthread_create(&conn->thread, NULL, conn_monitor_thread, conn) != 0) {
+        pthread_mutex_unlock(&conn->mu);
         pthread_cond_destroy(&conn->cv);
         pthread_mutex_destroy(&conn->mu);
         close_wake_pipe(conn->wake_fd);
@@ -611,6 +727,7 @@ EXPORT int usbd_connect(usbd_connect_parm_t *parm, struct usbd_connection **conn
         return EAGAIN;
     }
     conn->has_thread = 1;
+    pthread_mutex_unlock(&conn->mu);
     *connection = conn;
     return EOK;
 }
@@ -623,26 +740,28 @@ EXPORT int usbd_disconnect(struct usbd_connection *connection) {
     }
     if (!connection) return EINVAL;
 
-    int fd = -1;
+    int join_thread = 0;
+    pthread_t tid;
     pthread_mutex_lock(&connection->mu);
     connection->stop = 1;
     connection->dead = 1;
-    fd = connection->sock_fd;
-    connection->sock_fd = -1;
+    if (connection->sock_fd >= 0) { shutdown(connection->sock_fd, SHUT_RDWR); }
     pthread_cond_broadcast(&connection->cv);
     wake_write(connection->wake_fd[1]);
+    conn_wake_pipes_locked(connection);
+    if (connection->has_thread) {
+        tid = connection->thread;
+        connection->has_thread = 0;
+        if (pthread_equal(pthread_self(), tid)) {
+            (void)pthread_detach(tid);
+        } else {
+            join_thread = 1;
+        }
+    }
     pthread_mutex_unlock(&connection->mu);
 
-    if (fd >= 0) { shutdown(fd, SHUT_RDWR); }
-    if (connection->has_thread) {
-        pthread_join(connection->thread, NULL);
-        connection->has_thread = 0;
-    }
-    if (fd >= 0) { close(fd); }
-    close_wake_pipe(connection->wake_fd);
-    pthread_cond_destroy(&connection->cv);
-    pthread_mutex_destroy(&connection->mu);
-    free(connection);
+    if (join_thread) { pthread_join(tid, NULL); }
+    conn_release(connection);
     return EOK;
 }
 
@@ -681,7 +800,7 @@ EXPORT int usbd_attach(struct usbd_connection *connection, usbd_device_instance_
     struct usbd_device *dev = (struct usbd_device *)calloc(1, sizeof(*dev) + extra);
     if (!dev) return ENOMEM;
 
-    dev->conn = connection;
+    dev->conn = conn_retain(connection);
     dev->inst = *instance;
 
     dev->desc_dev.device.bLength = 18;
@@ -749,6 +868,8 @@ EXPORT int usbd_detach(struct usbd_device *device) {
         return real_fn ? real_fn(device) : ENODEV;
     }
     if (!device) return EINVAL;
+    conn_release(device->conn);
+    device->conn = NULL;
     free(device);
     return EOK;
 }
@@ -863,7 +984,7 @@ EXPORT int usbd_open_pipe(struct usbd_device *device, usbd_descriptors_t *desc, 
     struct usbd_pipe *p = (struct usbd_pipe *)calloc(1, sizeof(*p));
     if (!p) return ENOMEM;
 
-    p->dev = device;
+    p->conn = conn_retain(device->conn);
     p->ep_addr = desc ? desc->endpoint.bEndpointAddress : 0x00u;
     p->wake_fd[0] = -1;
     p->wake_fd[1] = -1;
@@ -872,23 +993,28 @@ EXPORT int usbd_open_pipe(struct usbd_device *device, usbd_descriptors_t *desc, 
 
     if (p->ep_addr != 0x00u) {
         if (make_wake_pipe(p->wake_fd) != 0) {
+            conn_release(p->conn);
             pthread_cond_destroy(&p->cv);
             pthread_mutex_destroy(&p->mu);
             free(p);
             return EMFILE;
         }
-        if ((p->ep_addr & USB_ENDPOINT_IN) != 0 && device->conn) {
-            pthread_mutex_lock(&device->conn->mu);
-            device->conn->in_pipe_open++;
-            wake_write(device->conn->wake_fd[1]);
-            pthread_mutex_unlock(&device->conn->mu);
-        }
-        if (pthread_create(&p->thread, NULL, pipe_worker_thread, p) != 0) {
-            if ((p->ep_addr & USB_ENDPOINT_IN) != 0 && device->conn) {
-                pthread_mutex_lock(&device->conn->mu);
-                if (device->conn->in_pipe_open > 0) device->conn->in_pipe_open--;
-                pthread_mutex_unlock(&device->conn->mu);
+        if (p->conn) {
+            pthread_mutex_lock(&p->conn->mu);
+            p->next = p->conn->pipes;
+            p->conn->pipes = p;
+            if ((p->ep_addr & USB_ENDPOINT_IN) != 0) {
+                p->counted_in_pipe = 1;
+                p->conn->in_pipe_open++;
+                wake_write(p->conn->wake_fd[1]);
             }
+            pthread_mutex_unlock(&p->conn->mu);
+        }
+        pthread_mutex_lock(&p->mu);
+        if (pthread_create(&p->thread, NULL, pipe_worker_thread, p) != 0) {
+            pthread_mutex_unlock(&p->mu);
+            pipe_unlink_conn(p);
+            conn_release(p->conn);
             close_wake_pipe(p->wake_fd);
             pthread_cond_destroy(&p->cv);
             pthread_mutex_destroy(&p->mu);
@@ -896,6 +1022,7 @@ EXPORT int usbd_open_pipe(struct usbd_device *device, usbd_descriptors_t *desc, 
             return EAGAIN;
         }
         p->has_thread = 1;
+        pthread_mutex_unlock(&p->mu);
     }
 
     *pipe = p;
@@ -909,14 +1036,26 @@ EXPORT int usbd_abort_pipe(struct usbd_pipe *pipe) {
         return real_fn ? real_fn(pipe) : ENODEV;
     }
     if (!pipe) return EINVAL;
-    if (!pipe->has_thread) return EOK;
 
     pthread_mutex_lock(&pipe->mu);
+    if (!pipe->has_thread) {
+        pthread_mutex_unlock(&pipe->mu);
+        return EOK;
+    }
     pipe->aborted = 1;
     wake_write(pipe->wake_fd[1]);
     pthread_cond_broadcast(&pipe->cv);
+    if (pthread_equal(pthread_self(), pipe->thread)) {
+        /* Called from a completion callback on the worker thread: avoid self-deadlock
+         * by leaving pipe->aborted set so the worker drains queued URBs once cb returns. */
+        pthread_mutex_unlock(&pipe->mu);
+        return EOK;
+    }
+    pipe->abort_waiters++;
     while (pipe->inflight || pipe->head) { pthread_cond_wait(&pipe->cv, &pipe->mu); }
-    pipe->aborted = 0;
+    pipe->abort_waiters--;
+    if (!pipe->closed) pipe->aborted = 0;
+    pthread_cond_broadcast(&pipe->cv);
     pthread_mutex_unlock(&pipe->mu);
     return EOK;
 }
@@ -939,29 +1078,30 @@ EXPORT int usbd_close_pipe(struct usbd_pipe *pipe) {
     }
     if (!pipe) return EINVAL;
 
+    int join_thread = 0;
+    int defer_free = 0;
+    pthread_t tid;
+    pthread_mutex_lock(&pipe->mu);
+    pipe->closed = 1;
+    pipe->aborted = 1;
+    wake_write(pipe->wake_fd[1]);
+    pthread_cond_broadcast(&pipe->cv);
     if (pipe->has_thread) {
-        pthread_mutex_lock(&pipe->mu);
-        pipe->closed = 1;
-        pipe->aborted = 1;
-        wake_write(pipe->wake_fd[1]);
-        pthread_cond_broadcast(&pipe->cv);
-        pthread_mutex_unlock(&pipe->mu);
-
-        pthread_join(pipe->thread, NULL);
+        tid = pipe->thread;
         pipe->has_thread = 0;
-
-        if ((pipe->ep_addr & USB_ENDPOINT_IN) != 0 && pipe->dev && pipe->dev->conn) {
-            pthread_mutex_lock(&pipe->dev->conn->mu);
-            if (pipe->dev->conn->in_pipe_open > 0) pipe->dev->conn->in_pipe_open--;
-            wake_write(pipe->dev->conn->wake_fd[1]);
-            pthread_mutex_unlock(&pipe->dev->conn->mu);
+        if (pthread_equal(pthread_self(), tid)) {
+            pipe->self_closed = 1;
+            defer_free = 1;
+            (void)pthread_detach(tid);
+        } else {
+            join_thread = 1;
         }
     }
+    pthread_mutex_unlock(&pipe->mu);
 
-    close_wake_pipe(pipe->wake_fd);
-    pthread_cond_destroy(&pipe->cv);
-    pthread_mutex_destroy(&pipe->mu);
-    free(pipe);
+    if (defer_free) return EOK;
+    if (join_thread) { pthread_join(tid, NULL); }
+    pipe_destroy(pipe);
     return EOK;
 }
 
