@@ -71,6 +71,19 @@ slay -f wireless-daemon 2>/dev/null || true
 CFG=/mnt/system/etc/eso/production/smartphone_integrator.json
 DIO=/mnt/system/etc/eso/production/dio_manager.json
 USB=/mnt/system/etc/usblauncher_otg.lua
+SI_BIN=/mnt/app/eso/bin/apps/smartphone_integrator
+BT_BIN=/mnt/app/eso/bin/apps/btstack
+WIFI_SO=/mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so
+PF_CONF=/mnt/system/etc/pf.conf
+PF_ECM0=/mnt/system/etc/pf.ecm0.conf
+PF_MLAN0=/mnt/system/etc/pf.mlan0.conf
+PF_PPP0=/mnt/system/etc/pf.ppp0.conf
+
+is_live_si_launcher() {
+    [ -f "$1" ] || return 1
+    grep -aq '/si-wireless/smartphone_integrator' "$1" 2>/dev/null ||
+        grep -q '/si-wireless/smartphone_integrator' "$1" 2>/dev/null
+}
 
 restore_fail=0
 restore_stock() {
@@ -87,7 +100,7 @@ restore_stock() {
 
 # 1. restore known stock backups explicitly (never relies on find succeeding),
 # then any remaining *.carplay-stock under /mnt/app and /mnt/system.
-for orig in "$CFG" "$DIO" "$USB"; do
+for orig in "$CFG" "$DIO" "$USB" "$SI_BIN" "$BT_BIN" "$WIFI_SO" "$PF_CONF" "$PF_ECM0" "$PF_MLAN0" "$PF_PPP0"; do
     restore_stock "$orig.carplay-stock"
 done
 
@@ -97,7 +110,9 @@ find /mnt/app /mnt/system -name '*.carplay-stock' > "$LIST" 2>/dev/null || true
 while IFS= read -r bak || [ -n "$bak" ]; do
     [ -n "$bak" ] || continue
     case $bak in
-        "$CFG.carplay-stock"|"$DIO.carplay-stock"|"$USB.carplay-stock") continue ;;
+        "$CFG.carplay-stock"|"$DIO.carplay-stock"|"$USB.carplay-stock"|\
+        "$SI_BIN.carplay-stock"|"$BT_BIN.carplay-stock"|"$WIFI_SO.carplay-stock"|\
+        "$PF_CONF.carplay-stock"|"$PF_ECM0.carplay-stock"|"$PF_MLAN0.carplay-stock"|"$PF_PPP0.carplay-stock") continue ;;
     esac
     restore_stock "$bak"
 done < "$LIST"
@@ -120,14 +135,16 @@ for f in $OWNED; do
 done
 
 # 3. wireless CarPlay state: the SI copy (stock SI is back by now), pairing keys and settings.
-if [ -e /mnt/app/eso/bin/apps/smartphone_integrator.carplay-stock ]; then
-    echo "  WARN stock smartphone_integrator not restored; keeping /mnt/app/root/si-wireless"
+si_left_launcher=0
+if [ -e "$SI_BIN.carplay-stock" ] || is_live_si_launcher "$SI_BIN"; then
+    echo "  ERROR stock smartphone_integrator not restored; keeping /mnt/app/root/si-wireless"
+    si_left_launcher=1
 else
     rm -rf /mnt/app/root/si-wireless /mnt/app/root/si-wireless-stage2
 fi
 rm -rf /mnt/persist/carplay
-rm -f /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-install-lock \
-      /mnt/persist/.carplay_dio_generation /mnt/persist/.carplay_dio_owner.lock \
+rm -rf "$WIFI_SO.carplay-install-lock"
+rm -f /mnt/persist/.carplay_dio_generation /mnt/persist/.carplay_dio_owner.lock \
       /mnt/persist/.carplay_dio_wired_priority.lock /mnt/persist/.carplay_mdns_runtime.lock \
       /mnt/persist/.carplay_si_adapter.lock \
       /ramdisk/var/run/.carplay_dio_generation /ramdisk/var/run/.carplay_dio_owner.lock \
@@ -141,4 +158,8 @@ rm -f /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-install-lock \
 rm -rf /mnt/persist/var/app/luka_carplay_maneuver
 
 sync
+if [ "$si_left_launcher" != 0 ]; then
+    echo "FAILED (uninstall): $SI_BIN is still the wireless launcher; /mnt/app/root/si-wireless kept intact."
+    exit 1
+fi
 echo "DONE (uninstall). Reboot the HU."
