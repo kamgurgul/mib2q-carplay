@@ -776,10 +776,17 @@ static int run_uaputl_query(const char *uaputl_path, const char *pending_path,
                 pending_path);
         return -1;
     }
+    int lease_fd = open(pending_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (lease_fd < 0) {
+        fprintf(stderr, "wireless_autoconf: cannot create pending radio marker at %s (errno=%d); refusing uaputl\n",
+                pending_path, errno);
+        return -1;
+    }
+    close(lease_fd);
     int pfd[2];
-    if (pipe(pfd) != 0) return -1;
+    if (pipe(pfd) != 0) { (void)unlink(pending_path); return -1; }
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); return -1; }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); (void)unlink(pending_path); return -1; }
     if (pid == 0) {
         close(pfd[0]);
         (void)dup2(pfd[1], STDOUT_FILENO);
@@ -831,9 +838,19 @@ static int run_uaputl_query(const char *uaputl_path, const char *pending_path,
     }
     if (got != pid) {
         (void)kill(pid, SIGKILL);
-        (void)waitpid(pid, &status, 0);
+        /* Bounded reap matching qnx_process.c: stuck SD8787 ioctl can make child unkillable.
+         * Leave pending_path in place when child cannot be reaped so wireless-daemon avoids re-entry. */
+        uint64_t reap_deadline = mono_ms() + 300ULL;
+        while (mono_ms() < reap_deadline) {
+            got = waitpid(pid, &status, WNOHANG);
+            if (got == pid) break;
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+        if (got == pid) (void)unlink(pending_path);
         return -1;
     }
+    (void)unlink(pending_path);
     if (!eof || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return -1;
     return 0;
 }

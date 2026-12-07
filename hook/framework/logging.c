@@ -98,6 +98,39 @@ static const char* level_str(log_level_t level) {
     }
 }
 
+static void rotate_move_file(const char* src, const char* dst, bool truncate_src) {
+    if (rename(src, dst) == 0) return;
+    /* QNX 6.5 /tmp is /dev/shmem and refuses rename() with ENOSYS; fall back to copy + truncate/unlink. */
+    int in_fd = open(src, O_RDONLY);
+    if (in_fd < 0) return;
+    int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out_fd < 0) {
+        close(in_fd);
+        return;
+    }
+    char chunk[4096];
+    for (;;) {
+        ssize_t r = read(in_fd, chunk, sizeof(chunk));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        ssize_t off = 0;
+        while (off < r) {
+            ssize_t w = write(out_fd, chunk + off, (size_t)(r - off));
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) break;
+            off += w;
+        }
+    }
+    close(out_fd);
+    close(in_fd);
+    if (truncate_src) {
+        int tfd = open(src, O_WRONLY | O_TRUNC);
+        if (tfd >= 0) close(tfd);
+    } else {
+        (void)unlink(src);
+    }
+}
+
 static void rotate_logs(void) {
     if (!g_log.config.log_path || g_log.config.max_files <= 0) return;
 
@@ -111,12 +144,12 @@ static void rotate_logs(void) {
     for (int i = g_log.config.max_files - 1; i >= 1; i--) {
         snprintf(old_path, sizeof(old_path), "%s.%d", g_log.config.log_path, i);
         snprintf(new_path, sizeof(new_path), "%s.%d", g_log.config.log_path, i + 1);
-        (void)rename(old_path, new_path);
+        rotate_move_file(old_path, new_path, false);
     }
 
     /* Current becomes .1 */
     snprintf(new_path, sizeof(new_path), "%s.1", g_log.config.log_path);
-    (void)rename(g_log.config.log_path, new_path);
+    rotate_move_file(g_log.config.log_path, new_path, true);
 }
 
 static void check_rotation(void) {
@@ -419,7 +452,7 @@ bool log_verbose(void) {
 
 void log_hexdump(log_level_t level, const char* module, const char* prefix, const uint8_t* data, size_t len,
                  size_t max_bytes) {
-    if (!data || len == 0) return;
+    if (!data || len == 0 || level < log_get_level()) return;
 
     size_t dump_len = (max_bytes > 0 && len > max_bytes) ? max_bytes : len;
 
