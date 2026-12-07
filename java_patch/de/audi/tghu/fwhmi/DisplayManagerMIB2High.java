@@ -46,6 +46,7 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
     private static final int DC_SIZE_A5  = 83;    // stock 0..78 + CarPlay 80/81/82
     private static final int DC_SIZE_G24 = 158;   // stock + the +79 KDK-hoisted variants
     private static final int G24_KDK_CTX_OFFSET = 79;
+    private final Object rateLock = new Object();
     private int lastBlockedCarPlayContext = -1;
     private int lastBlockedCarPlayRate = -1;
 
@@ -357,18 +358,23 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
      *  value is recorded, and held back only while a phone session owns terminal 1, where our
      *  contexts run at 30 fps (issue #75). */
     public void setUpdateRate(int terminal, int rate) {
-        if (terminal == CLUSTER_TERMINAL
-                && !com.luka.carplay.core.ScreenModule.isClusterContextWriterThread()
-                && !com.luka.carplay.core.ScreenModule.admitStockRate(rate)) {
-            if (lastBlockedCarPlayRate != rate) {
-                lastBlockedCarPlayRate = rate;
-                this.log.log(1000000,
-                    "DisplayManager#setUpdateRate kept stock rate %1 until CarPlay hands back terminal %2 ",
-                    rate, terminal);
+        if (terminal == CLUSTER_TERMINAL) {
+            synchronized (this.rateLock) {
+                if (!com.luka.carplay.core.ScreenModule.isClusterContextWriterThread()
+                        && !com.luka.carplay.core.ScreenModule.admitStockRate(rate)) {
+                    if (lastBlockedCarPlayRate != rate) {
+                        lastBlockedCarPlayRate = rate;
+                        this.log.log(1000000,
+                            "DisplayManager#setUpdateRate kept stock rate %1 until CarPlay hands back terminal %2 ",
+                            rate, terminal);
+                    }
+                    return;
+                }
+                lastBlockedCarPlayRate = -1;
+                super.setUpdateRate(terminal, rate);
             }
             return;
         }
-        lastBlockedCarPlayRate = -1;
         super.setUpdateRate(terminal, rate);
     }
 

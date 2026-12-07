@@ -68,10 +68,17 @@ public class AppConnectorTerminalMode extends AbstractAppConnectorAudio implemen
     }
 
     private void pushCoverArt(CombiBAPCurrentStationInfo stationInfo) {
-        if (!com.luka.carplay.core.CarPlayApp.isSessionActive()) return;   /* CarPlay or Android Auto */
-        if (!this.isAudioApplicationInFocus()) return;
+        if (!com.luka.carplay.core.CarPlayApp.isSessionActive()   /* CarPlay or Android Auto */
+                || !this.isAudioApplicationInFocus()
+                || stationInfo == null) {
+            this.pictureProvider.clearMapping();
+            return;
+        }
         String url = stationInfo.getPictureURL();
-        if (url == null || url.length() == 0) return;
+        if (url == null || url.length() == 0) {
+            this.pictureProvider.clearMapping();
+            return;
+        }
         try {
             ResourceLocator resource = new ResourceLocator(stationInfo.getPictureID(), url);
             this.pictureProvider.clearMapping();

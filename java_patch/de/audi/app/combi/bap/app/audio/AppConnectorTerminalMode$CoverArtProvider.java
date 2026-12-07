@@ -15,29 +15,41 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
         this.id2pictureURL = new HashMap();
     }
 
+    boolean isInFocus() {
+        return this.this$0.isAudioApplicationInFocus();
+    }
+
     public void requestPicture(long entryID) {
         this.requestPicture(entryID, 255);
     }
 
     public void requestPicture(long entryID, int sourceType) {
-        Long key = new Long(entryID);
-        if (this.id2pictureURL.containsKey(key)) {
+        ResourceLocator rl;
+        synchronized (this.id2pictureURL) {
+            rl = (ResourceLocator) this.id2pictureURL.get(new Long(entryID));
+        }
+        if (rl != null) {
             this.this$0.getCombiModule()
                 .getPictureManager()
-                .responseCoverArt(entryID, sourceType,
-                    (ResourceLocator) this.id2pictureURL.get(key), false);
+                .responseCoverArt(entryID, sourceType, rl, false);
         }
     }
 
     public void addToMapping(long entryID, ResourceLocator rl) {
-        this.id2pictureURL.put(new Long(entryID), rl);
+        synchronized (this.id2pictureURL) {
+            this.id2pictureURL.put(new Long(entryID), rl);
+        }
     }
 
     public boolean hasPicture(long entryID) {
-        return this.id2pictureURL.containsKey(new Long(entryID));
+        synchronized (this.id2pictureURL) {
+            return this.id2pictureURL.get(new Long(entryID)) != null;
+        }
     }
 
     public void clearMapping() {
-        this.id2pictureURL.clear();
+        synchronized (this.id2pictureURL) {
+            this.id2pictureURL.clear();
+        }
     }
 }

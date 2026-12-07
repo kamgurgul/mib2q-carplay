@@ -95,6 +95,7 @@ public final class CarplayBus {
      * so on() hands it over.  [flags, payload].
      * Valid only for the connection it came on (a new hook = a new session). */
     private final Object[][] unheard = new Object[MAX_TYPES][];
+    private final boolean[] unheardLocal = new boolean[MAX_TYPES];
     private static final int WRITE_QUEUE_CAPACITY = 32;
 
     private volatile boolean running = false;
@@ -212,6 +213,7 @@ public final class CarplayBus {
                                     synchronized (lock) {
                                         if (unheard[type] != held || listeners[type] != l) return;
                                         unheard[type] = null;
+                                        unheardLocal[type] = false;
                                     }
                                     byte[] payload = (byte[]) held[1];
                                     try {
@@ -316,6 +318,11 @@ public final class CarplayBus {
                 ownedOut.flush();
             } catch (IOException e) {
                 Log.w(TAG, "writer failed type=0x" + Integer.toHexString(pending.type) + ": " + e.getMessage());
+                synchronized (lock) {
+                    if (out == ownedOut) closeConnectionLocked("writer error");
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "writer error type=0x" + Integer.toHexString(pending.type) + ": " + t);
                 synchronized (lock) {
                     if (out == ownedOut) closeConnectionLocked("writer error");
                 }
@@ -625,8 +632,13 @@ public final class CarplayBus {
                 if (!isCurrentRun(lifecycle) || sock != owned) return false;
                 if (type < 0 || type >= MAX_TYPES) return true;
                 l = listeners[type];
-                if (l != null) unheard[type] = null; /* newer than a held one */
-                else if ((flags & FLAG_STICKY) != 0) unheard[type] = new Object[] {new Integer(flags), payload};
+                if (l != null) {
+                    unheard[type] = null; /* newer than a held one */
+                    unheardLocal[type] = false;
+                } else if ((flags & FLAG_STICKY) != 0) {
+                    unheard[type] = new Object[] {new Integer(flags), payload};
+                    unheardLocal[type] = false;
+                }
             }
             if (l != null) {
                 try {
@@ -651,8 +663,13 @@ public final class CarplayBus {
             Listener l;
             synchronized (lock) {
                 l = listeners[type];
-                if (l != null) unheard[type] = null;
-                else if ((flags & FLAG_STICKY) != 0) unheard[type] = new Object[] {new Integer(flags), payload};
+                if (l != null) {
+                    unheard[type] = null;
+                    unheardLocal[type] = false;
+                } else if ((flags & FLAG_STICKY) != 0) {
+                    unheard[type] = new Object[] {new Integer(flags), payload};
+                    unheardLocal[type] = true;
+                }
             }
             if (l == null) return false;
             try {
@@ -667,7 +684,9 @@ public final class CarplayBus {
     /* caller holds lock */
     private void closeConnectionLocked(String why) {
         if (sock != null) Log.i(TAG, "closing connection (" + why + ")");
-        for (int i = 0; i < MAX_TYPES; i++) unheard[i] = null; /* that hook's state is gone */
+        for (int i = 0; i < MAX_TYPES; i++) {
+            if (!unheardLocal[i]) unheard[i] = null; /* that hook's state is gone; keep local AA sticky frames */
+        }
         if (in != null) {
             try {
                 in.close();

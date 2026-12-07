@@ -187,7 +187,7 @@ public final class VehicleDataModule implements Module {
             long now = System.currentTimeMillis();
             byte[] p = snapshot(now);
             /* Log what is valid when that changes, else once a minute (speed cm/s, range km, 0.1 C). */
-            if (p[1] != loggedValid || now >= nextLog) {
+            if (p[1] != loggedValid || now >= nextLog || now < nextLog - 60000L) {
                 loggedValid = p[1];
                 nextLog = now + 60000L;
                 Log.i(
@@ -214,7 +214,7 @@ public final class VehicleDataModule implements Module {
     byte[] snapshot(long now) {
         int valid = 0, speed = 0, gear = 0, range = 0, temp = 0, warn = 0;
         synchronized (state) {
-            if (speedCms >= 0 && now - speedAt <= SPEED_FRESH_MS) {
+            if (speedCms >= 0 && now >= speedAt && now - speedAt <= SPEED_FRESH_MS) {
                 valid |= VALID_SPEED;
                 speed = speedCms;
             } else if (standstill) valid |= VALID_SPEED; /* stands: 0 m/s is live data */

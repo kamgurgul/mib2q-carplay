@@ -165,6 +165,10 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         long last = lastPhoneOrSpeechAudioMs;
         if (last == 0L) return 0L;
         long elapsed = System.currentTimeMillis() - last;
+        if (elapsed < 0L) {
+            lastPhoneOrSpeechAudioMs = 0L;
+            return 0L;
+        }
         return elapsed < 3000L ? (3000L - elapsed + 50L) : 0L;
     }
 
@@ -582,26 +586,34 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         /* Main screen (DSI resource 2) owned by the iPhone; a VC dial waits for it. */
         private volatile boolean screenOwnedByDevice;
         private volatile int lastForwardedAudioType;
+        private final Object mainAudioGenLock = new Object();
         private volatile int mainAudioZeroGeneration;
         private volatile String pendingTelUrl;
         private volatile long pendingTelUrlMs;
         private DSICarplaySafe dsiCarplaySafe;
         private final PlayPositionLogger playPositionLogger;
 
+        private int bumpMainAudioZeroGeneration() {
+            synchronized (this.mainAudioGenLock) {
+                return ++this.mainAudioZeroGeneration;
+            }
+        }
+
         void setDsiCarplaySafe(DSICarplaySafe dsi) { this.dsiCarplaySafe = dsi; }
 
         boolean isScreenOwnedByDevice() { return this.screenOwnedByDevice; }
 
         void setPendingTelUrl(String url) {
-            this.pendingTelUrl = url;
             this.pendingTelUrlMs = url != null ? System.currentTimeMillis() : 0L;
+            this.pendingTelUrl = url;
         }
 
         /* A pending VC dial is good for 5 s. */
         String peekPendingTelUrl(long nowMs) {
             String url = this.pendingTelUrl;
-            if (url != null && nowMs - this.pendingTelUrlMs < PENDING_TEL_MS) return url;
-            this.pendingTelUrl = null;
+            long elapsed = nowMs - this.pendingTelUrlMs;
+            if (url != null && elapsed >= 0L && elapsed < PENDING_TEL_MS) return url;
+            if (url != null) this.pendingTelUrl = null;
             return null;
         }
 
@@ -621,6 +633,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 } else if (r != null && r.getDSIResourceId() == 1 && r.getOwner() == 1) {
                     /* MMI explicitly taking/borrowing RESOURCE_MAIN_AUDIO (e.g. mute or source
                      * switch): allow the subsequent updateMainAudioType(0) to pass immediately. */
+                    this.bumpMainAudioZeroGeneration();
                     this.lastForwardedAudioType = 0;
                 }
             }
@@ -640,7 +653,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                         }
                     }
                 } else if (r != null && r.getResourceID() == 1 && r.getOwner() != 2) {
-                    ++this.mainAudioZeroGeneration;
+                    this.bumpMainAudioZeroGeneration();
                     this.lastForwardedAudioType = 0;
                 }
             }
@@ -727,7 +740,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         void resetPlaybackState() {
             this.notifiedPlaybackState = null;
             this.screenOwnedByDevice = false;
-            ++this.mainAudioZeroGeneration;
+            this.bumpMainAudioZeroGeneration();
             this.lastForwardedAudioType = 0;
             this.pendingTelUrl = null;
             this.pendingTelUrlMs = 0L;
@@ -1007,7 +1020,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 this.logger.log(10000000, "<- [%1.updateMainAudioType] Invalid.", LOGCLASS);
             } else {
                 noteMainAudioPhoneOrSpeech(i == 1 || i == 3 || i == 4);
-                final int gen = ++this.mainAudioZeroGeneration;
+                final int gen = this.bumpMainAudioZeroGeneration();
                 if (i == 0 && this.lastForwardedAudioType == 2) {
                     /* Workaround for YouTube Music: unlike Apple Music/Spotify (which keep a
                      * single continuous AirPlay audio stream across track transitions), YouTube
@@ -1064,7 +1077,11 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                             }
 
                             public void run() {
-                                noteMainAudioPhoneOrSpeech(this.val$audioType == 1 || this.val$audioType == 3 || this.val$audioType == 4);
+                                if (gen == this.this$0.mainAudioZeroGeneration) {
+                                    noteMainAudioPhoneOrSpeech(
+                                        this.val$audioType == 1 || this.val$audioType == 3 || this.val$audioType == 4
+                                    );
+                                }
                                 this.this$0
                                     .logger
                                     .log(

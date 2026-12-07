@@ -89,6 +89,7 @@ public class CoverArt implements CarplayBus.Listener {
 
     public void onFrame(int type, int flags, byte[] payload, int len) {
         if (type != CarplayBus.EVT_COVERART) return;
+        if (!com.luka.carplay.core.CarPlayApp.isActive()) return;
 
         CarplayBus.Data d = CarplayBus.parseText(payload, len);
         long crc = d.num64("crc", 0);
@@ -127,8 +128,13 @@ public class CoverArt implements CarplayBus.Listener {
             if (!running
                     || (!clear && (crc == 0 || crc == lastCrc))
                     || (clear && lastCrc == 0 && currentPath.length() == 0)) return;
-            if (clear) currentPath = "";
-            else if (path != null && path.length() > 0) currentPath = path;
+            if (clear) {
+                currentPath = "";
+            } else if (path != null && path.length() > 0) {
+                currentPath = path;
+            } else if (currentPath.length() == 0) {
+                return;
+            }
             artId = (int) crc; /* CRC doubles as picture ID (matches reference impl) */
             /* Publish last: hasCoverArt() seeing the new volatile CRC also sees matching path/id. */
             lastCrc = crc;

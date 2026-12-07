@@ -155,7 +155,8 @@ public class CombiMapController extends DisplayControllerEvo implements NaviMoKo
         }
         boolean smallStage = this.currentViewSizeSmall();
         int now = smallStage ? 1 : 0;
-        if (!force && now == this.appliedViewSizeSmall) {
+        boolean changed = now != this.appliedViewSizeSmall;
+        if (!force && !changed) {
             return;   // unchanged: no duplicate read/publish/reposition
         }
         this.appliedViewSizeSmall = now;
@@ -167,6 +168,9 @@ public class CombiMapController extends DisplayControllerEvo implements NaviMoKo
                 ? com.luka.carplay.core.ScreenModule.VIEWAREA_SMALLSCREEN
                 : com.luka.carplay.core.ScreenModule.VIEWAREA_FULLSCREEN);
         this.positionMap(dm, layout, smallStage);
+        if (changed) {
+            com.luka.carplay.cluster.ClusterLayerController.reapply();
+        }
     }
 
     /* ============================================================

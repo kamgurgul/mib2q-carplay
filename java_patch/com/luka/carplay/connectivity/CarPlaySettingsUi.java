@@ -34,6 +34,9 @@ import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuItemController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MultiLineMenuItemController;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.List;
 
 public final class CarPlaySettingsUi {
@@ -225,7 +228,7 @@ public final class CarPlaySettingsUi {
         synchronized (pendingLock) {
             pending[key] = value;
             if (worker == null) {
-                worker =
+                Thread t =
                         new Thread(
                                 new Runnable() {
                                     public void run() {
@@ -233,8 +236,9 @@ public final class CarPlaySettingsUi {
                                     }
                                 },
                                 "carplay-settings");
-                worker.setDaemon(true);
-                worker.start();
+                t.setDaemon(true);
+                t.start();
+                worker = t;
             }
         }
     }
@@ -256,16 +260,14 @@ public final class CarPlaySettingsUi {
             }
             try {
                 // Fixed argv only. GEM uses the same mount before editing these files.
-                Process mount =
-                        Runtime.getRuntime()
-                                .exec(
-                                        new String[] {
-                                            "/bin/sh",
-                                            "-c",
-                                            "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin; mount -uw"
-                                                    + " /mnt/app"
-                                        });
-                mount.waitFor();
+                int rc =
+                        execShell(
+                                "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin;"
+                                        + " mount -uw /mnt/app >/dev/null 2>&1");
+                if (rc != 0) {
+                    Log.w(TAG, "mount -uw /mnt/app failed (rc=" + rc + "); skipping save for " + LABELS[key]);
+                    continue;
+                }
                 settings.set(key, value);
                 if (CarPlaySettings.changesMapUrl(key)) settings.requestMapRefresh();
                 if (key == CarPlaySettings.GUIDANCE) CarPlayApp.onRouteGuidanceSettingsChanged();
@@ -276,9 +278,10 @@ public final class CarPlaySettingsUi {
                     if (value != 0) com.luka.carplay.input.ConsoleKeyCarPlay.install(CarPlayApp.framework());
                     else com.luka.carplay.input.ConsoleKeyCarPlay.uninstall(CarPlayApp.framework());
                 }
-                Runtime.getRuntime()
-                        .exec(new String[] {"/bin/sh", "-c", "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync"})
-                        .waitFor();
+                int syncRc = execShell("unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync >/dev/null 2>&1");
+                if (syncRc != 0) {
+                    Log.w(TAG, "sync returned rc=" + syncRc + " after saving " + LABELS[key]);
+                }
                 Log.i(TAG, LABELS[key] + "=" + value);
             } catch (Throwable t) {
                 Log.w(TAG, "Could not save " + LABELS[key] + ": " + t);
@@ -287,6 +290,35 @@ public final class CarPlaySettingsUi {
                     if (pending[key] == value) pending[key] = -1;
                     if (models[key] != null && pending[key] < 0) models[key].setValue(settings.get(key));
                 }
+            }
+        }
+    }
+
+    private static int execShell(String command) throws IOException, InterruptedException {
+        Process p = Runtime.getRuntime().exec(new String[] {"/bin/sh", "-c", command});
+        try {
+            return p.waitFor();
+        } finally {
+            closeQuietly(p.getInputStream());
+            closeQuietly(p.getErrorStream());
+            closeQuietly(p.getOutputStream());
+        }
+    }
+
+    private static void closeQuietly(InputStream s) {
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static void closeQuietly(OutputStream s) {
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
             }
         }
     }

@@ -93,6 +93,11 @@ public final class AltScreenModule implements Module {
         }
         synchronized (this) {
             if (generation != gen || stopRequested) return true;
+            if (previous != null && worker == previous && worker.isAlive()) {
+                stopRequested = true; /* next retry must not reuse the dying poller */
+                Log.w(TAG, "previous poller did not exit in time; retrying start");
+                return false;
+            }
             if (worker != null && worker.isAlive()) return true;
             Thread t =
                     new Thread(
@@ -103,8 +108,8 @@ public final class AltScreenModule implements Module {
                             },
                             "carplay-altscreen-poll");
             t.setDaemon(true);
-            worker = t;
             t.start();
+            worker = t;
         }
         Log.i(TAG, "ready (watching " + LIVE_FILE + ")");
         return true;
@@ -127,6 +132,9 @@ public final class AltScreenModule implements Module {
                 if (gen != generation) return;
             }
             boolean live = videoLive();
+            synchronized (this) {
+                if (gen != generation) return;
+            }
             /* Compare against ScreenModule, not a private latch: start() clears
              * altScreenActive, and a reused poller must publish that edge again. */
             boolean published = ScreenModule.isAltScreenActive();

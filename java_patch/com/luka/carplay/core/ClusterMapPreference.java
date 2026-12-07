@@ -6,6 +6,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Driver's map choice, shared by CarPlay and Android Auto and retained across boots. Only explicit selections write
@@ -36,10 +38,12 @@ class ClusterMapPreference {
         return new ClusterMapPreference(new File("/mnt/app/root/cluster_map_source")) {
             void write(boolean stock) throws Exception {
                 // Same fixed commands as the MMI settings; never run on the HMI callback.
-                run("unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin; mount -uw /mnt/app");
+                run(
+                        "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin;"
+                                + " mount -uw /mnt/app >/dev/null 2>&1");
                 super.write(stock);
                 // Flush the rename too, before the car can shut down.
-                run("unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync");
+                run("unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync >/dev/null 2>&1");
             }
         };
     }
@@ -157,9 +161,27 @@ class ClusterMapPreference {
         try {
             if (p.waitFor() != 0) throw new IOException("Map preference command failed: " + command);
         } finally {
-            p.getInputStream().close();
-            p.getErrorStream().close();
-            p.getOutputStream().close();
+            closeQuietly(p.getInputStream());
+            closeQuietly(p.getErrorStream());
+            closeQuietly(p.getOutputStream());
+        }
+    }
+
+    private static void closeQuietly(InputStream s) {
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static void closeQuietly(OutputStream s) {
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
         }
     }
 }

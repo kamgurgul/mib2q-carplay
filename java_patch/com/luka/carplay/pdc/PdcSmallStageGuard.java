@@ -239,9 +239,12 @@ public final class PdcSmallStageGuard {
     public static synchronized void popupUnregistered(int popupId) {
         if (popupId == PURE_OPS_POPUP_ID) {
             opsPopupVisible = false;
-            opsPopup = null;
-            opsBackgroundIcon = null;
-            reset();
+            try {
+                reset();
+            } finally {
+                opsPopup = null;
+                opsBackgroundIcon = null;
+            }
         }
     }
 

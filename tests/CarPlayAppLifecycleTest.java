@@ -130,6 +130,9 @@ public final class CarPlayAppLifecycleTest {
             settled();
             check(LifecycleTestModule.count(0) == 0, "injected constructor failure ignored");
             CarPlayApp.onDeactivateAndWait();
+            check(
+                    com.luka.carplay.pdc.PdcSmallStageGuard.disconnects == 1,
+                    "failed CarPlay activation skipped OPS cleanup on disconnect");
             CarPlayApp.onActivate(context);
             settled();
             check(LifecycleTestModule.count(1) == 1, "worker failed to recover after exception");

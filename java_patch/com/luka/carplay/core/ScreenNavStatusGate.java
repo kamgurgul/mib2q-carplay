@@ -59,7 +59,7 @@ public final class ScreenNavStatusGate {
      */
     private static void ensureRetryLocked() {
         if (retryThread != null || !needsWork()) return;
-        retryThread =
+        Thread t =
                 new Thread(
                         new Runnable() {
                             public void run() {
@@ -80,15 +80,16 @@ public final class ScreenNavStatusGate {
                                     }
                                 } finally {
                                     synchronized (ScreenNavStatusGate.class) {
-                                        retryThread = null;
+                                        if (retryThread == Thread.currentThread()) retryThread = null;
                                         if (needsWork()) ensureRetryLocked();
                                     }
                                 }
                             }
                         },
                         "carplay-bap-restore");
-        retryThread.setDaemon(true);
-        retryThread.start();
+        t.setDaemon(true);
+        t.start();
+        retryThread = t;
     }
 
     private static void invalidateTaskLocked() {

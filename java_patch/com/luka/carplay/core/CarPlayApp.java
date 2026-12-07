@@ -67,6 +67,9 @@ public final class CarPlayApp {
     private static volatile int owner = OWNER_NONE;
     /* Owner of the last applied activation (lifecycle worker under lifecycleLock). */
     private static int appliedOwner = OWNER_NONE;
+    /* Set when OWNER_CARPLAY is published (under lock) so OPS cleanup still runs if
+     * CarPlay disconnects or hands over to Android Auto before appliedOwner updates. */
+    private static boolean carPlayCleanupPending;
     private static volatile FrameworkRef fwRef;
     private static Thread retryThread;
     private static int retryGeneration;
@@ -330,8 +333,9 @@ public final class CarPlayApp {
          * converging on the worker/retry path.  A different CarPlay deviceId
          * (Phone A -> Phone B) must restart cleanly. */
         if (active && desiredContext == context && owner == newOwner && sameDevice(desiredDeviceId, deviceId)) return;
-        active = true; /* visible to stock HMI immediately */
+        if (newOwner == OWNER_CARPLAY) carPlayCleanupPending = true;
         owner = newOwner;
+        active = true; /* visible to stock HMI immediately */
         desiredContext = context;
         desiredDeviceId = deviceId;
         serviceChangeGeneration++;
@@ -466,7 +470,14 @@ public final class CarPlayApp {
                     // Disconnect need not produce another HMI/parking callback.
                     // Restore the OPS screen and APS drawer on the lifecycle
                     // worker, outside the hot device callback/state lock.
-                    if (appliedOwner == OWNER_CARPLAY) {
+                    boolean cleanupOps = false;
+                    synchronized (lock) {
+                        if (!active && (carPlayCleanupPending || appliedOwner == OWNER_CARPLAY)) {
+                            cleanupOps = true;
+                            carPlayCleanupPending = false;
+                        }
+                    }
+                    if (cleanupOps) {
                         try {
                             PdcSmallStageGuard.carPlayDisconnected();
                         } catch (Throwable t) {
@@ -498,12 +509,22 @@ public final class CarPlayApp {
                                 + BUILD_ID);
                 CarplayBus.getInstance().start(); /* idempotent; off stock lifecycle thread */
                 /* A CarPlay -> Android Auto hand-over is an activation with no deactivate
-                 * in between: release CarPlay's OPS presentation here too. */
-                if (appliedOwner == OWNER_CARPLAY && sessionOwner != OWNER_CARPLAY) {
-                    try {
-                        PdcSmallStageGuard.carPlayDisconnected();
-                    } catch (Throwable t) {
-                        Log.w(TAG, "OPS presentation cleanup: " + t);
+                 * in between: release CarPlay's OPS presentation here too (including when
+                 * the preceding CarPlay publish was superseded before appliedOwner updated). */
+                if (sessionOwner != OWNER_CARPLAY) {
+                    boolean cleanupOps = false;
+                    synchronized (lock) {
+                        if (carPlayCleanupPending || appliedOwner == OWNER_CARPLAY) {
+                            cleanupOps = true;
+                            if (owner != OWNER_CARPLAY) carPlayCleanupPending = false;
+                        }
+                    }
+                    if (cleanupOps) {
+                        try {
+                            PdcSmallStageGuard.carPlayDisconnected();
+                        } catch (Throwable t) {
+                            Log.w(TAG, "OPS presentation cleanup: " + t);
+                        }
                     }
                 }
                 appliedOwner = sessionOwner;
@@ -749,9 +770,9 @@ public final class CarPlayApp {
                         "carplay-retry");
         t.setDaemon(true);
         synchronized (lock) {
+            t.start();
             retryThread = t;
         }
-        t.start();
     }
 
     private static void stopRetry() {
