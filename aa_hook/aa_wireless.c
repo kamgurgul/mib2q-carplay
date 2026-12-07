@@ -39,6 +39,16 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
+/* QNX 6.5 io-pkt rejects MSG_NOSIGNAL with ENOSYS; pipe_worker_thread blocks
+ * SIGPIPE per-thread instead of mutating process-wide signal dispositions. */
+#if defined(__QNX__) || defined(__QNXNTO__)
+#define AA_WIRELESS_SEND_FLAGS 0
+#elif defined(MSG_NOSIGNAL)
+#define AA_WIRELESS_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define AA_WIRELESS_SEND_FLAGS 0
+#endif
+
 #define AA_WIRELESS_PORT_DEFAULT 19822
 #define AA_AOAP_VID              0x18D1u
 #define AA_AOAP_PID              0x2D00u
@@ -404,6 +414,12 @@ static void *pipe_worker_thread(void *arg) {
     struct usbd_pipe *pipe = (struct usbd_pipe *)arg;
     struct usbd_connection *conn = pipe->dev->conn;
     int is_in = (pipe->ep_addr & USB_ENDPOINT_IN) != 0;
+    {
+        sigset_t pipe_sig;
+        sigemptyset(&pipe_sig);
+        sigaddset(&pipe_sig, SIGPIPE);
+        (void)pthread_sigmask(SIG_BLOCK, &pipe_sig, NULL);
+    }
 
     for (;;) {
         struct usbd_urb *urb = NULL;
@@ -499,10 +515,7 @@ static void *pipe_worker_thread(void *arg) {
             uint64_t deadline = (urb->timeout_ms != USBD_TIME_DEFAULT && urb->timeout_ms != USBD_TIME_INFINITY)
                                     ? (now_mono_ms() + urb->timeout_ms)
                                     : 0;
-            int send_flags = 0;
-#ifdef MSG_NOSIGNAL
-            send_flags = MSG_NOSIGNAL;
-#endif
+            int send_flags = AA_WIRELESS_SEND_FLAGS;
             while (sent < urb->len && urb->buf) {
                 int w = wait_socket_or_wake(sock_fd, POLLOUT, pipe->wake_fd[0], urb->timeout_ms, deadline);
                 if (w == -1) {

@@ -407,7 +407,8 @@ static int g_tee_started;
 
 static int g_capture_listen = -1;
 static int g_capture_client = -1;
-static int g_capture_port = 19822;
+/* 19820 = CarPlay tee, 19821 = AA tee, 19822 = Wireless AA USBDI bridge */
+static int g_capture_port = 19823;
 static pthread_t g_capture_thread;
 static int g_capture_started;
 static int g_capture_wait_idr = 1;
@@ -5408,7 +5409,7 @@ __attribute__((constructor)) static void altscreen111_init(void) {
     g_enabled = env_i("ALTSCREEN111_ENABLED", 1);
     g_alt_port = env_i("ALTSCREEN111_PORT", ALT111_DEFAULT_PORT);
     g_tee_port = env_i("ALTSCREEN111_TEE_PORT", 19820);
-    g_capture_port = env_i("ALTSCREEN111_CAPTURE_PORT", 19822);
+    g_capture_port = env_i("ALTSCREEN111_CAPTURE_PORT", 19823);
     g_width = env_i("ALTSCREEN111_WIDTH", ALT111_DEFAULT_WIDTH);
     g_height = env_i("ALTSCREEN111_HEIGHT", ALT111_DEFAULT_HEIGHT);
     /* Physical geometry defaults are per-target (ALT111_DEFAULT_* block). */
