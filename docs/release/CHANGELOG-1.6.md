@@ -69,12 +69,13 @@ tests but have not been driven yet.
   pinch upgrades the stock `Eso_TouchScreen` HID to two contacts (wireless-capable hook build).
   Until the ring is ready, and with the switch off, the touchpad stays the D-pad. The stock
   touchpad widget is patched at build time only for known `base.jar` hashes (US MU1316, EU MU1329,
-  CN MU1003/MU1404); on any other firmware the cursor stays off. Differences from upstream: no
-  vehicle-moving style. The installer also patches the unit's
+  CN MU1003/MU1404); on any other firmware the cursor stays off. The installer also patches the unit's
   `libdm_modMain.so` (luka-dev's alpha blend fix, two instructions found by signature; a library
   that does not match stays stock), without which translucent popups (volume, climate) wash out
   on the CarPlay screen. The stock library stays beside it as `.carplay-stock` and is copied to
-  the card (`carplay_backup/`, the card is remounted writable for it); uninstall and the rescue card put it back. Takes effect after
+  the card (`carplay_backup/`, the card is remounted writable for it). Only a stock library on
+  the unit is patched and backed up, so after a firmware update the copies are refreshed from
+  the new library instead of being put over it; uninstall and the rescue card put it back. Takes effect after
   the reboot.
 
 ## Changed

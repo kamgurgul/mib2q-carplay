@@ -369,37 +369,36 @@ patch_displaymanager() {
     find_mp || { echo "  WARN no M.I.B. micropython - display manager left stock (popups wash out under the cursor ring)"; return 0; }
     [ -f "$DM_LIB" ] || { echo "  WARN no $DM_LIB"; return 0; }
     rm -f "$DM_LIB.carplay-new" "$DM_LIB.carplay-check"
-    if [ -e "$DM_LIB.carplay-stock" ]; then
-        # the stock copy must itself still be stock (patchable), or nothing is touched
-        "$mp" -X heapsize=8M "$RES/binpatch.py" displaymanager "$DM_LIB.carplay-stock" "$DM_LIB.carplay-new" > /dev/null; rc=$?
-        [ $rc = 0 ] || { rm -f "$DM_LIB.carplay-new"
-            echo "  WARN $DM_LIB.carplay-stock is not a stock library (rc=$rc); display manager left as is"; return 0; }
-    else
-        "$mp" -X heapsize=8M "$RES/binpatch.py" displaymanager "$DM_LIB" "$DM_LIB.carplay-new" > /dev/null; rc=$?
-        case $rc in
-            0) ;;
-            3) echo "  WARN $DM_LIB is already patched but has no stock copy; left as is"; return 0 ;;
-            *) rm -f "$DM_LIB.carplay-new"; echo "  display manager left stock (unknown library on this firmware)"; return 0 ;;
-        esac
-        backup_once "$DM_LIB" "$DM_LIB.carplay-stock" || { rm -f "$DM_LIB.carplay-new"; return 0; }
-        # read the backup back: it must patch exactly like the live library did
-        "$mp" -X heapsize=8M "$RES/binpatch.py" displaymanager "$DM_LIB.carplay-stock" "$DM_LIB.carplay-check" > /dev/null; rc=$?
-        rm -f "$DM_LIB.carplay-check"
-        [ $rc = 0 ] || { rm -f "$DM_LIB.carplay-new" "$DM_LIB.carplay-stock"
-            echo "  WARN stock copy of $DM_LIB unreadable; display manager left stock"; return 0; }
+    # The live library decides: only a stock one is patched, and it is always the one
+    # backed up. After a firmware update the old .carplay-stock is stale and is replaced,
+    # never patched and put over the new firmware's library.
+    "$mp" -X heapsize=8M "$RES/binpatch.py" displaymanager "$DM_LIB" "$DM_LIB.carplay-new" > /dev/null; rc=$?
+    case $rc in
+        0) ;;
+        3) [ -e "$DM_LIB.carplay-stock" ] &&
+               echo "  $DM_LIB already patched (stock copy kept)" ||
+               echo "  WARN $DM_LIB is already patched but has no stock copy; left as is"
+           return 0 ;;
+        *) rm -f "$DM_LIB.carplay-new"
+           echo "  display manager left as is (not a library this patch knows)"; return 0 ;;
+    esac
+    [ -e "$DM_LIB.carplay-stock" ] && echo "  refreshing $DM_LIB.carplay-stock from the stock library on the unit"
+    backup_fresh "$DM_LIB" "$DM_LIB.carplay-stock" || { rm -f "$DM_LIB.carplay-new"; return 0; }
+    # read the backup back: it must patch exactly like the live library did
+    "$mp" -X heapsize=8M "$RES/binpatch.py" displaymanager "$DM_LIB.carplay-stock" "$DM_LIB.carplay-check" > /dev/null; rc=$?
+    rm -f "$DM_LIB.carplay-check"
+    [ $rc = 0 ] || { rm -f "$DM_LIB.carplay-new" "$DM_LIB.carplay-stock"
+        echo "  WARN stock copy of $DM_LIB unreadable; display manager left stock"; return 0; }
+    # M.I.B. runs this with the card read-only: remount it, as the logging mod does
+    if ! { : > "$RES/../.carplay_write_test" && rm -f "$RES/../.carplay_write_test"; } 2>/dev/null; then
+        for m in "${RES%/*}" "${RES%/*/*}" /fs/sda0 /fs/sdb0 /fs/usb0_0; do
+            [ -n "$m" ] && [ -d "$m" ] && mount -uw "$m" 2>/dev/null
+        done
     fi
-    if [ ! -e "$RES/../carplay_backup/libdm_modMain.so.stock" ]; then
-        # M.I.B. runs this with the card read-only: remount it, as the logging mod does
-        if ! { : > "$RES/../.carplay_write_test" && rm -f "$RES/../.carplay_write_test"; } 2>/dev/null; then
-            for m in "${RES%/*}" "${RES%/*/*}" /fs/sda0 /fs/sdb0 /fs/usb0_0; do
-                [ -n "$m" ] && [ -d "$m" ] && mount -uw "$m" 2>/dev/null
-            done
-        fi
-        mkdir -p "$RES/../carplay_backup" 2>/dev/null &&
-            cp "$DM_LIB.carplay-stock" "$RES/../carplay_backup/libdm_modMain.so.stock" 2>/dev/null &&
-            echo "  stock $DM_LIB copied to the card: carplay_backup/libdm_modMain.so.stock" ||
-            echo "  WARN could not copy the stock display manager to the card (the unit keeps $DM_LIB.carplay-stock)"
-    fi
+    mkdir -p "$RES/../carplay_backup" 2>/dev/null &&
+        backup_fresh "$DM_LIB.carplay-stock" "$RES/../carplay_backup/libdm_modMain.so.stock" 2>/dev/null &&
+        echo "  stock $DM_LIB copied to the card: carplay_backup/libdm_modMain.so.stock" ||
+        echo "  WARN could not copy the stock display manager to the card (the unit keeps $DM_LIB.carplay-stock)"
     chmod 755 "$DM_LIB.carplay-new" && mv -f "$DM_LIB.carplay-new" "$DM_LIB" ||
         { rm -f "$DM_LIB.carplay-new"; echo "  WARN could not activate the patched $DM_LIB; it stays as it was"; return 0; }
     echo "  $DM_LIB (alpha blend fix for the touch cursor ring; after the reboot)"
