@@ -207,6 +207,9 @@ static int g_camera_prepared_this_frame = 0;
 #define CAMERA_SETTLE_MAX_ROT  0.45f
 #define LIGHT_SETTLE_SPEED     (1.0f / 50.0f)
 
+static float g_release_cam_x = 0.0f, g_release_cam_y = 0.0f;
+static int g_was_following = 0;
+
 static void clear_combined_transition(void) {
     if (g_combined_window_active || g_slug_override > 0.0f) g_cached_state_valid = 0;
     g_slug_override = -1.0f;
@@ -223,6 +226,9 @@ static void clear_combined_transition(void) {
     g_next_cam_release_end_dist = 0.0f;
     g_xfade_mid_dist = 0.0f;
     g_last_combined_rot = 0.0f;
+    g_release_cam_x = 0.0f;
+    g_release_cam_y = 0.0f;
+    g_was_following = 0;
 }
 
 static void clear_camera_settle(void) {
@@ -626,10 +632,8 @@ static float path_curvature_factor(const route_path_t *p, float t) {
     if (dot < -1.0f) dot = -1.0f;
 
     float angle = acosf(dot);
-    /* Gentle arcs (roundabout ring) get mild slowdown, sharp junctions get full */
-    if (angle < 0.3f) return 0.7f;  /* mild slowdown on gentle arcs */
-    float factor = 1.0f / (1.0f + CURV_SLOWDOWN * angle);
-    return factor;
+    /* Continuous slowdown with curvature (avoids the hard 0.7 -> 0.29 jump at 0.3 rad). */
+    return 1.0f / (1.0f + CURV_SLOWDOWN * angle);
 }
 
 /* Compute slide window fractions and t_tail/t_head from g_route_slide.
@@ -656,8 +660,29 @@ static void rpath_sample(const route_path_t *p, float t, float *out_x, float *ou
     *out_y = p->py[p->pt_count - 1];
 }
 
+static float wrap_angle(float a) {
+    while (a > (float)M_PI) a -= 2.0f * (float)M_PI;
+    while (a < -(float)M_PI) a += 2.0f * (float)M_PI;
+    return a;
+}
+
+static float lerp_angle(float a, float b, float t) {
+    return a + wrap_angle(b - a) * t;
+}
+
+static int rpath_seg_angle(const route_path_t *p, int idx, float *out) {
+    float dx, dy;
+    if (idx < 1 || idx >= p->pt_count) return 0;
+    dx = p->px[idx] - p->px[idx - 1];
+    dy = p->py[idx] - p->py[idx - 1];
+    if (dx * dx + dy * dy <= 1e-8f) return 0;
+    *out = atan2f(dy, dx);
+    return 1;
+}
+
 static float rpath_sample_heading(const route_path_t *p, float t) {
     float target;
+    float cur;
     int i;
 
     if (p->pt_count < 2) return (float)(M_PI * 0.5);
@@ -667,30 +692,21 @@ static float rpath_sample_heading(const route_path_t *p, float t) {
     target = t * p->total_length;
 
     for (i = 1; i < p->pt_count; i++) {
-        if (p->dist[i] >= target) {
-            float dx = p->px[i] - p->px[i - 1];
-            float dy = p->py[i] - p->py[i - 1];
-            if (dx * dx + dy * dy > 1e-8f) return atan2f(dy, dx);
+        if (p->dist[i] >= target && rpath_seg_angle(p, i, &cur)) {
+            float seg_len = p->dist[i] - p->dist[i - 1];
+            float frac = (seg_len > 1e-6f) ? (target - p->dist[i - 1]) / seg_len : 0.0f;
+            float prev, next, h0, h1;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            h0 = rpath_seg_angle(p, i - 1, &prev) ? lerp_angle(prev, cur, 0.5f) : cur;
+            h1 = rpath_seg_angle(p, i + 1, &next) ? lerp_angle(cur, next, 0.5f) : cur;
+            return wrap_angle(lerp_angle(h0, h1, frac));
         }
     }
 
-    {
-        float dx = p->px[p->pt_count - 1] - p->px[p->pt_count - 2];
-        float dy = p->py[p->pt_count - 1] - p->py[p->pt_count - 2];
-        if (dx * dx + dy * dy > 1e-8f) return atan2f(dy, dx);
-    }
+    if (rpath_seg_angle(p, p->pt_count - 1, &cur)) return cur;
 
     return (float)(M_PI * 0.5);
-}
-
-static float wrap_angle(float a) {
-    while (a > (float)M_PI) a -= 2.0f * (float)M_PI;
-    while (a < -(float)M_PI) a += 2.0f * (float)M_PI;
-    return a;
-}
-
-static float lerp_angle(float a, float b, float t) {
-    return a + wrap_angle(b - a) * t;
 }
 
 static float release_blend01(float t) {
@@ -767,9 +783,6 @@ static void update_camera_settle(void) {
     }
 }
 
-static float g_release_cam_x = 0.0f, g_release_cam_y = 0.0f;
-static int g_was_following = 0;
-
 static void update_combined_camera(void) {
     float total = g_route_path.total_length;
     float head_dist;
@@ -796,7 +809,9 @@ static void update_combined_camera(void) {
         rpath_sample(&g_route_path, g_t_head, &follow_x, &follow_y);
         follow_rot = rpath_sample_heading(&g_route_path, g_t_head) - (float)(M_PI * 0.5);
         blend = 2.0f * blend - blend * blend;
-        apply_camera_pose(follow_x * blend, follow_y * blend, lerp_angle(0.0f, follow_rot, blend));
+        g_release_cam_x = follow_x * blend;
+        g_release_cam_y = follow_y * blend;
+        apply_camera_pose(g_release_cam_x, g_release_cam_y, lerp_angle(0.0f, follow_rot, blend));
         return;
     }
 
@@ -824,7 +839,7 @@ static void update_combined_camera(void) {
         float denom = g_next_cam_release_end_dist - g_next_cam_follow_dist;
         float blend = (denom > 1e-4f) ? (head_dist - g_next_cam_follow_dist) / denom : 1.0f;
         float cam_rot;
-        float spring = 0.07f;
+        float spring = 1.0f - powf(1.0f - 0.07f, render_frame_step());
 
         if (blend > 1.0f) blend = 1.0f;
 

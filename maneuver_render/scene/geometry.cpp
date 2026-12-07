@@ -67,7 +67,37 @@ static bool collapsed_corner(const route_seg_t &s, float offset, float *x, float
     return true;
 }
 
-void Builder::exit_point(int i, float offset, float *x, float *y) {
+struct CollapsedCorner {
+    float cx, cy, radius;
+    float mx, my;
+    float tx1, ty1;
+    float ex, ey;
+};
+
+static int collect_collapsed_corners(const route_path_t &path, float offset, CollapsedCorner *out) {
+    int count = 0;
+    for (int k = 0; k < path.seg_count && count < RPATH_MAX_SEGS; ++k) {
+        const route_seg_t &s = path.segs[k];
+        float mx, my;
+        if (collapsed_corner(s, offset, &mx, &my)) {
+            float sign = s.end_rad >= s.start_rad ? 1.f : -1.f;
+            CollapsedCorner &cc = out[count++];
+            cc.cx = s.cx;
+            cc.cy = s.cy;
+            cc.radius = s.radius;
+            cc.mx = mx;
+            cc.my = my;
+            cc.tx1 = -sinf(s.end_rad) * sign;
+            cc.ty1 = cosf(s.end_rad) * sign;
+            cc.ex = s.cx + s.radius * cosf(s.end_rad);
+            cc.ey = s.cy + s.radius * sinf(s.end_rad);
+        }
+    }
+    return count;
+}
+
+static void eval_exit_point(const route_path_t &path, int i, float offset, const CollapsedCorner *corners,
+                            int corner_count, float *x, float *y) {
     int n = path.pt_count;
     float dx, dy, len;
     if (i >= n) {
@@ -98,24 +128,23 @@ void Builder::exit_point(int i, float offset, float *x, float *y) {
      * that arc to the offset tangents' intersection. Also trim the outgoing
      * line against this corner: a short exit can end before the corner, and
      * connecting it backwards paints a white spur across the approach. */
-    for (int k = 0; k < path.seg_count; ++k) {
-        const route_seg_t *s = &path.segs[k];
-        float sign = s->end_rad >= s->start_rad ? 1.f : -1.f;
-        float mx, my;
-        if (collapsed_corner(*s, offset, &mx, &my)) {
-            float tx1 = -sinf(s->end_rad) * sign, ty1 = cosf(s->end_rad) * sign;
-            float ex = s->cx + s->radius * cosf(s->end_rad);
-            float ey = s->cy + s->radius * sinf(s->end_rad);
-            int on_arc = fabsf(hypotf(center_x - s->cx, center_y - s->cy) - s->radius) < 1e-5f;
-            int on_exit = fabsf((center_x - ex) * ty1 - (center_y - ey) * tx1) < 1e-5f &&
-                          (center_x - ex) * tx1 + (center_y - ey) * ty1 >= -1e-5f;
-            if (on_arc || (on_exit && (*x - mx) * tx1 + (*y - my) * ty1 < 0)) {
-                *x = mx;
-                *y = my;
-                return;
-            }
+    for (int k = 0; k < corner_count; ++k) {
+        const CollapsedCorner &cc = corners[k];
+        int on_arc = fabsf(hypotf(center_x - cc.cx, center_y - cc.cy) - cc.radius) < 1e-5f;
+        int on_exit = fabsf((center_x - cc.ex) * cc.ty1 - (center_y - cc.ey) * cc.tx1) < 1e-5f &&
+                      (center_x - cc.ex) * cc.tx1 + (center_y - cc.ey) * cc.ty1 >= -1e-5f;
+        if (on_arc || (on_exit && (*x - cc.mx) * cc.tx1 + (*y - cc.my) * cc.ty1 < 0)) {
+            *x = cc.mx;
+            *y = cc.my;
+            return;
         }
     }
+}
+
+void Builder::exit_point(int i, float offset, float *x, float *y) {
+    CollapsedCorner corners[RPATH_MAX_SEGS];
+    int corner_count = collect_collapsed_corners(path, offset, corners);
+    eval_exit_point(path, i, offset, corners, corner_count, x, y);
 }
 
 void Builder::exit_fade_begin(void) {
@@ -129,15 +158,27 @@ void Builder::exit_fade_end(void) {
 }
 
 void Builder::exit_strip(float lo, float hi, Color color) {
+    if (path.pt_count < 0) {
+        exit_fade_end();
+        return;
+    }
+    CollapsedCorner lo_corners[RPATH_MAX_SEGS], hi_corners[RPATH_MAX_SEGS];
+    int lo_count = collect_collapsed_corners(path, lo, lo_corners);
+    int hi_count = collect_collapsed_corners(path, hi, hi_corners);
+    float ax, ay, bx, by;
+    eval_exit_point(path, 0, lo, lo_corners, lo_count, &ax, &ay);
+    eval_exit_point(path, 0, hi, hi_corners, hi_count, &bx, &by);
     for (int i = 1; i <= path.pt_count + 1; ++i) {
-        float ax, ay, bx, by, cx, cy, dx, dy;
-        exit_point(i - 1, lo, &ax, &ay);
-        exit_point(i - 1, hi, &bx, &by);
-        exit_point(i, hi, &cx, &cy);
-        exit_point(i, lo, &dx, &dy);
+        float cx, cy, dx, dy;
+        eval_exit_point(path, i, hi, hi_corners, hi_count, &cx, &cy);
+        eval_exit_point(path, i, lo, lo_corners, lo_count, &dx, &dy);
         if (i == path.pt_count + 1) exit_fade_begin();
         triangle(ax, ay, bx, by, cx, cy, color, 1);
         triangle(ax, ay, cx, cy, dx, dy, color, 1);
+        ax = dx;
+        ay = dy;
+        bx = cx;
+        by = cy;
     }
     exit_fade_end();
 }
