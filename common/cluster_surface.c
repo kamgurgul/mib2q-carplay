@@ -8,6 +8,7 @@
 #include "cluster_surface.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -36,6 +37,7 @@ struct cluster_surface {
     screen_window_t win;
     int expected;      /* had a window at least once            */
     int manager_seen;  /* observed CS_MANAGER_STRING at least once */
+    int has_recreated;
     struct timespec last_recreate;
 };
 
@@ -125,7 +127,7 @@ screen_context_t cluster_surface_context(cluster_surface_t *s) {
 
 int cluster_surface_lost(cluster_surface_t *s) {
     int visible = -1;
-    char mgr[64];
+    char mgr[64] = {0};
 
     if (!s || !s->expected) return 0;
     if (!s->win) return 1;                 /* a previous recreate failed */
@@ -143,9 +145,9 @@ int cluster_surface_lost(cluster_surface_t *s) {
     /* Probe 2: still in the DM managed group.  Only treat a mismatch as a genuine
      * disown after we have seen the expected value at least once (some drivers may
      * not populate MANAGER_STRING — never disown on that alone). */
-    mgr[0] = '\0';
     errno = 0;
     if (screen_get_window_property_cv(s->win, SCREEN_PROPERTY_MANAGER_STRING, (int)sizeof(mgr) - 1, mgr) == 0) {
+        mgr[sizeof(mgr) - 1] = '\0';
         if (strcmp(mgr, CS_MANAGER_STRING) == 0) {
             s->manager_seen = 1;
         } else if (s->manager_seen) {
@@ -158,16 +160,19 @@ int cluster_surface_lost(cluster_surface_t *s) {
 
 int cluster_surface_recreate(cluster_surface_t *s) {
     struct timespec now;
-    long dms;
+    int64_t dms;
 
     if (!s) return -1;
 
     /* Backoff: at most one recreate per 100 ms (avoid tit-for-tat flapping). */
     clock_gettime(CLOCK_MONOTONIC, &now);
-    dms =
-        (long)(now.tv_sec - s->last_recreate.tv_sec) * 1000 + (long)(now.tv_nsec - s->last_recreate.tv_nsec) / 1000000;
-    if (s->last_recreate.tv_sec != 0 && dms < 100) return -1;
+    if (s->has_recreated) {
+        dms = ((int64_t)now.tv_sec - (int64_t)s->last_recreate.tv_sec) * 1000LL +
+              ((int64_t)now.tv_nsec - (int64_t)s->last_recreate.tv_nsec) / 1000000LL;
+        if (dms >= 0 && dms < 100) return -1;
+    }
     s->last_recreate = now;
+    s->has_recreated = 1;
 
     if (s->win) {
         screen_destroy_window(s->win);

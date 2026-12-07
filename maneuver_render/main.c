@@ -449,6 +449,24 @@ int main(int argc, char **argv) {
 
     fprintf(stderr, "%s maneuver_render: starting %dx%d\n", log_stamp(), WINDOW_W, WINDOW_H);
 
+#ifdef PLATFORM_QNX
+    /* Raise our scheduling priority to match native HMI graphics workers
+     * (typically 13-18 on QNX 6.5) BEFORE spawning the watchdog so the watchdog
+     * inherits the same priority and cannot be starved by the main loop.
+     * Default user priority 10 lets busy iAP2 / dio_manager / Java HMI threads
+     * preempt us for ~14-16 vsync cycles at a time, which manifests as 245 ms
+     * render stalls every ~530 ms.  At priority 15 we sit in the same league as
+     * the cluster compositor's own workers and are no longer starved.
+     *
+     * Failure (EPERM if not root) is non-fatal — we'll still run, just
+     * with stalls. */
+    if (setprio(0, 15) < 0) {
+        fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n", strerror(errno));
+    } else {
+        fprintf(stderr, "maneuver_render: priority raised to 15\n");
+    }
+#endif
+
     /* Cover platform_init as well as runtime/teardown. A process blocked in
      * eglInitialize has a valid PID but no useful output; the supervisor's
      * PID-only maneuver health probe cannot detect it. Cold graphics gets a
@@ -460,23 +478,6 @@ int main(int argc, char **argv) {
         else
             fprintf(stderr, "maneuver_render: progress watchdog create failed\n");
     }
-
-#ifdef PLATFORM_QNX
-    /* Raise our scheduling priority to match native HMI graphics workers
-     * (typically 13-18 on QNX 6.5).  Default user priority 10 lets busy
-     * iAP2 / dio_manager / Java HMI threads preempt us for ~14-16 vsync
-     * cycles at a time, which manifests as 245 ms render stalls every
-     * ~530 ms.  At priority 15 we sit in the same league as the cluster
-     * compositor's own workers and are no longer starved.
-     *
-     * Failure (EPERM if not root) is non-fatal — we'll still run, just
-     * with stalls. */
-    if (setprio(0, 15) < 0) {
-        fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n", strerror(errno));
-    } else {
-        fprintf(stderr, "maneuver_render: priority raised to 15\n");
-    }
-#endif
 
     if (platform_init(WINDOW_W, WINDOW_H) < 0) {
         fprintf(stderr, "maneuver_render: platform init failed\n");
@@ -541,6 +542,8 @@ int main(int argc, char **argv) {
     int dirty = 1;
     int running = 1;
     int announced_first_frame = 0;
+    /* Reset watchdog's stall counter before shortening its timeout from 15 s to 5 s. */
+    __sync_fetch_and_add(&g_loop_progress, 1);
     g_render_loop_started = 1;
 
 #ifdef CR_DIAG_FRAME_LOG
@@ -632,13 +635,20 @@ int main(int argc, char **argv) {
             }
             switch (cmd.cmd) {
             case CMD_MANEUVER: {
+                uint8_t prev_flags = pending_flags;
                 cr_decode_maneuver(&cmd, &pending_maneuver);
-                pending_flags = cr_merge_maneuver_flags(got_maneuver, pending_flags, cmd.flags);
-                pending_perspective = cmd.payload[43];
-                got_progress = 1;
-                progress_level = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[44] : 0;
-                progress_mode = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[45] : 0;
-                progress_state = cr_progress_decode(cmd.flags, cmd.payload[42], progress_mode);
+                pending_flags = cr_merge_maneuver_flags(got_maneuver, prev_flags, cmd.flags);
+                if (cmd.flags & MAN_FLAG_SET_PERSP) {
+                    pending_perspective = cmd.payload[43];
+                } else if (got_maneuver && (prev_flags & MAN_FLAG_SET_PERSP)) {
+                    pending_flags |= MAN_FLAG_SET_PERSP;
+                }
+                if (!(cmd.flags & MAN_FLAG_REFRESH) || (cmd.flags & MAN_FLAG_PROGRESS)) {
+                    got_progress = 1;
+                    progress_level = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[44] : 0;
+                    progress_mode = (cmd.flags & MAN_FLAG_PROGRESS) ? cmd.payload[45] : 0;
+                    progress_state = cr_progress_decode(cmd.flags, cmd.payload[42], progress_mode);
+                }
                 got_maneuver = 1;
                 break;
             }
@@ -692,6 +702,7 @@ int main(int argc, char **argv) {
             case CMD_CLEAR:
                 /* CLEAR wins over an earlier MANEUVER drained in this same loop. */
                 got_maneuver = 0;
+                pending_flags = 0;
                 got_progress = 0;
                 clear_maneuver();
                 announced_first_frame = 0;
@@ -805,7 +816,13 @@ int main(int argc, char **argv) {
         g_engine.dirty = 0;
 
         int rendered_this_frame = 0;
-        if (dirty) {
+        if (dirty && !platform_surface_ready()) {
+            watch_stage(WATCH_WINDOW_PROBE);
+            platform_check_and_recover_window();
+            watch_stage(WATCH_IDLE);
+            if (!platform_surface_ready()) g_engine.dirty = 1;
+        }
+        if (dirty && platform_surface_ready()) {
             rendered_this_frame = 1;
 #ifdef CR_DIAG_FRAME_LOG
             struct timespec rt_start;
@@ -943,7 +960,7 @@ int main(int argc, char **argv) {
             if (timespec_elapsed_at_least(&t_start, &health_last, 5, 0)) {
                 health_last = t_start;
                 watch_stage(WATCH_WINDOW_PROBE);
-                platform_check_and_recover_window();
+                if (platform_check_and_recover_window()) g_engine.dirty = 1;
                 watch_stage(WATCH_IDLE);
             }
         }
@@ -1049,7 +1066,7 @@ int main(int argc, char **argv) {
     cr_scene_destroy(g_engine.current_scene);
     cr_scene_destroy(g_engine.next_scene);
     cr_lane_panel_destroy(g_lane_panel);
-    render_shutdown();
+    if (platform_surface_ready()) render_shutdown();
     platform_shutdown();
     g_renderer_running = 0;
 

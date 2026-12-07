@@ -132,6 +132,7 @@ struct cr_lane_panel {
     double changed;
     const cr_scene_t *frame_scenes[2];
     unsigned frame_builds[2];
+    int frame_ready[2];
     float framing[3];
     int frame_cached;
 };
@@ -243,12 +244,13 @@ void cr_lane_panel_framing(cr_lane_panel_t *p,const cr_scene_t *current,
                            const cr_scene_t *next,float out[3]) {
     out[0]=out[1]=out[2]=0;
     if(!p || !p->current.count)return;
-    const cr_scene_t *scenes[]={current,next};unsigned builds[2]={0,0};
+    const cr_scene_t *scenes[]={current,next};unsigned builds[2]={0,0};int ready[2]={0,0};
     bool same=p->frame_cached;
     for(int i=0;i<2;++i) {
         const cr_scene_info_t *info=cr_scene_info(scenes[i]);
         if(info)builds[i]=info->builds;
-        if(scenes[i]!=p->frame_scenes[i] || builds[i]!=p->frame_builds[i])same=false;
+        ready[i]=cr_scene_route(scenes[i])!=nullptr?1:0;
+        if(scenes[i]!=p->frame_scenes[i] || builds[i]!=p->frame_builds[i] || ready[i]!=p->frame_ready[i])same=false;
     }
     if(!same) {
         const float safe[]={CR_POPUP_X+4.f,CR_POPUP_Y+4.f,CR_POPUP_X+CR_POPUP_W-4.f,
@@ -277,7 +279,7 @@ void cr_lane_panel_framing(cr_lane_panel_t *p,const cr_scene_t *current,
             if(cost<best) {best=cost;p->framing[0]=x;p->framing[1]=y;p->framing[2]=dolly;}
             if(overflow<.01f)break;
         }
-        for(int i=0;i<2;++i) {p->frame_scenes[i]=scenes[i];p->frame_builds[i]=builds[i];}
+        for(int i=0;i<2;++i) {p->frame_scenes[i]=scenes[i];p->frame_builds[i]=builds[i];p->frame_ready[i]=ready[i];}
         p->frame_cached=1;
     }
     std::memcpy(out,p->framing,sizeof(p->framing));

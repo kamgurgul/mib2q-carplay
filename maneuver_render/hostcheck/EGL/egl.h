@@ -18,6 +18,7 @@ typedef unsigned int EGLBoolean;
 #define EGL_DEFAULT_DISPLAY        ((EGLNativeDisplayType)0)
 #define EGL_FALSE                  0
 #define EGL_TRUE                   1
+#define EGL_CONTEXT_LOST           0x300E
 #define EGL_NONE                   0x3038
 #define EGL_SURFACE_TYPE           0x3033
 #define EGL_WINDOW_BIT             0x0004

@@ -116,6 +116,18 @@ static int glpc_read_all(int fd, void *buf, size_t n) {
     return 0;
 }
 
+static int glpc_write_all(int fd, const void *buf, size_t n) {
+    const char *p = (const char *)buf;
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return -1;
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
 /* 1 = program is linked from the cache; 0 = caller must compile. */
 static int glpc_load(GLuint prog, const char *tag, const char *vs, const char *fs) {
     glpc_get_fn get;
@@ -138,7 +150,11 @@ static int glpc_load(GLuint prog, const char *tag, const char *vs, const char *f
         return 0;
     }
     data = malloc(hdr.length);
-    if (!data || glpc_read_all(fd, data, hdr.length) != 0) {
+    if (!data) {
+        close(fd);
+        return 0;
+    }
+    if (glpc_read_all(fd, data, hdr.length) != 0) {
         free(data);
         close(fd);
         unlink(path);
@@ -191,7 +207,7 @@ static void glpc_store(GLuint prog, const char *tag, const char *vs, const char 
         free(data);
         return;
     }
-    bad = write(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) || write(fd, data, (size_t)got) != (ssize_t)got;
+    bad = glpc_write_all(fd, &hdr, sizeof(hdr)) != 0 || glpc_write_all(fd, data, (size_t)got) != 0;
     bad |= fsync(fd) != 0;
     bad |= close(fd) != 0;
     free(data);

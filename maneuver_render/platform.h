@@ -38,6 +38,11 @@ void platform_get_routing_ids(int *display_id, int *context_id, int *displayable
  * QNX uses dmdt gs/sc; other platforms no-op. */
 void platform_ensure_focus(void);
 
+/* Returns 1 when a draw surface and current GL context are available for
+ * rendering/readback/teardown, 0 otherwise (e.g. QNX surface mid-recovery or
+ * EGL_CONTEXT_LOST). */
+int platform_surface_ready(void);
+
 /* Health-check our screen window and recover (recreate) if we have lost
  * the displaymanager binding.  Two failure modes covered:
  *   1. Window destroyed cross-process — screen_get_window_property_iv
@@ -49,8 +54,9 @@ void platform_ensure_focus(void);
  * On detection, tears down EGL surface, calls display_create_window
  * again to register a fresh ID="20" window with displaymanager, recreates
  * EGL surface.  Includes 100 ms backoff so flapping doesn't loop.
- * No-op on non-QNX platforms. */
-void platform_check_and_recover_window(void);
+ * Returns 1 if the window was recreated or the surface is still missing,
+ * 0 otherwise. No-op returning 0 on non-QNX platforms. */
+int platform_check_and_recover_window(void);
 
 /* Release the displayable binding back to the native owner (QNX:
  * explicit screen_destroy_window on our window).  Counterpart to

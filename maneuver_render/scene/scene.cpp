@@ -46,6 +46,11 @@ bool same_maneuver(const maneuver_state_t &a, const maneuver_state_t &b) {
 bool same_input(const cr_scene_input_t &a, const cr_scene_input_t &b) {
     return a.generation == b.generation && same_maneuver(a.maneuver, b.maneuver);
 }
+int fail_prepare(cr_scene *s, bool was_ready) {
+    if (was_ready)
+        ++s->info.builds;
+    return 0;
+}
 } // namespace
 
 extern "C" cr_scene_t *cr_scene_create(void) {
@@ -84,23 +89,24 @@ extern "C" int cr_scene_prepare(cr_scene_t *s, const cr_scene_input_t *input, co
     if (!s)
         return 0;
     if (!input || !view) {
+        bool was_ready = s->ready;
         s->ready = false;
-        return 0;
+        return fail_prepare(s, was_ready);
     }
     bool was_ready = s->ready;
     s->ready = false;
     if (input->maneuver.icon < ICON_NONE || input->maneuver.icon >= ICON_COUNT ||
         !std::isfinite(input->maneuver.exit_angle) || std::fabs(input->maneuver.exit_angle) > 180 || input->maneuver.junction_angle_count < 0 ||
         input->maneuver.junction_angle_count > MAX_JUNCTION_ANGLES)
-        return 0;
+        return fail_prepare(s, was_ready);
     for (int i = 0; i < 16; ++i)
         if (!std::isfinite(view->projection[i]))
-            return 0;
+            return fail_prepare(s, was_ready);
     for (int i = 0; i < input->maneuver.junction_angle_count; ++i)
         if (!std::isfinite(input->maneuver.junction_angles[i]) || std::fabs(input->maneuver.junction_angles[i]) > 180)
-            return 0;
+            return fail_prepare(s, was_ready);
     if (view->projection[15] <= 1e-6f)
-        return 0;
+        return fail_prepare(s, was_ready);
     cr_scene_input_t normalized = *input;
     if (was_ready && same_input(s->input, normalized) && s->view.compact == view->compact &&
         !std::memcmp(s->view.projection, view->projection, sizeof(view->projection))) {
@@ -127,7 +133,7 @@ extern "C" int cr_scene_prepare(cr_scene_t *s, const cr_scene_input_t *input, co
     if (kind == CR_SCENE_NATIVE)
         b.compile_native(&m);
     if (b.failed || (!b.mesh.valid && m.icon != ICON_NONE))
-        return 0;
+        return fail_prepare(s, was_ready);
     s->route = b.path;
     /* The native motion engine adds its own animation extensions. Masks keep
      * the longer hidden pavement; the route retains its nominal entry. */

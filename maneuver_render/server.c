@@ -19,7 +19,9 @@
 
 #include "log_stamp.h"
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -34,7 +36,14 @@
 
 static int g_server_fd = -1;        /* connected fd to Java BAPBridge */
 static int g_target_port = 0;
-static struct timeval g_last_retry = {0, 0};
+static int64_t g_last_retry_ms = 0;
+static int g_has_last_retry = 0;
+
+static int64_t server_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)ts.tv_nsec / 1000000LL;
+}
 
 #define RECV_BUF_SIZE 512
 static uint8_t g_recv_buf[RECV_BUF_SIZE];
@@ -100,6 +109,7 @@ static void flush_event_queue(void) {
             g_event_count--;
             continue;
         }
+        if (k < 0 && errno == EINTR) continue;
         if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
 
         /* A short TCP write cannot be resumed as a fresh 48-byte protocol
@@ -176,6 +186,7 @@ static int try_connect(void) {
 int cr_server_init(int port) {
     g_target_port = port;
     g_ever_connected = 0;
+    g_has_last_retry = 0;
     clear_event_queue();
 
     /* First connect attempt — Java should already be listening. */
@@ -184,7 +195,8 @@ int cr_server_init(int port) {
         g_ever_connected = 1;
         fprintf(stderr, "%s server: connected to 127.0.0.1:%d\n", log_stamp(), port);
     } else {
-        gettimeofday(&g_last_retry, NULL);
+        g_last_retry_ms = server_now_ms();
+        g_has_last_retry = 1;
         fprintf(stderr, "server: 127.0.0.1:%d not yet listening, will retry\n", port);
     }
     g_recv_len = 0;
@@ -195,12 +207,11 @@ void cr_server_poll(void) {
     /* Reconnect if disconnected, using a fast 50 ms cadence until the first
      * handshake completes and 200 ms afterwards. */
     if (g_server_fd < 0 && g_target_port > 0) {
-        struct timeval now;
-        long retry_ms = g_ever_connected ? RETRY_INTERVAL_MS : FAST_RETRY_INTERVAL_MS;
-        gettimeofday(&now, NULL);
-        long since_ms = (now.tv_sec - g_last_retry.tv_sec) * 1000L + (now.tv_usec - g_last_retry.tv_usec) / 1000L;
-        if (since_ms >= retry_ms || since_ms < 0) {
-            g_last_retry = now;
+        int64_t now_ms = server_now_ms();
+        int64_t retry_ms = g_ever_connected ? RETRY_INTERVAL_MS : FAST_RETRY_INTERVAL_MS;
+        if (!g_has_last_retry || now_ms < g_last_retry_ms || now_ms - g_last_retry_ms >= retry_ms) {
+            g_last_retry_ms = now_ms;
+            g_has_last_retry = 1;
             g_server_fd = try_connect();
             if (g_server_fd >= 0) {
                 g_ever_connected = 1;
