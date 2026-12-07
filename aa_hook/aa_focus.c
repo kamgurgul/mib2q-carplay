@@ -85,6 +85,10 @@ void aa_focus_setup_done(void *sink) {
     paused = 0;
 }
 
+int aa_focus_is_paused(void *sink) {
+    return sink && sink == cur && focus_ready_sink == sink && ((const unsigned char *)sink)[4] && paused;
+}
+
 void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
     uint64_t now;
     int want_pause, wanted, new_wait = 0;

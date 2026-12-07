@@ -251,17 +251,17 @@ static unsigned nav_lanes_record(unsigned seq, int lanes, const char *text, char
     return NAV_LANES_REC;
 }
 
-/* "0.3" -> 300 (x1000, rounded); returns -1 if not a plain decimal */
-static long e3(const unsigned char *s, unsigned n) {
-    long whole = 0, frac = 0, scale = 1000;
+/* "0.3" -> 300 (x1000); returns -1 if not a plain decimal, capped at INT32_MAX */
+static int32_t e3(const unsigned char *s, unsigned n) {
+    int64_t whole = 0, frac = 0, scale = 1000, res;
     unsigned i = 0;
     int dot = 0, digits = 0;
     for (; i < n; i++) {
         if (s[i] >= '0' && s[i] <= '9') {
             digits = 1;
-            if (!dot)
-                whole = whole * 10 + (s[i] - '0');
-            else if (scale > 1) {
+            if (!dot) {
+                if (whole <= INT32_MAX / 1000) whole = whole * 10 + (s[i] - '0');
+            } else if (scale > 1) {
                 scale /= 10;
                 frac += (s[i] - '0') * scale;
             }
@@ -270,7 +270,9 @@ static long e3(const unsigned char *s, unsigned n) {
         else
             return -1;
     }
-    return digits ? whole * 1000 + frac : -1;
+    if (!digits) return -1;
+    res = whole * 1000 + frac;
+    return res > INT32_MAX ? INT32_MAX : (int32_t)res;
 }
 
 /* 0x8007 NavigationCurrentPosition body -> 0x8005 NavigationNextTurnDistanceEvent body. Also returns
@@ -281,23 +283,24 @@ int aa_nav_position_to_legacy(const unsigned char *in, unsigned n, unsigned char
     unsigned f, w, o = 0;
     uint64_t v;
     int have = 0;
-    long meters = 0, secs = 0, disp = -1;
-    unsigned units = 0;
+    int32_t meters = 0, secs = 0, disp = -1;
+    uint32_t units = 0;
     if (road_out && road_max) road_out[0] = 0;
     while (pb_next(&b, &f, &w, &v, &s)) {
         if (f == 1 && w == 2) {                               /* step_distance */
             while (pb_next(&s, &f, &w, &v, &x)) {
-                if (f == 2 && w == 0)
-                    secs = (long)(int64_t)v;
-                else if (f == 1 && w == 2) {                  /* NavigationDistance */
+                if (f == 2 && w == 0) {
+                    int64_t sv = (int64_t)v;
+                    secs = sv <= 0 ? 0 : sv > INT32_MAX ? INT32_MAX : (int32_t)sv;
+                } else if (f == 1 && w == 2) {                /* NavigationDistance */
                     have = 1;
                     while (pb_next(&x, &f, &w, &v, &y)) {
                         if (f == 1 && w == 0)
-                            meters = (long)(int32_t)v;
+                            meters = (int32_t)v;
                         else if (f == 2 && w == 2)
                             disp = e3(y.p, (unsigned)(y.e - y.p));
                         else if (f == 3 && w == 0)
-                            units = (unsigned)v;
+                            units = (uint32_t)v;
                     }
                 }
             }
@@ -376,7 +379,7 @@ void aa_nav_translate(unsigned char ch, const void *shared) {
     base = rd(io, 0);
     off = rd(io, 8);
     end = rd(io, 12);
-    if (!base || end < off + 2 || end - off > 64u * 1024u) return;
+    if (!base || end < off || end - off < 2 || end - off > 64u * 1024u || (uint64_t)base + end > 0xffffffffULL) return;
     p = (unsigned char *)(uintptr_t)(base + off);
     n = end - off;
     id = ((unsigned)p[0] << 8) | p[1];

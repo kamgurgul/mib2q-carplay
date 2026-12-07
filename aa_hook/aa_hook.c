@@ -231,8 +231,8 @@ EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *, 
 
 static int secondary_setup(void *sink, int type) {
     aa_log("cluster.setup service=%u channel=%u codec=%d", video_service, u8(sink, 5), type);
-    if (type != 3) return -8;           /* stock accepts H.264 (codec type 3) only */
-    send_config(sink, 2);               /* the verified stock handleSetup status value */
+    if (!registered || type != 3) return -8;   /* stock accepts H.264 (codec type 3) only */
+    send_config(sink, 2);                      /* the verified stock handleSetup status value */
     set_focus(sink, 1, 1);
     aa_focus_setup_done(sink);
     return 0;
@@ -245,7 +245,7 @@ static int secondary_configuration(void *sink, int config) {
 }
 
 static void secondary_start(void *sink, int session) {
-    if (captured_session) aa_tee_reset("next_playback");
+    if (captured_session) aa_tee_next_playback("next_playback");
     captured_session = 1;
     frame_count = frame_bytes = 0;
     aa_log("cluster.start session=%d service=%u channel=%u", session, video_service, u8(sink, 5));
@@ -253,6 +253,7 @@ static void secondary_start(void *sink, int session) {
 
 static void secondary_stop(void *sink, int session) {
     (void)sink;
+    captured_session = 0;
     aa_log("cluster.stop session=%d frames=%lu bytes=%lu", session, frame_count, frame_bytes);
     aa_tee_reset("playback_stop");
 }
@@ -283,9 +284,14 @@ static void secondary_data(void *sink, uint64_t timestamp, const void *shared, u
 
 static int secondary_focus(void *sink, const void *request) {
     int mode = request ? (int)u32(request, 0x2c) : 0;
-    aa_log("cluster.focus_request mode=%d", mode);
-    if (mode != 1 && mode != 2) return 0;
-    set_focus(sink, mode, 0);
+    int reply = mode;
+    if (mode != 1 && mode != 2) {
+        aa_log("cluster.focus_request mode=%d", mode);
+        return 0;
+    }
+    if (mode == 1 && aa_focus_is_paused(sink)) reply = 2;
+    aa_log("cluster.focus_request mode=%d reply=%d", mode, reply);
+    set_focus(sink, reply, 0);
     return 1;
 }
 
@@ -297,8 +303,11 @@ static int secondary_closed(void *sink, unsigned char channel) {
 
 static void secondary_gone(void) {
     aa_tee_reset("sink_destructor");
+    captured_session = 0;
     registered = 0;
+    attempted = 0;
     secondary = NULL;
+    input_endpoint = NULL;
     input_channel = 256;
 }
 
@@ -317,6 +326,7 @@ static void secondary_delete(void *sink) {
 static void input_discovery(void *endpoint, void *response) {
     unsigned char input[14] = {0x0a, 0x0c, 0x08, 0, 0x22, 0x08, 0x0a, 0x04, 0x17, 0x80, 0x80, 0x04, 0x28, 1};
     (void)endpoint;
+    if (!registered) return;
     input[3] = (unsigned char)input_service;
     aa_log("discovery.input service=%u display_id=1 metadata_ok=%d", input_service,
            unknown(response, input, sizeof(input)));
@@ -324,6 +334,7 @@ static void input_discovery(void *endpoint, void *response) {
 
 static int input_route(void *endpoint, unsigned char channel, unsigned short id, const void *shared) {
     (void)shared;
+    if (!registered) return -4;
     if (id == 0x8002) {                 /* KeyBindingRequest -> success */
         unsigned char reply[4] = {0x80, 3, 8, 0};
         queue_encrypted((void *)(uintptr_t)u32(endpoint, 8), channel, reply, sizeof(reply));
@@ -397,11 +408,22 @@ static void build_sink(void *receiver, void *main_sink) {
     real_config(secondary, AA_CODEC_RES_1080P, cluster_fps, AA_MARGIN_W, AA_MARGIN_H, aa_dpi(), 3, 10000);
     if (u32(secondary, 0x44) - u32(secondary, 0x40) != 8) {
         aa_log("cluster.refused reason=configuration_vector");
+        secondary = NULL;
+        free(input_endpoint);
+        input_endpoint = NULL;
         return;
     }
-    aa_uiconfig_sink(secondary);
-    registered = real_register(receiver, secondary) != 0;
-    if (registered) registered = real_register(receiver, input_endpoint) != 0;
+    /* Register the inert input endpoint first so its failure never leaves secondary registered
+     * without registered = 1 (and if secondary fails, input_discovery/input_route stay no-ops). */
+    if (real_register(receiver, input_endpoint) != 0) {
+        aa_uiconfig_sink(secondary);
+        registered = real_register(receiver, secondary) != 0;
+        if (!registered) secondary = NULL;
+    } else {
+        secondary = NULL;
+        free(input_endpoint);
+        input_endpoint = NULL;
+    }
     aa_log("cluster.register ok=%d video_service=%u input_service=%u codec=%dx%d@%d viewport=%dx%d", registered,
            video_service, input_service, AA_STREAM_W, AA_STREAM_H, cluster_fps, AA_VIEW_W, AA_VIEW_H);
 }
@@ -437,6 +459,7 @@ EXPORT void _ZN9VideoSink25addSupportedConfigurationEiiiiiii(void *s, int a, int
 EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *sink, void *response) {
     void *service, *media;
     unsigned char meta[4] = {0x30, 0, 0x38, 0};   /* display type / display id */
+    if (secondary && sink == secondary && !registered) return;
     if (real_discovery) real_discovery(sink, response);
     if (!registered || !response || (sink != primary && sink != secondary)) return;
     service = last_service(response);
@@ -678,10 +701,6 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         aa_log("init disabled reason=%s", AA_MARKER_OFF);
         return;
     }
-    if (aa_tee_start(port && *port ? atoi(port) : AA_TEE_PORT_DEFAULT) != 0) {
-        aa_log("init disabled reason=tee_listen");
-        return;
-    }
     if (p && !pinned) {
         if (!unpinned_begin(AA_UNPINNED_PATH)) {
             aa_log("init disabled reason=unpinned_failed_before (%s left by a gal that died before a "
@@ -690,6 +709,14 @@ __attribute__((constructor)) static void aa_hook_init(void) {
             return;
         }
         unpinned = 1;
+    }
+    if (aa_tee_start(port && *port ? atoi(port) : AA_TEE_PORT_DEFAULT) != 0) {
+        if (unpinned) {
+            unpinned = 0;
+            unlink(AA_UNPINNED_PATH);
+        }
+        aa_log("init disabled reason=tee_listen");
+        return;
     }
     enabled = 1;
     aa_log("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");

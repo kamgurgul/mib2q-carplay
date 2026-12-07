@@ -25,8 +25,14 @@ void aa_tee_frame(const void *data, size_t size) {
     (void)data;
     (void)size;
 }
+static int tee_resets, tee_next_playbacks;
 void aa_tee_reset(const char *reason) {
     (void)reason;
+    tee_resets++;
+}
+void aa_tee_next_playback(const char *reason) {
+    (void)reason;
+    tee_next_playbacks++;
 }
 unsigned aa_nal_types(const void *data, size_t size) {
     (void)data;
@@ -59,8 +65,13 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
     (void)sink;
     (void)set_focus;
 }
+static int focus_paused;
 void aa_focus_setup_done(void *sink) {
     (void)sink;
+}
+int aa_focus_is_paused(void *sink) {
+    (void)sink;
+    return focus_paused;
 }
 int aa_tee_keyframe_wanted(void) {
     return 0;
@@ -98,6 +109,14 @@ static int fake_ack(void *sink, int session, unsigned n) {
     (void)session;
     (void)n;
     return ++acked;
+}
+
+static int focus_calls, focus_mode, focus_unsol;
+static void fake_set_focus(void *sink, int mode, int unsolicited) {
+    (void)sink;
+    focus_calls++;
+    focus_mode = mode;
+    focus_unsol = unsolicited;
 }
 
 /* Point the resolved receiver symbols at the offsets of profile p from a fake load base. */
@@ -199,6 +218,42 @@ int main(void) {
         real_stop = NULL;
         assert(_ZN9VideoSink12playbackStopEi(main_sink, 1) == 0);
         enabled = 0;
+    }
+
+    /* Playback lifecycle (#12): stop and sink destruction clear captured_session so a fresh
+     * start does not trigger next_playback; back-to-back starts use aa_tee_next_playback. */
+    {
+        unsigned char req[0x40] = {0};
+        tee_resets = tee_next_playbacks = 0;
+        captured_session = 0;
+        secondary_start(sink, 1);
+        assert(captured_session == 1 && tee_next_playbacks == 0);
+        secondary_stop(sink, 1);
+        assert(captured_session == 0 && tee_resets == 1);
+        secondary_start(sink, 2);
+        assert(captured_session == 1 && tee_next_playbacks == 0);
+        secondary_start(sink, 3);
+        assert(captured_session == 1 && tee_next_playbacks == 1);
+        attempted = 1;
+        registered = 1;
+        secondary = sink;
+        secondary_gone();
+        assert(!captured_session && !registered && !attempted && !secondary && !input_endpoint);
+        assert(secondary_setup(sink, 3) == -8);
+        assert(input_route(sink, 1, 0x8002, NULL) == -4);
+
+        /* secondary_focus honors aa_focus paused state (replies NATIVE when paused). */
+        set_focus = fake_set_focus;
+        put32(req, 0x2c, 1);
+        focus_paused = 0;
+        assert(secondary_focus(sink, req) == 1 && focus_calls == 1 && focus_mode == 1 && focus_unsol == 0);
+        focus_paused = 1;
+        assert(secondary_focus(sink, req) == 1 && focus_calls == 2 && focus_mode == 2 && focus_unsol == 0);
+        put32(req, 0x2c, 2);
+        focus_paused = 0;
+        assert(secondary_focus(sink, req) == 1 && focus_calls == 3 && focus_mode == 2 && focus_unsol == 0);
+        put32(req, 0x2c, 3);
+        assert(secondary_focus(sink, req) == 0 && focus_calls == 3);
     }
 
     puts("aa_hook_gate_test: pinned/unpinned receiver match, receiver mismatch, unpinned marker "

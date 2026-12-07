@@ -102,6 +102,7 @@ int aa_tee_start(int port);
 void aa_tee_codec(const void *data, size_t size);
 void aa_tee_frame(const void *data, size_t size);
 void aa_tee_reset(const char *reason);
+void aa_tee_next_playback(const char *reason);
 unsigned aa_nal_types(const void *data, size_t size);
 /* 1 while the renderer still needs a key frame: it asked for one (back-channel 'K'), needs
  * one the cache no longer holds, or has caught up to a picture the tee dropped mid-stream.
@@ -116,6 +117,7 @@ typedef void (*aa_set_focus_fn)(void *sink, int mode, int unsolicited);
 void aa_focus_tick(void *sink, aa_set_focus_fn set_focus);
 /* The cluster sink finished its setup (PROJECTED focus sent): the tick may act on it now. */
 void aa_focus_setup_done(void *sink);
+int aa_focus_is_paused(void *sink);
 
 /* aa_yield.c: tell altscreen_render before gal's main-screen decoder changes state, wait
  * (bounded) until it has released the video core. */

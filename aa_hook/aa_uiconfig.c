@@ -70,6 +70,7 @@
 #include "aa_hook.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,15 +132,29 @@ static void load_insets(void) {
     preset_file = 0;
     f = fopen(AA_FILE_INSETS, "r");
     if (!f) return;
-    for (i = 0; i < 12; i++)
-        if (fscanf(f, "%u", &v[i]) != 1) break;
+    for (i = 0; i < 12; i++) {
+        char tok[32], *end;
+        unsigned long val;
+        unsigned limit = (i % 4) < 2 ? AA_VIEW_H : AA_VIEW_W;
+        int next;
+        if (fscanf(f, "%31s", tok) != 1) break;
+        next = fgetc(f);
+        if (next != EOF && next != ' ' && next != '\t' && next != '\n' && next != '\r' && next != '\v' && next != '\f')
+            break;
+        if (tok[0] < '0' || tok[0] > '9') break;
+        errno = 0;
+        val = strtoul(tok, &end, 10);
+        if (errno == ERANGE || *end != '\0' || val >= limit) break;
+        v[i] = (unsigned)val;
+    }
     fclose(f);
     if (i != 12) {
         aa_log("uiconfig.insets file ignored (need 12 numbers)");
         return;
     }
     for (i = 0; i < 3; i++) {
-        if (v[i * 4] + v[i * 4 + 1] >= AA_VIEW_H || v[i * 4 + 2] + v[i * 4 + 3] >= AA_VIEW_W) {
+        if (v[i * 4] >= AA_VIEW_H || v[i * 4 + 1] >= AA_VIEW_H - v[i * 4] || v[i * 4 + 2] >= AA_VIEW_W ||
+            v[i * 4 + 3] >= AA_VIEW_W - v[i * 4 + 2]) {
             aa_log("uiconfig.insets file ignored (view %d leaves no area)", i);
             return;
         }
@@ -236,11 +251,13 @@ int aa_turncard_state(void) {
     return !aa_marker(AA_MARKER_TURNCARD_OFF) && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
 }
 
-/* One Insets field: tag, len, {0x08 top, 0x10 bottom, 0x18 left, 0x20 right}. Values stay
- * below 16384 (2-byte varints), so a field is at most 14 bytes. */
-static unsigned insets_field(unsigned char *out, unsigned char tag, uint32_t t, uint32_t b, uint32_t l, uint32_t r) {
-    unsigned char in[20];
-    unsigned ni = 0, n = 0;
+/* One Insets field: tag, len, {0x08 top, 0x10 bottom, 0x18 left, 0x20 right}. Each uint32_t
+ * varint is at most 5 bytes, so the inner body is at most 24 bytes (12 bytes when values stay
+ * below 16384 -> field at most 14 bytes). Returns 0 when out[0..max) is too small. */
+static unsigned insets_field(unsigned char *out, unsigned max, unsigned char tag, uint32_t t, uint32_t b, uint32_t l,
+                             uint32_t r) {
+    unsigned char in[24], hdr[6];
+    unsigned ni = 0, nh = 0;
     in[ni++] = 0x08;
     ni += varint(in + ni, t);
     in[ni++] = 0x10;
@@ -249,10 +266,12 @@ static unsigned insets_field(unsigned char *out, unsigned char tag, uint32_t t, 
     ni += varint(in + ni, l);
     in[ni++] = 0x20;
     ni += varint(in + ni, r);
-    out[n++] = tag;
-    n += varint(out + n, ni);
-    memcpy(out + n, in, ni);
-    return n + ni;
+    hdr[nh++] = tag;
+    nh += varint(hdr + nh, ni);
+    if (nh + ni > max) return 0;
+    memcpy(out, hdr, nh);
+    memcpy(out + nh, in, ni);
+    return nh + ni;
 }
 
 #define UICONFIG_MAX (3u * 14u + 2u + 2u)
@@ -261,17 +280,26 @@ static unsigned insets_field(unsigned char *out, unsigned char tag, uint32_t t, 
  * then 0x20 theme. Legacy (1.4): only 0x12, in frame coordinates, and the theme. Either way
  * 0x28 5 follows when the session hides the phone's turn card (field 5, one list element). */
 static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigned theme) {
-    unsigned nu = 0;
+    unsigned nu = 0, k;
     uint32_t vi[4];
     if (max < UICONFIG_MAX) return 0;
     view_insets(view, geo_dx, geo_y, vi);
     if (conn_legacy) {
-        nu += insets_field(ui + nu, 0x12, vi[0] + VP_OY, vi[1] + VP_OY, vi[2] + VP_OX, vi[3] + VP_OX);
+        k = insets_field(ui + nu, max - nu, 0x12, vi[0] + VP_OY, vi[1] + VP_OY, vi[2] + VP_OX, vi[3] + VP_OX);
+        if (!k) return 0;
+        nu += k;
     } else {
-        nu += insets_field(ui + nu, 0x0a, VP_OY, VP_OY, VP_OX, VP_OX);
-        nu += insets_field(ui + nu, 0x12, vi[0], vi[1], vi[2], vi[3]);
-        nu += insets_field(ui + nu, 0x1a, vi[0], vi[1], vi[2], vi[3]);
+        k = insets_field(ui + nu, max - nu, 0x0a, VP_OY, VP_OY, VP_OX, VP_OX);
+        if (!k) return 0;
+        nu += k;
+        k = insets_field(ui + nu, max - nu, 0x12, vi[0], vi[1], vi[2], vi[3]);
+        if (!k) return 0;
+        nu += k;
+        k = insets_field(ui + nu, max - nu, 0x1a, vi[0], vi[1], vi[2], vi[3]);
+        if (!k) return 0;
+        nu += k;
     }
+    if (max - nu < 2u + (conn_turncard ? 2u : 0u)) return 0;
     ui[nu++] = 0x20;
     ui[nu++] = (unsigned char)theme;
     if (conn_turncard) {

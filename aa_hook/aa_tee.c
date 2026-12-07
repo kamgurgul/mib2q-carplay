@@ -45,11 +45,11 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -79,6 +79,7 @@ static int need_idr = 1;            /* nothing is kept until the stream (re)star
 static unsigned char codec[TEE_CODEC_MAX];
 static size_t codec_size;
 static unsigned codec_types;
+static int codec_fresh;             /* codec[] arrived since the last accepted frame */
 static unsigned long drops, sent_aus;
 static int started;
 static int keyframe_wanted;          /* the client needs a key frame; writer thread sets and clears */
@@ -153,9 +154,11 @@ void aa_tee_codec(const void *data, size_t size) {
         memcpy(codec + codec_size, data, size);
         codec_size += size;
         codec_types |= types;
+        codec_fresh = 1;
     } else {
         codec_size = 0;
         codec_types = 0;
+        codec_fresh = 0;
         need_idr = 1;
     }
     pthread_mutex_unlock(&lock);
@@ -177,7 +180,7 @@ void aa_tee_frame(const void *data, size_t size) {
         lost = "key frame without SPS/PPS";
         goto drop;
     }
-    extra = key && !(types & 0x180u) ? codec_size : 0;
+    extra = key && (types & 0x180u) != 0x180u ? codec_size : 0;
     if (size > TEE_AU_MAX - extra) {
         drops++;
         lost = "picture over 2 MB";
@@ -206,6 +209,7 @@ void aa_tee_frame(const void *data, size_t size) {
     cache_aus++;
     while (head != tail && (cache_bytes > TEE_CACHE_BYTES || cache_aus > TEE_CACHE_AUS)) drop_oldest_locked();
     need_idr = 0;
+    codec_fresh = 0;
     if (key) stream_lost = 0;
     pthread_cond_broadcast(&more);
     goto out;
@@ -224,17 +228,34 @@ out:
     if (lost) aa_log("tee.drop %s mid-stream: waiting for the phone's next key frame", lost);
 }
 
-void aa_tee_reset(const char *reason) {
-    pthread_mutex_lock(&lock);
+/* caller holds lock */
+static void reset_locked(int keep_codec) {
     clear_locked();
-    codec_size = 0;
-    codec_types = 0;
+    if (!keep_codec) {
+        codec_size = 0;
+        codec_types = 0;
+        codec_fresh = 0;
+    }
     need_idr = 1;
     stream_lost = 0;                   /* the next stream starts on its own key frame */
     epoch++;
     pthread_cond_broadcast(&more);
+}
+
+void aa_tee_reset(const char *reason) {
+    pthread_mutex_lock(&lock);
+    reset_locked(0);
     pthread_mutex_unlock(&lock);
     aa_log("tee.reset reason=%s", reason);
+}
+
+void aa_tee_next_playback(const char *reason) {
+    int kept;
+    pthread_mutex_lock(&lock);
+    kept = codec_fresh && codec_size > 0;
+    reset_locked(kept);
+    pthread_mutex_unlock(&lock);
+    aa_log("tee.reset reason=%s%s", reason, kept ? " keep_codec=1" : "");
 }
 
 /* ---- writer thread ---- */
@@ -341,18 +362,16 @@ static void *writer(void *arg) {
     sigaddset(&pipe_sig, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &pipe_sig, NULL);
     for (;;) {
-        fd_set rd;
-        struct timeval tv;
+        struct pollfd lp;
         size_t n = 0;
         int keyless, key;
         struct timespec until;
 
         /* A newer client (renderer restart) replaces the current one. */
-        FD_ZERO(&rd);
-        FD_SET(lfd, &rd);
-        tv.tv_sec = 0;
-        tv.tv_usec = cfd < 0 ? 200000 : 0;
-        if (select(lfd + 1, &rd, NULL, NULL, &tv) > 0 && FD_ISSET(lfd, &rd)) {
+        lp.fd = lfd;
+        lp.events = POLLIN;
+        lp.revents = 0;
+        if (poll(&lp, 1, cfd < 0 ? 200 : 0) > 0 && (lp.revents & POLLIN)) {
             int nfd = accept_client(lfd);
             if (nfd >= 0) {
                 if (cfd >= 0) {
@@ -374,15 +393,15 @@ static void *writer(void *arg) {
 
         {
             /* Back-channel: 'K' = key frame wanted; 0 bytes = client gone. Read only what
-             * select() reports: the socket is blocking and this thread sends every picture,
+             * poll() reports: the socket is blocking and this thread sends every picture,
              * so it must not depend on io-pkt honouring MSG_DONTWAIT (it has no MSG_NOSIGNAL). */
             unsigned char in[16];
             ssize_t r = -1;
-            fd_set crd;
-            struct timeval now0 = {0, 0};
-            FD_ZERO(&crd);
-            FD_SET(cfd, &crd);
-            if (select(cfd + 1, &crd, NULL, NULL, &now0) > 0 && FD_ISSET(cfd, &crd)) r = recv(cfd, in, sizeof(in), 0);
+            struct pollfd cp;
+            cp.fd = cfd;
+            cp.events = POLLIN;
+            cp.revents = 0;
+            if (poll(&cp, 1, 0) > 0 && (cp.revents & (POLLIN | POLLHUP | POLLERR))) r = recv(cfd, in, sizeof(in), 0);
             if (r == 0) {
                 close(cfd);
                 cfd = -1;

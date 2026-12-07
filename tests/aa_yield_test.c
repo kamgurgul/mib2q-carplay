@@ -49,7 +49,7 @@ static unsigned long long stamp(void) {
     assert(fd >= 0);
     n = read(fd, b, sizeof(b) - 1);
     close(fd);
-    assert(n > 0);
+    assert(n == 21 && b[20] == '\n');
     b[n] = 0;
     assert(sscanf(b, "%llu", &t) == 1 && t);
     return t;

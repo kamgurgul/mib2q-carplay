@@ -275,6 +275,35 @@ int main(void) {
         assert(aa_nav_state_to_legacy(junk, 4, out, 512, NULL) == 0);
         assert(aa_nav_position_to_legacy(junk, 0, out, 512, road, sizeof road) == 0);
     }
+    /* 8. e3() overflow capped at INT32_MAX; position fits exact 24-byte buffer with extreme values */
+    {
+        unsigned char exact[24];
+        buf d = {{0}, 0}, sd = {{0}, 0}, pos = {{0}, 0};
+        assert(e3((const unsigned char *)"2147483.647", 11) == INT32_MAX);
+        assert(e3((const unsigned char *)"2147483.648", 11) == INT32_MAX);
+        assert(e3((const unsigned char *)"999999999999999999999", 21) == INT32_MAX);
+        assert(e3((const unsigned char *)"99999999abc", 11) == -1);
+        tagv(&d, 1, (uint64_t)INT32_MAX);
+        tags(&d, 2, "9999999999");
+        tagv(&d, 3, 0xffffffffu);
+        tagb(&sd, 1, &d);
+        tagv(&sd, 2, (uint64_t)INT64_MAX);
+        tagb(&pos, 1, &sd);
+        assert(aa_nav_position_to_legacy(pos.b, pos.n, exact, 23, NULL, 0) == 0);
+        n = aa_nav_position_to_legacy(pos.b, pos.n, exact, sizeof exact, NULL, 0);
+        assert(n == 24);
+        L = parse(exact, n);
+        assert(L.f[1] == INT32_MAX && L.f[2] == INT32_MAX && L.f[3] == INT32_MAX && (uint32_t)L.f[4] == 0xffffffffu);
+        memset(&sd, 0, sizeof sd);
+        memset(&pos, 0, sizeof pos);
+        tagb(&sd, 1, &d);
+        tagv(&sd, 2, (uint64_t)-5);
+        tagb(&pos, 1, &sd);
+        n = aa_nav_position_to_legacy(pos.b, pos.n, exact, sizeof exact, NULL, 0);
+        assert(n > 0);
+        L = parse(exact, n);
+        assert(L.f[2] == 0);
+    }
     lanes();
     puts("aa_navxlate_test: PASS navxlate 0x8006->0x8004 (turn, roundabout exit/angle, depart fallback road, "
          "destination side), "

@@ -101,16 +101,17 @@ int main(int argc, char **argv) {
     assert(calls == 0 && wait_logs == 10);
 
     /* Pause marker: hidden -> NATIVE, shown -> PROJECTED, once each. */
+    assert(!aa_focus_is_paused(sink));
     put(pause_path, "");
     run(sink, 100);
-    assert(calls == 1 && last_mode == 2);
+    assert(calls == 1 && last_mode == 2 && aa_focus_is_paused(sink));
     wanted = 1;                         /* paused: no refocus, also by default */
     unlink(refocus_off_path);
     run(sink, 100);
     assert(calls == 1);
     put(hidden_path, "0\n");
     run(sink, 100);
-    assert(calls == 2 && last_mode == 1);   /* the resume brings a key frame: no bounce on top */
+    assert(calls == 2 && last_mode == 1 && !aa_focus_is_paused(sink)); /* resume brings a key frame */
     wanted = 0;                             /* ... and it came */
     usleep(300000);
     run(sink, 60);
@@ -149,14 +150,16 @@ int main(int argc, char **argv) {
     assert(calls == 0);
     aa_focus_setup_done(sink2);
     run(sink2, 60);
-    assert(calls == 1 && last_mode == 2);   /* paused on the new sink at its first check */
+    assert(calls == 1 && last_mode == 2 && aa_focus_is_paused(sink2)); /* paused on the new sink */
     /* The same sink set up again with no tick in between that saw its channel closed (the
      * next phone session): the phone is on PROJECTED again, so a still hidden map pauses it
      * once more instead of being taken for already paused. */
     aa_focus_setup_done(sink2);
+    assert(!aa_focus_is_paused(sink2));
     run(sink2, 60);
-    assert(calls == 2 && last_mode == 2);
+    assert(calls == 2 && last_mode == 2 && aa_focus_is_paused(sink2));
     sink2[4] = 0;
+    assert(!aa_focus_is_paused(sink2));
     run(sink2, 40);
     assert(calls == 2);                     /* closed channel: nothing sent */
 
