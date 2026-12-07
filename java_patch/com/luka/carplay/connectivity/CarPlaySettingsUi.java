@@ -71,7 +71,9 @@ public final class CarPlaySettingsUi {
         "wireless",
         "wifi_internet",
         "console_keys",
-        "wireless_aa"
+        "wireless_aa",
+        "touch_cursor",
+        "cursor_speed"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -128,7 +130,16 @@ public final class CarPlaySettingsUi {
         "console_keys",
         "console_keys.hint",
         "wireless_aa",
-        "wireless_aa.hint"
+        "wireless_aa.hint",
+        /* Touchpad cursor rows, then the four cursor speeds (56..59). */
+        "touch_cursor",
+        "touch_cursor.hint",
+        "cursor_speed",
+        "cursor_speed.hint",
+        "very_slow",
+        "slow",
+        "normal",
+        "fast"
     };
     private static final int[][] CHOICES = {
         null,
@@ -149,7 +160,9 @@ public final class CarPlaySettingsUi {
         null,
         null,
         null,
-        null
+        null,
+        null,
+        {56, 57, 58, 59}
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];

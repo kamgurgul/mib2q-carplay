@@ -57,6 +57,26 @@ tests but have not been driven yet.
   setting *Console Keys Open CarPlay*, on by default (`/mnt/app/root/carplay_console_keys.off`
   switches it off). Outside CarPlay the keys work as standard.
 
+- **Touchpad cursor for CarPlay** (from luka-dev's mib2q-carplay-rgi `08502ad`). *Opt-in;
+  car-tested on one EU MU1329 unit (ring, knob click, two-finger pan, pinch, popup fix).* GEM *Touchpad cursor ON* turns the MMI touchpad into a pointer: a ring over the
+  CarPlay screen follows the finger, a knob press clicks under it, and two fingers pan
+  and pinch the map, so distant maneuvers can be looked at without the D-pad. Takes effect at the
+  next CarPlay connect; *Touchpad cursor speed* cycles normal, fast, very slow, slow. Both are
+  also in the MMI CarPlay settings (*Touchpad Cursor*, *Cursor Speed*; host-tested), writing
+  the same files. GEM *Touchpad cursor light: forward / trail* (test) turns the ring's light
+  peak from along the motion, as upstream draws it, to a trail behind it. The ring is a
+  QNX Screen window (displayable 97) between the HMI and the CarPlay video on the main screen;
+  pinch upgrades the stock `Eso_TouchScreen` HID to two contacts (wireless-capable hook build).
+  Until the ring is ready, and with the switch off, the touchpad stays the D-pad. The stock
+  touchpad widget is patched at build time only for known `base.jar` hashes (US MU1316, EU MU1329,
+  CN MU1003/MU1404); on any other firmware the cursor stays off. Differences from upstream: no
+  vehicle-moving style. The installer also patches the unit's
+  `libdm_modMain.so` (luka-dev's alpha blend fix, two instructions found by signature; a library
+  that does not match stays stock), without which translucent popups (volume, climate) wash out
+  on the CarPlay screen. The stock library stays beside it as `.carplay-stock` and is copied to
+  the card (`carplay_backup/`, the card is remounted writable for it); uninstall and the rescue card put it back. Takes effect after
+  the reboot.
+
 ## Changed
 
 - **CarPlay route text: a turn arrow instead of the circle before the next road.** The Virtual

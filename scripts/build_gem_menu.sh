@@ -50,6 +50,9 @@ aa_refocus|aa_refocus|Android Auto cluster key frame on demand ON / OFF (toggle,
 touchpad_dpad_on|touchpad_dpad_on|Touchpad as D-pad ON (CarPlay, default)
 touchpad_dpad_off|touchpad_dpad_off|Touchpad as D-pad OFF (stock touchpad)
 siri_short|siri_short|Siri on short voice-key press ON / OFF (toggle, CarPlay, default OFF)
+touch_cursor|touch_cursor|Touchpad cursor ON / OFF (toggle, CarPlay, test)
+touch_cursor_speed|touch_cursor_speed|Touchpad cursor speed: normal / fast / very slow / slow
+touch_cursor_trail|touch_cursor_trail|Touchpad cursor light: forward / trail (toggle, test)
 omxprobe|omxprobe|HW decoder probe (OMX, logs only)
 lsd|lsd|Copy stock lsd.jxe to SD
 uninstall|uninstall|Uninstall CarPlay (restore stock)
