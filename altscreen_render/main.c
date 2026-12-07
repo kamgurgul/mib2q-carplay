@@ -106,19 +106,6 @@
 
 static volatile int g_stop = 0;
 
-/* One-shot hardware-decoder probe (GEM CarPlay-RGI -> "HW decoder probe"):
- * the marker is consumed and the result goes to altscreen_render.log. Checked
- * at most once a second, from both the idle and the connected loop. */
-#define ALTR_OMX_PROBE_MARKER "/mnt/app/root/altscreen_render.omxprobe"
-static void omx_probe_poll(int w, int h) {
-    static time_t last;
-    time_t now = time(NULL);
-    if (now == last) return;
-    last = now;
-    if (access(ALTR_OMX_PROBE_MARKER, F_OK) != 0) return;
-    unlink(ALTR_OMX_PROBE_MARKER);
-    altr_omx_probe(w, h);
-}
 static void on_signal(int s) {
     (void)s;
     g_stop = 1;
@@ -198,6 +185,7 @@ struct source {
 #define ALTR_HW_SETTLE_MARKER "/mnt/app/root/altscreen_render.hwdecode.delayed"
 
 /* ---- liveness / status files (read by the Java cluster context module) ---- */
+static pthread_mutex_t g_live_lock = PTHREAD_MUTEX_INITIALIZER;
 static const char *g_live_file;
 static const char *g_status_file;
 static int g_live_written;
@@ -229,12 +217,16 @@ static void write_status(const char *state, int w, int h, uint64_t frames) {
 /* Heartbeat, not a create-once flag. set_live(0) always unlinks, including a
  * file left by a previous process that this one did not create. */
 static void set_live(int live) {
+    pthread_mutex_lock(&g_live_lock);
     if (live) {
         char b[48];
         int n, fd;
         uint64_t now = now_ms();
         static unsigned seq;
-        if (g_live_written && (now - g_live_touch_ms) < 200) return;
+        if (g_live_written && (now - g_live_touch_ms) < 200) {
+            pthread_mutex_unlock(&g_live_lock);
+            return;
+        }
         /* seq changes on every rewrite: Java counts its own polls since the last change, so
          * a wall-clock step (or a coarse mtime) cannot make a live renderer look stale. */
         n = snprintf(b, sizeof(b), "pid=%d\nseq=%u\n", (int)getpid(), ++seq);
@@ -249,6 +241,7 @@ static void set_live(int live) {
         if (g_live_file) unlink(g_live_file);
         g_live_written = 0;
     }
+    pthread_mutex_unlock(&g_live_lock);
 }
 
 /* ---- decode callback ---- */
@@ -594,8 +587,28 @@ static uint64_t hw_yield_until(int force) {
     static uint64_t checked_ms, until;
     uint64_t now = now_ms();
     if (force || !checked_ms || now - checked_ms >= ALTR_HW_YIELD_POLL_MS) {
-        checked_ms = now;
-        until = altr_yield_until(ALTR_HW_YIELD_FILE, g_hw_yield_hold_ms, now);
+        char b[32];
+        int fd;
+        checked_ms = now ? now : 1u;
+        fd = open(ALTR_HW_YIELD_FILE, O_RDONLY);
+        if (fd < 0) {
+            until = 0;
+        } else {
+            ssize_t n = read(fd, b, sizeof(b) - 1);
+            close(fd);
+            if (n == 0) {
+                /* File exists with 0 bytes (mid O_TRUNC/write): keep an active hold
+                 * or arm a hold instead of cancelling it to 0. */
+                if (until <= now) until = now + g_hw_yield_hold_ms;
+            } else if (n > 0) {
+                uint64_t parsed;
+                b[n] = 0;
+                parsed = altr_yield_parse(b, g_hw_yield_hold_ms);
+                until = parsed > now ? parsed : 0;
+            } else {
+                until = 0;
+            }
+        }
     }
     return until > now ? until : 0;
 }
@@ -668,6 +681,7 @@ static int hw_starts_begin(const struct source *s, uint64_t now, uint64_t *defer
  * carplay_monitor.sh then starts a clean renderer on the software path. */
 static pthread_mutex_t g_wd_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_wd_deadline_ms;     /* 0 = disarmed */
+static uint64_t g_wd_gen;             /* incremented on every arm/disarm */
 static const struct source *g_wd_src;
 static const char *g_wd_what;
 static uint64_t g_wd_live_until_ms;  /* keep .live fresh while blocked in the call, until then */
@@ -675,26 +689,30 @@ static uint64_t g_wd_live_until_ms;  /* keep .live fresh while blocked in the ca
 static void *wd_main(void *arg) {
     (void)arg;
     for (;;) {
-        uint64_t deadline, live_until, now;
+        uint64_t deadline, live_until, now, gen;
         const struct source *s;
         const char *what;
         usleep(250000);
         pthread_mutex_lock(&g_wd_lock);
         deadline = g_wd_deadline_ms;
         live_until = g_wd_live_until_ms;
+        gen = g_wd_gen;
         s = g_wd_src;
         what = g_wd_what;
-        pthread_mutex_unlock(&g_wd_lock);
         now = now_ms();
         /* Java drops ctx 81/82 when .live is >1 s old; decoder setup can take that
-         * long on the planned software -> hardware switch (issue #9: 0.3 s Audi map). */
+         * long on the planned software -> hardware switch (issue #9: 0.3 s Audi map).
+         * Call set_live(1) while g_wd_lock is held so a disarmed watchdog cannot
+         * recreate .live after wd_disarm() + set_live(0). Lock order: g_wd_lock -> g_live_lock. */
         if (deadline && now < live_until) set_live(1);
-        if (!deadline || now < deadline) continue;
-        fprintf(stderr,
-                "altscreen_render: %s hardware decoder blocked in %s; HW decoder switched OFF, "
-                "exiting for a clean restart\n",
-                s->name, what);
-        hw_switch_off(s, 1);
+        if (!deadline || now < deadline || g_wd_gen != gen || !g_wd_deadline_ms) {
+            pthread_mutex_unlock(&g_wd_lock);
+            continue;
+        }
+        pthread_mutex_unlock(&g_wd_lock);
+        fprintf(stderr, "altscreen_render: %s hardware decoder blocked in %s; %sexiting for a clean restart\n",
+                s ? s->name : "probe", what ? what : "?", s ? "HW decoder switched OFF, " : "");
+        if (s) hw_switch_off(s, 1);
         set_live(0);
         write_status("hw_stuck", 0, 0, 0);
         _exit(3);
@@ -714,6 +732,7 @@ static void wd_arm(const struct source *s, const char *what, unsigned ms, uint64
         if (!started) fprintf(stderr, "altscreen_render: hardware decoder watchdog not started\n");
     }
     pthread_mutex_lock(&g_wd_lock);
+    g_wd_gen++;
     g_wd_src = s;
     g_wd_what = what;
     g_wd_live_until_ms = live_until_ms;
@@ -723,7 +742,9 @@ static void wd_arm(const struct source *s, const char *what, unsigned ms, uint64
 
 static void wd_disarm(void) {
     pthread_mutex_lock(&g_wd_lock);
+    g_wd_gen++;
     g_wd_deadline_ms = 0;
+    g_wd_live_until_ms = 0;
     pthread_mutex_unlock(&g_wd_lock);
 }
 
@@ -836,6 +857,36 @@ static int ensure_gl(struct app *a) {
     return 0;
 }
 #endif
+
+/* One-shot hardware-decoder probe (GEM CarPlay-RGI -> "HW decoder probe"):
+ * the marker is consumed and the result goes to altscreen_render.log. Checked
+ * at most once a second, from both the idle and the connected loop. Deferred
+ * while a hardware decoder exists or a main-screen yield hold is active. */
+#define ALTR_OMX_PROBE_MARKER "/mnt/app/root/altscreen_render.omxprobe"
+static void omx_probe_poll(const struct app *a) {
+    static time_t last;
+    time_t now = time(NULL);
+#ifdef PLATFORM_QNX
+    uint64_t yield_until = 0;
+#endif
+    if (now == last) return;
+    last = now;
+#ifdef PLATFORM_QNX
+    if (a->hw || hw_yield_until(0)) return;
+#endif
+    if (access(ALTR_OMX_PROBE_MARKER, F_OK) != 0) return;
+#ifdef PLATFORM_QNX
+    if (hw_yield_claim(&yield_until) != 0) return;
+    unlink(ALTR_OMX_PROBE_MARKER);
+    wd_arm(NULL, "omx_probe", ALTR_WD_CREATE_MS, 0);
+    altr_omx_probe(a->surface_w, a->surface_h);
+    wd_disarm();
+    hw_active_mark(0);
+#else
+    unlink(ALTR_OMX_PROBE_MARKER);
+    altr_omx_probe(a->surface_w, a->surface_h);
+#endif
+}
 
 /* Defaults for the two tee sources. */
 static void sources_init(struct source *src, int *nsrc, int surface_w, int surface_h) {
@@ -1007,7 +1058,7 @@ int main(void) {
         int fd = -1;
         int upgrade = 0;            /* planned reconnect from software to hardware decode */
         int dropped = 0;            /* waiting: stream discarded or decoder state lost, resume needs a reconnect */
-        omx_probe_poll(a.surface_w, a.surface_h);
+        omx_probe_poll(&a);
         /* Only one phone session exists at a time, so at most one tee listens. */
         for (k = 0; k < nsrc && fd < 0; k++) {
             s = &src[k];
@@ -1031,6 +1082,15 @@ int main(void) {
          * until that source sends bytes (then its decoder resumes on this window) or the
          * hold ends. Another phone type drops it at once. */
         if (altr_freeze_on_connect(a.freeze_until_ms != 0, a.hw_src == s) == ALTR_FREEZE_CLOSE) hw_unfreeze(&a, 1);
+        if (a.hw && (a.hw_src != s || !hw_wanted(s))) {
+            fprintf(stderr, "altscreen_render: closing %s hardware decoder before %s session\n",
+                    a.hw_src ? a.hw_src->name : "?", s->name);
+            hw_close(&a);
+            a.hw_waiting = 0;
+            a.freeze_until_ms = 0;
+            a.live_hold_until_ms = 0;
+            set_live(0);
+        }
 #endif
         a.src = s;
         a.last_shown_ms = 0;
@@ -1058,7 +1118,7 @@ int main(void) {
                 close(fd);
                 goto done;
             }
-            omx_probe_poll(a.surface_w, a.surface_h);
+            omx_probe_poll(&a);
 #ifdef PLATFORM_QNX
             /* Frozen picture, and the hold ended before this source sent a new stream. */
             if (a.freeze_until_ms) hw_unfreeze(&a, 0);
@@ -1076,8 +1136,11 @@ int main(void) {
                 dropped = 1;                        /* mid-stream: resume only after a reconnect */
             }
             if (a.hw_waiting) {
-                if (a.hw) set_live(1);              /* the frozen picture stays on the cockpit */
-                if (dropped && !hw_yield_until(0)) {
+                uint64_t yield_until = hw_yield_until(0);
+                uint64_t hold_now = now_ms();
+                int hold_active = yield_until != 0 || (a.live_hold_until_ms && hold_now < a.live_hold_until_ms);
+                if (a.hw && hold_active) set_live(1); /* the frozen picture stays on the cockpit */
+                if (dropped && !yield_until) {
                     /* The decoder needs SPS/PPS + IDR again: the tee replays from
                      * the last key frame on a new connection. */
                     fprintf(stderr,
@@ -1085,8 +1148,20 @@ int main(void) {
                             "key frame\n",
                             s->name);
                     upgrade = 1;
-                    a.live_hold_until_ms = now_ms() + ALTR_UPGRADE_LIVE_HOLD_MS;
+                    a.live_hold_until_ms = hold_now + ALTR_UPGRADE_LIVE_HOLD_MS;
                     break;
+                }
+                if (!dropped && !hold_active) {
+                    if (a.hw) {
+                        fprintf(stderr,
+                                "altscreen_render: %s stayed idle after main-screen yield; "
+                                "releasing hold\n",
+                                s->name);
+                        hw_freeze(&a);
+                    }
+                    a.hw_waiting = 0;
+                    a.live_hold_until_ms = 0;
+                    set_live(0);
                 }
             }
             if (a.hw_deferred && now_ms() >= a.hw_upgrade_at_ms) {
@@ -1112,6 +1187,7 @@ int main(void) {
 #endif
             int r = select(fd + 1, &rd, NULL, NULL, &tv);
             if (r > 0 && FD_ISSET(fd, &rd)) {
+                int sw_feed = 1;
                 ssize_t n = recv(fd, buf, sizeof(buf), 0);
                 if (n <= 0) break;
 #ifdef PLATFORM_QNX
@@ -1140,14 +1216,22 @@ int main(void) {
                         continue;
                     }
                     a.hw_waiting = 0;
-                    if (a.hw) {
+                    if (a.hw && (a.hw_src != s || !hw_wanted(s))) {
+                        fprintf(stderr,
+                                "altscreen_render: %s hardware decoder no longer wanted; switching to software\n",
+                                s->name);
+                        hw_close(&a);
+                        a.live_hold_until_ms = 0;
+                        hw_active_mark(0);
+                    } else if (a.hw) {
                         int stuck = 0;
+                        const struct source *hs = a.hw_src;
                         if (a.live_hold_until_ms && now_ms() < a.live_hold_until_ms) set_live(1);
-                        wd_arm(s, "resume", ALTR_WD_CREATE_MS, a.live_hold_until_ms);
+                        wd_arm(hs, "resume", ALTR_WD_CREATE_MS, a.live_hold_until_ms);
                         if (altr_hwdec_resume(a.hw, &stuck) != 0) {
                             wd_disarm();
                             if (stuck) {
-                                hw_switch_off(s, 1);
+                                hw_switch_off(hs, 1);
                                 set_live(0);
                                 fprintf(stderr, "altscreen_render: video hardware not answering; "
                                                 "HW decoder switched OFF, exiting for a clean restart\n");
@@ -1158,7 +1242,7 @@ int main(void) {
                             break;
                         }
                         wd_disarm();
-                        fprintf(stderr, "altscreen_render: %s hardware decoder resumed\n", s->name);
+                        fprintf(stderr, "altscreen_render: %s hardware decoder resumed\n", hs->name);
                     } else {
                         hw_active_mark(0);           /* the gate below claims it again */
                     }
@@ -1234,52 +1318,65 @@ int main(void) {
                     }
                 }
                 if (a.hw) {
-                    uint64_t hf;
                     int rc;
-                    wd_arm(s, "decode", ALTR_WD_FEED_MS, a.live_hold_until_ms);
+                    wd_arm(a.hw_src, "decode", ALTR_WD_FEED_MS, a.live_hold_until_ms);
                     rc = altr_hwdec_feed(a.hw, buf, (size_t)n);
                     wd_disarm();
-                    if (rc < 0 || altr_hwdec_failed(a.hw)) {
+                    if (rc < 0) {
                         hw_give_up(&a, "failed");
                         ensure_gl(&a);
                         break;
                     }
-                    {
-                        unsigned dm = altr_hwdec_damaged(a.hw);
-                        if (dm != a.damaged_seen) {
-                            g_damaged += dm - a.damaged_seen;
-                            a.damaged_seen = dm;
-                            request_keyframe(&a, "damaged picture (hardware decoder)");
-                        }
-                    }
-                    hf = altr_hwdec_frames(a.hw);
-                    if (hf > a.hw_frames_seen) {
-                        if (a.hw_frames_seen == 0) hw_starts_clear(s);   /* decoder works */
-                        a.frames += hf - a.hw_frames_seen;
-                        a.hw_frames_seen = hf;
-                        a.last_w = s->view.view_w;
-                        a.last_h = s->view.view_h;
-                        a.last_frame_ms = a.last_shown_ms = now_ms();
-                        set_live(1);
-                        if (a.frames <= 2 || (a.frames % 120) == 0)
-                            write_status("decoding_hw", a.last_w, a.last_h, a.frames);
-                    }
-                    continue;
+                    sw_feed = 0;
+                } else if (!a.have_gl && ensure_gl(&a) != 0) {
+                    sw_feed = 0;
                 }
-                if (!a.have_gl && ensure_gl(&a) != 0) continue;
 #endif
-                altr_decode_feed(decs[s - src], buf, (size_t)n);
-                {
-                    unsigned long e = (unsigned long)altr_decode_error_count(decs[s - src]);
-                    if (e != a.errors_seen) {
-                        g_damaged += e - a.errors_seen;
-                        a.errors_seen = e;
-                        request_keyframe(&a, "damaged picture (software decoder)");
+                if (sw_feed) {
+                    altr_decode_feed(decs[s - src], buf, (size_t)n);
+                    {
+                        unsigned long e = (unsigned long)altr_decode_error_count(decs[s - src]);
+                        if (e != a.errors_seen) {
+                            g_damaged += e - a.errors_seen;
+                            a.errors_seen = e;
+                            request_keyframe(&a, "damaged picture (software decoder)");
+                        }
                     }
                 }
             } else if (r < 0 && errno != EINTR) {
                 break;
             }
+#ifdef PLATFORM_QNX
+            /* Poll async OMX callback state after recv() AND on select() timeout so
+             * trailing static-map pictures, corruption events, and failures surface promptly. */
+            if (a.hw && !a.hw_waiting && !a.freeze_until_ms) {
+                uint64_t hf;
+                unsigned dm;
+                if (altr_hwdec_failed(a.hw)) {
+                    hw_give_up(&a, "failed");
+                    ensure_gl(&a);
+                    break;
+                }
+                dm = altr_hwdec_damaged(a.hw);
+                if (dm != a.damaged_seen) {
+                    g_damaged += dm - a.damaged_seen;
+                    a.damaged_seen = dm;
+                    request_keyframe(&a, "damaged picture (hardware decoder)");
+                }
+                hf = altr_hwdec_frames(a.hw);
+                if (hf > a.hw_frames_seen) {
+                    if (a.hw_frames_seen == 0) hw_starts_clear(a.hw_src); /* decoder works */
+                    a.frames += hf - a.hw_frames_seen;
+                    a.hw_frames_seen = hf;
+                    a.last_w = s->view.view_w;
+                    a.last_h = s->view.view_h;
+                    a.last_frame_ms = a.last_shown_ms = now_ms();
+                    set_live(1);
+                    if (a.frames <= 2 || (a.frames % 120) == 0)
+                        write_status("decoding_hw", a.last_w, a.last_h, a.frames);
+                }
+            }
+#endif
             /* Heartbeat while the last picture is recent (or, timeout 0, for the
              * whole connection): Android Auto and Apple Maps without a route send
              * almost no pictures while the map is still, and that must not drop
@@ -1305,9 +1402,17 @@ int main(void) {
         if (a.hw && a.hw_waiting) {
             /* Suspended for the main screen: keep window 99 and its last picture
              * across the reconnect (the hook also resets us when iOS re-sends the
-             * cluster config right after a main-screen change). */
-            upgrade = 1;
-            a.live_hold_until_ms = now_ms() + ALTR_UPGRADE_LIVE_HOLD_MS;
+             * cluster config right after a main-screen change). Do not extend an
+             * already-expired hold if the tee closed while idle after yield ended. */
+            if (dropped || hw_yield_until(0)) {
+                upgrade = 1;
+                a.live_hold_until_ms = now_ms() + ALTR_UPGRADE_LIVE_HOLD_MS;
+            } else if (a.live_hold_until_ms && now_ms() < a.live_hold_until_ms) {
+                upgrade = 1;
+            } else {
+                hw_freeze(&a);
+                a.hw_waiting = 0;
+            }
         } else if (a.hw && !upgrade) {
             hw_freeze(&a);          /* stream over: last picture kept, see ALTR_DISCONNECT_FREEZE_MS */
         } else {

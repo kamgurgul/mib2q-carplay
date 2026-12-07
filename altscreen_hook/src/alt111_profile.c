@@ -8,19 +8,24 @@ const char *alt111_initial_url(void) {
 int alt111_url_eta_off(const char *url, char *out, size_t cap) {
     static const char key[] = "showETA=";
     const char *p, *value, *rest;
-    size_t at;
+    size_t at, vlen, rest_len;
     if (!url || !out || !(p = strchr(url, '?'))) return 0;
     for (; p; p = strchr(p + 1, '&')) {
+        if (strncmp(p + 1, key, sizeof(key) - 1) != 0) continue;
         value = p + 1 + (sizeof(key) - 1);
-        if (strncmp(p + 1, key, sizeof(key) - 1) != 0 || strncmp(value, "yes", 3) != 0 ||
-            (value[3] != '&' && value[3] != '\0'))
+        if (strncmp(value, "yes", 3) == 0 && (value[3] == '&' || value[3] == '\0'))
+            vlen = 3;
+        else if (value[0] == '1' && (value[1] == '&' || value[1] == '\0'))
+            vlen = 1;
+        else
             continue;
         at = (size_t)(value - url);
-        rest = value + 3;
-        if (at + 2 + strlen(rest) >= cap) return 0;
+        rest = value + vlen;
+        rest_len = strlen(rest);
+        if (at + 2 + rest_len >= cap) return 0;
         memcpy(out, url, at);
         memcpy(out + at, "no", 2);
-        memcpy(out + at + 2, rest, strlen(rest) + 1);
+        memcpy(out + at + 2, rest, rest_len + 1);
         return 1;
     }
     return 0;
