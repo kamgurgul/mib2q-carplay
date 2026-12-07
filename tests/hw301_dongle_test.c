@@ -803,7 +803,7 @@ static size_t msg(uint8_t *m, unsigned id, const uint8_t *params, size_t n) {
     m[0] = m[1] = 0x40;
     put_be16(m + 2, (unsigned)(6 + n));
     put_be16(m + 4, id);
-    memcpy(m + 6, params, n);
+    if (n) memcpy(m + 6, params, n);
     return 6 + n;
 }
 static size_t param(uint8_t *p, unsigned id, const uint16_t *v, size_t count) {

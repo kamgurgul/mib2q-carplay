@@ -722,26 +722,28 @@ fn bridge_loop(
             drop(phone_stream);
             continue;
         }
-        /* Drain any stale pre-existing local gal connection before admitting a new session. */
-        while let Ok((stale, _)) = gal_listener.accept() {
-            drop(stale);
-        }
         let key = peer_key_for_tcp(&last_peer, peer_addr);
         eprintln!("[aa-wireless] Android phone connected on TCP from {peer_addr} key={key}");
 
         #[cfg(unix)]
         let mut admission = match si_sock.as_deref() {
-            Some(sock) if sock.exists() => match si_gal::GalAdmission::activate(sock, &key, "Android Auto") {
-                Ok(a) => {
-                    eprintln!("[aa-wireless] SI admitted wireless GAL for {key}");
-                    Some(a)
+            Some(sock) if sock.exists() => {
+                /* Drain any stale pre-existing local gal connection before SI spawns a new gal. */
+                while let Ok((stale, _)) = gal_listener.accept() {
+                    drop(stale);
                 }
-                Err(err) => {
-                    eprintln!("[aa-wireless] SI refused wireless GAL for {key}: {err}");
-                    drop(phone_stream);
-                    continue;
+                match si_gal::GalAdmission::activate(sock, &key, "Android Auto") {
+                    Ok(a) => {
+                        eprintln!("[aa-wireless] SI admitted wireless GAL for {key}");
+                        Some(a)
+                    }
+                    Err(err) => {
+                        eprintln!("[aa-wireless] SI refused wireless GAL for {key}: {err}");
+                        drop(phone_stream);
+                        continue;
+                    }
                 }
-            },
+            }
             _ => None,
         };
 
