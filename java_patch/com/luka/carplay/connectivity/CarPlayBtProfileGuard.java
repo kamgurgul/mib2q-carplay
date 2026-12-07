@@ -534,6 +534,7 @@ public final class CarPlayBtProfileGuard {
                     pendingRestoreTask = null;
                 }
                 policyMtime = Long.MIN_VALUE;
+                fallbackMtime = Long.MIN_VALUE;
                 rfcommMtime = Long.MIN_VALUE;
                 lastDisconnectMs.clear();
                 if (dsi != null && !disconnectedDevices.isEmpty()) {
@@ -777,8 +778,10 @@ public final class CarPlayBtProfileGuard {
         lastBtWakeState = -1;
         activeKnownBtMacs.clear();
         activeUnknownBtMacs.clear();
+        activeAaBtMacs.clear();
         forgottenBtMacs.clear();
         lastNewProbeMs.clear();
+        lastAaProbeMs.clear();
         nextRecheckAtMs = 0L;
         if (pendingRecheckTask != null) {
             try {
@@ -937,9 +940,20 @@ public final class CarPlayBtProfileGuard {
         }
     }
 
+    private static boolean isSameWallSecond(String path) {
+        try {
+            File f = new File(path);
+            if (!f.exists()) return false;
+            long lm = f.lastModified();
+            return lm > 0L && (lm / 1000L) == (System.currentTimeMillis() / 1000L);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void refreshLocked() {
         long pm = fileStamp(policyPath);
-        if (pm != policyMtime) {
+        if (pm != policyMtime || isSameWallSecond(policyPath)) {
             policyMtime = pm;
             policyWirelessEnabled = true;
             knownMacs.clear();
@@ -958,7 +972,7 @@ public final class CarPlayBtProfileGuard {
             settingsWirelessAaEnabled = CarPlaySettingsUi.isWirelessAaEnabled();
         } else {
             long sm = fileStamp(settingsPath);
-            if (sm != settingsMtime) {
+            if (sm != settingsMtime || isSameWallSecond(settingsPath)) {
                 settingsMtime = sm;
                 settingsHasWireless = false;
                 settingsWirelessEnabled = true;
@@ -972,7 +986,7 @@ public final class CarPlayBtProfileGuard {
         }
 
         long fm = fileStamp(fallbackPath);
-        if (fm != fallbackMtime) {
+        if (fm != fallbackMtime || isSameWallSecond(fallbackPath)) {
             fallbackMtime = fm;
             fallbackMacs.clear();
             if (fm != -1L) {
@@ -982,7 +996,7 @@ public final class CarPlayBtProfileGuard {
         }
 
         long rm = fileStamp(rfcommPath);
-        if (rm != rfcommMtime) {
+        if (rm != rfcommMtime || isSameWallSecond(rfcommPath)) {
             rfcommMtime = rm;
             rfcommActiveMac = null;
             if (rm != -1L) {
@@ -1309,6 +1323,8 @@ public final class CarPlayBtProfileGuard {
             if (state != DSIBluetooth.BTSTATE_ON) {
                 beacon.onBtOff();
                 activeKnownBtMacs.clear();
+                activeUnknownBtMacs.clear();
+                activeAaBtMacs.clear();
             }
             int prevBt = lastBtWakeState;
             lastBtWakeState = state;
@@ -1498,7 +1514,7 @@ public final class CarPlayBtProfileGuard {
                                     && !activeAaBtMacs.contains(norm)
                                     && !anyCpActive
                                     && !isRfcommActiveLocked(norm)) {
-                                if (aaProbeMac == null) {
+                                if (probeMac == null && aaProbeMac == null) {
                                     Long prevAa = (Long) lastAaProbeMs.get(norm);
                                     boolean inCooldown =
                                             prevAa != null
@@ -1510,6 +1526,9 @@ public final class CarPlayBtProfileGuard {
                                         aaProbePathSnapshot = aaBtProbePath;
                                         aaProbeMac = norm;
                                     }
+                                } else {
+                                    /* Serialize behind CarPlay/earlier AA probe on btstack graft's single dial slot. */
+                                    hasDeferredUnknown = true;
                                 }
                             }
                         }
