@@ -23,7 +23,7 @@ uint64_t alt111_control_begin(struct alt111_control *c) {
     cancel(c);
     ++c->session;
     c->active = 1;
-    c->shown_ack = c->may_be_visible = c->reacquiring = c->flip = 0;
+    c->shown_ack = c->may_be_visible = c->reacquiring = c->flip = c->reshow_pending = 0;
     c->acknowledged_view = -1;
     c->keyframe_wanted = c->keyframe_done = 0;
     return c->session;
@@ -32,7 +32,7 @@ uint64_t alt111_control_begin(struct alt111_control *c) {
 int alt111_control_end(struct alt111_control *c, uint64_t session) {
     if (!c->active || session != c->session) return ALT111_STALE;
     cancel(c);
-    c->active = c->shown_ack = c->may_be_visible = c->reacquiring = c->flip = 0;
+    c->active = c->shown_ack = c->may_be_visible = c->reacquiring = c->flip = c->reshow_pending = 0;
     c->acknowledged_view = -1;
     return ALT111_OK;
 }
@@ -45,7 +45,7 @@ int alt111_control_intent(struct alt111_control *c, unsigned visible, unsigned v
     if (c->desired != visible) {
         if (c->pending.type == ALT111_CMD_STOP) c->shown_ack = 0;
         cancel(c);
-        c->reacquiring = c->flip = 0;
+        c->reacquiring = c->flip = c->reshow_pending = 0;
     } else if (c->exhausted) {
         cancel(c);
     }
@@ -72,6 +72,7 @@ int alt111_control_reacquire(struct alt111_control *c, uint64_t session) {
     if (c->reacquiring && !c->exhausted) return ALT111_BUSY;
     cancel(c);
     c->reacquiring = 1;
+    c->reshow_pending = 0;
     return ALT111_OK;
 }
 
@@ -85,9 +86,16 @@ int alt111_control_reshow(struct alt111_control *c, uint64_t session, unsigned f
      * A burst sets the flag once, so it gives one flipped SHOW. */
     if (flip) {
         c->flip = 1;
+        c->reshow_pending = 0;
         return ALT111_OK;
     }
-    /* A SHOW still due (or in flight) builds its URL when it is sent. */
+    /* A non-flipped SHOW already in flight was built with the previous URL;
+     * queue one follow-up SHOW once it finishes. */
+    if (c->pending.type == ALT111_CMD_SHOW && !c->pending.flip) {
+        c->reshow_pending = 1;
+        return ALT111_OK;
+    }
+    /* A SHOW still due (not yet sent) builds its URL when it is sent. */
     if (c->reacquiring || !c->shown_ack) return ALT111_OK;
     c->shown_ack = 0;
     return ALT111_OK;
@@ -104,6 +112,7 @@ int alt111_control_complete(struct alt111_control *c, uint64_t session, uint64_t
      * phone may have applied it), the real SHOW follows; no second flip. */
     if (cmd.flip) c->flip = c->shown_ack = 0;
     if (!success) {
+        if (cmd.type == ALT111_CMD_SHOW && !cmd.flip) c->reshow_pending = 0;
         ++c->failures;
         c->exhausted = c->failures >= ALT111_ATTEMPTS;
         c->retry_at_ms = after(now_ms, ALT111_RETRY_MS);
@@ -115,6 +124,13 @@ int alt111_control_complete(struct alt111_control *c, uint64_t session, uint64_t
     case ALT111_CMD_SHOW:
         c->may_be_visible = 1;
         if (cmd.flip) break;
+        if (c->reshow_pending) {
+            c->reshow_pending = 0;
+            c->shown_ack = 0;
+            c->reacquiring = 0;
+            c->acknowledged_view = -1;
+            break;
+        }
         c->shown_ack = 1;
         c->reacquiring = 0;
         /*
@@ -166,7 +182,10 @@ int alt111_control_next(struct alt111_control *c, uint64_t now_ms, struct alt111
     c->pending.keyframe_demand = c->keyframe_wanted;
     c->pending.flip = type == ALT111_CMD_SHOW && c->flip;
     c->deadline_ms = after(now_ms, ALT111_COMMAND_TIMEOUT_MS);
-    if (type == ALT111_CMD_SHOW) c->may_be_visible = 1;
+    if (type == ALT111_CMD_SHOW)
+        c->may_be_visible = 1;
+    else if (type == ALT111_CMD_STOP)
+        c->shown_ack = 0;
     *out = c->pending;
     return ALT111_OK;
 }

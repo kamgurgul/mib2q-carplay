@@ -75,8 +75,11 @@ struct altr_hwdec {
     volatile int failed;
     volatile int wedged;    /* the video hardware stopped answering: never call into it again */
     int executing;
+    int idle_requested;     /* SendCommand(OMX_StateIdle) issued; partial open must transition to Loaded */
+    int in_fbd;             /* active on_fill_done() callbacks */
     int shown;              /* output index on screen, -1 */
     volatile uint64_t frames;
+    uint64_t session_base_frames; /* frames at start of current decoder session (2 s watchdog after resume) */
     int64_t ts;
     uint64_t first_input_ms;
     int busy_drops;
@@ -90,6 +93,13 @@ struct altr_hwdec {
 };
 
 /* ---- OMX callbacks (component threads) ---- */
+
+static void mark_failed(altr_hwdec_t *d) {
+    pthread_mutex_lock(&d->lock);
+    d->failed = 1;
+    pthread_cond_broadcast(&d->cond);
+    pthread_mutex_unlock(&d->lock);
+}
 
 static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d1, OMX_U32 d2, void *p) {
     altr_hwdec_t *d = (altr_hwdec_t *)app;
@@ -118,23 +128,31 @@ static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d
         if (d1 == OMX_ErrorTimeout || d1 == OMX_ErrorHardware) d->wedged = 1;
     } else if (ev == OMX_EventPortSettingsChanged) {
         OMX_PARAM_PORTDEFINITIONTYPE def;
+        OMX_COMPONENTTYPE *comp = d->c;
+        OMX_HANDLETYPE handle = d->h;
+        OMX_PARAM_PORTDEFINITIONTYPE outdef = d->outdef;
+        int nout = d->nout;
+        OMX_ERRORTYPE ge;
+        pthread_mutex_unlock(&d->lock);
         omx_init_struct(&def, sizeof(def));
         def.nPortIndex = 1;
-        if (d->c->GetParameter(d->h, OMX_IndexParamPortDefinition, &def) == 0 &&
-            def.nBufferSize <= d->outdef.nBufferSize && def.nBufferCountActual <= (OMX_U32)d->nout &&
-            def.format.video.nStride == d->outdef.format.video.nStride &&
-            def.format.video.nSliceHeight == d->outdef.format.video.nSliceHeight &&
-            def.format.video.eColorFormat == d->outdef.format.video.eColorFormat) {
+        ge = (comp && comp->GetParameter && handle) ? comp->GetParameter(handle, OMX_IndexParamPortDefinition, &def)
+                                                    : (OMX_ERRORTYPE)0x80001001u;
+        if (ge == 0 && def.nBufferSize <= outdef.nBufferSize && def.nBufferCountActual <= (OMX_U32)nout &&
+            def.format.video.nStride == outdef.format.video.nStride &&
+            def.format.video.nSliceHeight == outdef.format.video.nSliceHeight &&
+            def.format.video.eColorFormat == outdef.format.video.eColorFormat) {
             fprintf(stderr, "hw_decode: port settings changed, layout unchanged (%ux%u) - continuing\n",
                     def.format.video.nFrameWidth, def.format.video.nFrameHeight);
-        } else {
-            fprintf(stderr,
-                    "hw_decode: port settings changed to %ux%u stride=%d slice=%u size=%u "
-                    "count=%u -> software fallback\n",
-                    def.format.video.nFrameWidth, def.format.video.nFrameHeight, (int)def.format.video.nStride,
-                    def.format.video.nSliceHeight, def.nBufferSize, def.nBufferCountActual);
-            d->failed = 1;
+            return 0;
         }
+        fprintf(stderr,
+                "hw_decode: port settings changed to %ux%u stride=%d slice=%u size=%u "
+                "count=%u (err=0x%x) -> software fallback\n",
+                def.format.video.nFrameWidth, def.format.video.nFrameHeight, (int)def.format.video.nStride,
+                def.format.video.nSliceHeight, def.nBufferSize, def.nBufferCountActual, ge);
+        pthread_mutex_lock(&d->lock);
+        d->failed = 1;
     }
     pthread_cond_broadcast(&d->cond);
     pthread_mutex_unlock(&d->lock);
@@ -197,16 +215,22 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
     altr_hwdec_t *d = (altr_hwdec_t *)app;
     int idx = (int)(intptr_t)b->pAppPrivate;
     OMX_BUFFERHEADERTYPE *give_back = NULL;
+    int fail = 0;
     (void)h;
 
-    if (!d->executing || d->failed || idx < 0 || idx >= d->nout)
+    pthread_mutex_lock(&d->lock);
+    if (!d->executing || d->failed || idx < 0 || idx >= d->nout) {
+        pthread_mutex_unlock(&d->lock);
         return 0;   /* draining: the component returns it on the Idle transition */
+    }
+    d->in_fbd++;
+    pthread_mutex_unlock(&d->lock);
+
     /* Never hand b itself back from inside its own FillBufferDone: the Qualcomm
      * component rejects that (log set 017, FillThisBuffer failed on the first
      * picture). Hold it and return the previous one instead - the pattern that
      * ran 1289 pictures in log set 011. b's pixels are already copied when the
      * blit+post below returns (WAIT_IDLE), so holding it costs one buffer. */
-    give_back = NULL;
     if (b->nFilledLen > 0) {
         /* Hardware blit (tiled NV12 -> RGBA) into the visible window's next render
          * buffer, then post. Post flushes the blit; WAIT_IDLE means the decoder
@@ -235,25 +259,38 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
                       SCREEN_BLIT_END};
         if (screen_get_window_property_pv(d->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)dst) != 0 || !dst[0]) {
             fprintf(stderr, "hw_decode: no render buffer on window 99 errno=%d -> software fallback\n", errno);
-            d->failed = 1;
+            fail = 1;
         } else if (screen_blit(d->sctx, dst[0], d->sbuf[idx], attr) != 0) {
             fprintf(stderr, "hw_decode: screen_blit tiled NV12 -> RGBA failed errno=%d -> software fallback\n", errno);
-            d->failed = 1;
+            fail = 1;
         } else {
             if (d->grid) draw_grid(d, dst[0]);
             if (screen_post_window(d->win, dst[0], 1, rect, SCREEN_WAIT_IDLE) != 0) {
-                fprintf(stderr, "hw_decode: screen_post_window failed errno=%d\n", errno);
+                int pe = errno;
+                int fatal = (pe == ENOENT || pe == EBADF || pe == EINVAL);
+                fprintf(stderr, "hw_decode: screen_post_window failed errno=%d%s\n", pe,
+                        fatal ? " -> software fallback" : "");
+                if (fatal) fail = 1;
             } else {
                 pthread_mutex_lock(&d->lock);
                 d->frames++;
                 pthread_mutex_unlock(&d->lock);
             }
         }
-        if (d->failed) return 0;
+        if (fail) {
+            pthread_mutex_lock(&d->lock);
+            d->failed = 1;
+            d->in_fbd--;
+            pthread_cond_broadcast(&d->cond);
+            pthread_mutex_unlock(&d->lock);
+            return 0;
+        }
     }
     pthread_mutex_lock(&d->lock);
-    if (d->shown >= 0) give_back = d->out[d->shown];
-    d->shown = idx;
+    if (d->executing && !d->failed) {
+        if (d->shown >= 0) give_back = d->out[d->shown];
+        d->shown = idx;
+    }
     pthread_mutex_unlock(&d->lock);
 
     if (give_back) {
@@ -261,11 +298,19 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
         /* A picture still in flight while teardown moves the component to Idle is
          * refused with 0x80001018 (IncorrectStateOperation): expected, not a
          * decoder failure (log set 018, right before "closed after 18 pictures"). */
-        if (e != 0 && d->executing) {
-            fprintf(stderr, "hw_decode: FillThisBuffer failed 0x%x -> software fallback\n", e);
-            d->failed = 1;
+        if (e != 0) {
+            pthread_mutex_lock(&d->lock);
+            if (d->executing) {
+                fprintf(stderr, "hw_decode: FillThisBuffer failed 0x%x -> software fallback\n", e);
+                d->failed = 1;
+            }
+            pthread_mutex_unlock(&d->lock);
         }
     }
+    pthread_mutex_lock(&d->lock);
+    d->in_fbd--;
+    pthread_cond_broadcast(&d->cond);
+    pthread_mutex_unlock(&d->lock);
     return 0;
 }
 
@@ -278,7 +323,8 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
  * the decoder as hung and switched hardware decode off. */
 static int wait_state(altr_hwdec_t *d, OMX_U32 want, int ms, int abort_on_failure) {
     struct timespec t;
-    int ok, timed_out = 0;
+    OMX_U32 cur_state;
+    int ok, cur_wedged, timed_out = 0;
     clock_gettime(d->wait_clock, &t);
     t.tv_sec += ms / 1000;
     t.tv_nsec += (long)(ms % 1000) * 1000000L;
@@ -296,11 +342,33 @@ static int wait_state(altr_hwdec_t *d, OMX_U32 want, int ms, int abort_on_failur
     /* A component that never answers a state change is a hung core, not a
      * merely failed decoder: nothing else may be sent to it (issue #14). */
     if (!ok && timed_out) d->wedged = 1;
+    cur_state = d->state;
+    cur_wedged = d->wedged;
     pthread_mutex_unlock(&d->lock);
     if (!ok)
-        fprintf(stderr, "hw_decode: state %u not reached (at %u)%s\n", want, d->state,
-                d->wedged ? ", video hardware not answering" : "");
+        fprintf(stderr, "hw_decode: state %u not reached (at %u)%s\n", want, cur_state,
+                cur_wedged ? ", video hardware not answering" : "");
     return ok ? 0 : -1;
+}
+
+static int wait_fbd_drain(altr_hwdec_t *d, int ms) {
+    struct timespec t;
+    int drained;
+    clock_gettime(d->wait_clock, &t);
+    t.tv_sec += ms / 1000;
+    t.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (t.tv_nsec >= 1000000000L) {
+        t.tv_sec++;
+        t.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&d->lock);
+    while (d->in_fbd > 0)
+        if (pthread_cond_timedwait(&d->cond, &d->lock, &t) == ETIMEDOUT) break;
+    drained = d->in_fbd == 0;
+    if (!drained) d->wedged = 1;
+    pthread_mutex_unlock(&d->lock);
+    if (!drained) fprintf(stderr, "hw_decode: output callback did not drain; video hardware not answering\n");
+    return drained ? 0 : -1;
 }
 
 /* Stock enableDecoderOrderMode(true): 20-byte struct, enable=1, count=1. */
@@ -362,7 +430,7 @@ static int map_screen_buffers(altr_hwdec_t *d) {
 static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags) {
     struct timespec t;
     OMX_BUFFERHEADERTYPE *b;
-    int idx = -1;
+    int idx = -1, failed;
 
     clock_gettime(d->wait_clock, &t);
     t.tv_nsec += 200000000L;
@@ -373,15 +441,16 @@ static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags
     pthread_mutex_lock(&d->lock);
     while (!d->nin_free && !d->failed)
         if (pthread_cond_timedwait(&d->cond, &d->lock, &t) == ETIMEDOUT) break;
-    if (d->nin_free && !d->failed) idx = d->in_free[--d->nin_free];
+    failed = d->failed;
+    if (d->nin_free && !failed) idx = d->in_free[--d->nin_free];
     pthread_mutex_unlock(&d->lock);
-    if (d->failed) return -1;
+    if (failed) return -1;
     if (idx < 0) {
         /* Log set 016: a decoder that cannot write its output buffers stops
          * returning input; give up quickly instead of dropping forever. */
         if (++d->busy_drops >= 5) {
             fprintf(stderr, "hw_decode: decoder stalled (input never returned) -> software fallback\n");
-            d->failed = 1;
+            mark_failed(d);
             return -1;
         }
         fprintf(stderr, "hw_decode: input buffers busy, AU dropped\n");
@@ -405,7 +474,7 @@ static int send_input(altr_hwdec_t *d, const uint8_t *p, size_t n, OMX_U32 flags
     if (flags & OMX_BUFFERFLAG_ENDOFFRAME) d->ts += HW_FRAME_US;
     if (d->c->EmptyThisBuffer(d->h, b) != 0) {
         fprintf(stderr, "hw_decode: EmptyThisBuffer failed -> software fallback\n");
-        d->failed = 1;
+        mark_failed(d);
         return -1;
     }
     return 0;
@@ -421,28 +490,34 @@ static int submit_au(altr_hwdec_t *d, const uint8_t *p, size_t n) {
 /* ---- decoder session (window 99 stays while it is closed and reopened) ---- */
 
 static void hw_session_reset(altr_hwdec_t *d) {
+    pthread_mutex_lock(&d->lock);
     memset(d->in, 0, sizeof(d->in));
     memset(d->out, 0, sizeof(d->out));
     memset(d->sbuf, 0, sizeof(d->sbuf));
     memset(d->sptr, 0, sizeof(d->sptr));
     d->nin = d->nout = d->nin_free = 0;
     d->state = OMX_StateLoaded;
-    d->failed = d->wedged = d->executing = 0;
+    d->failed = d->wedged = d->executing = d->idle_requested = d->in_fbd = 0;
     d->shown = -1;
+    d->session_base_frames = d->frames;
     d->ts = 0;
     d->first_input_ms = 0;
     d->busy_drops = 0;
+    pthread_mutex_unlock(&d->lock);
 }
 
 /* Release the OMX component, its hidden decode window and the parser; window 99
  * and its last picture stay. 0 = released, -1 = stuck (see altr_hwdec_destroy). */
 static int hw_session_close(altr_hwdec_t *d) {
-    int i, stuck = 0;
+    int i, wedged, need_loaded;
+    OMX_U32 st;
     if (d->h) {
         pthread_mutex_lock(&d->lock);
         d->executing = 0;
+        st = d->state;
+        wedged = d->wedged;
         pthread_mutex_unlock(&d->lock);
-        if (d->wedged) {
+        if (wedged) {
             /* Issue #14 (log 001): after VCD_HWTimeoutHandler the Idle->Loaded,
              * FreeBuffer and FreeHandle calls never returned and videoCore stayed
              * deadlocked under stock's decoders until the unit rebooted. Only
@@ -450,27 +525,67 @@ static int hw_session_close(altr_hwdec_t *d) {
             fprintf(stderr,
                     "hw_decode: video hardware not answering (state %u); "
                     "leaving the decoder to process exit\n",
-                    d->state);
+                    st);
             return -1;
         }
-        if (d->state == OMX_StateExecuting) {
+        if (st == OMX_StateExecuting) {
             d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateIdle, NULL);
-            if (wait_state(d, OMX_StateIdle, 2000, 0) != 0) stuck = 1;
+            if (wait_state(d, OMX_StateIdle, 2000, 0) != 0) {
+                /* The component still owns our buffers: freeing them (or the windows
+                 * they live in) could let the decoder write into freed memory, and
+                 * FreeBuffer/FreeHandle can block forever (log set 016). Leak it all;
+                 * the caller restarts the process, which releases everything. */
+                pthread_mutex_lock(&d->lock);
+                st = d->state;
+                pthread_mutex_unlock(&d->lock);
+                fprintf(stderr, "hw_decode: decoder stuck in state %u; leaving it to process exit\n", st);
+                return -1;
+            }
         }
-        if (stuck) {
-            /* The component still owns our buffers: freeing them (or the windows
-             * they live in) could let the decoder write into freed memory, and
-             * FreeBuffer/FreeHandle can block forever (log set 016). Leak it all;
-             * the caller restarts the process, which releases everything. */
-            fprintf(stderr, "hw_decode: decoder stuck in state %u; leaving it to process exit\n", d->state);
+        if (wait_fbd_drain(d, 2000) != 0) return -1;
+        pthread_mutex_lock(&d->lock);
+        st = d->state;
+        wedged = d->wedged;
+        need_loaded = (st == OMX_StateIdle || d->idle_requested);
+        pthread_mutex_unlock(&d->lock);
+        if (wedged) {
+            fprintf(stderr,
+                    "hw_decode: video hardware stopped answering before unload (state %u); "
+                    "leaving the decoder to process exit\n",
+                    st);
             return -1;
         }
-        if (d->state == OMX_StateIdle) d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateLoaded, NULL);
+        if (need_loaded) {
+            OMX_ERRORTYPE le = d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateLoaded, NULL);
+            if (le != 0 && st == OMX_StateIdle) {
+                pthread_mutex_lock(&d->lock);
+                d->wedged = 1;
+                pthread_mutex_unlock(&d->lock);
+                fprintf(stderr,
+                        "hw_decode: SendCommand(Loaded) failed 0x%x (state %u); "
+                        "leaving the decoder to process exit\n",
+                        le, st);
+                return -1;
+            }
+        }
         for (i = 0; i < HW_MAX_IN; ++i)
             if (d->in[i]) d->c->FreeBuffer(d->h, 0, d->in[i]);
         for (i = 0; i < HW_MAX_OUT; ++i)
             if (d->out[i]) d->c->FreeBuffer(d->h, 1, d->out[i]);
-        if (d->state == OMX_StateIdle) wait_state(d, OMX_StateLoaded, 2000, 0);
+        if (need_loaded && wait_state(d, OMX_StateLoaded, 2000, 0) != 0) {
+            pthread_mutex_lock(&d->lock);
+            st = d->state;
+            pthread_mutex_unlock(&d->lock);
+            fprintf(stderr, "hw_decode: decoder stuck unloading (state %u); leaving it to process exit\n", st);
+            return -1;
+        }
+        pthread_mutex_lock(&d->lock);
+        wedged = d->wedged;
+        pthread_mutex_unlock(&d->lock);
+        if (wedged) {
+            fprintf(stderr, "hw_decode: video hardware wedged during unload; leaving it to process exit\n");
+            return -1;
+        }
         d->omx_free_handle(d->h);
         d->h = NULL;
         d->c = NULL;
@@ -557,6 +672,9 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck) {
     if (map_screen_buffers(d) != 0) goto fail;
 
     if (d->c->SendCommand(d->h, OMX_CommandStateSet, OMX_StateIdle, NULL) != 0) goto fail;
+    pthread_mutex_lock(&d->lock);
+    d->idle_requested = 1;
+    pthread_mutex_unlock(&d->lock);
     for (i = 0; i < d->nin; ++i) {
         if (d->c->AllocateBuffer(d->h, &d->in[i], 0, (void *)(intptr_t)i, d->indef.nBufferSize) != 0) {
             fprintf(stderr, "hw_decode: AllocateBuffer(in %d) failed\n", i);
@@ -681,7 +799,8 @@ altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int
 int altr_hwdec_suspend(altr_hwdec_t *d) {
     if (!d) return 0;
     if (hw_session_close(d) != 0) return -1;
-    fprintf(stderr, "hw_decode: suspended after %llu pictures (last picture kept)\n", (unsigned long long)d->frames);
+    fprintf(stderr, "hw_decode: suspended after %llu pictures (last picture kept)\n",
+            (unsigned long long)altr_hwdec_frames(d));
     return 0;
 }
 
@@ -703,12 +822,12 @@ static uint64_t mono_ms(void) {
 }
 
 int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len) {
-    if (!d || d->failed || !d->h) return -1;   /* !h: suspended */
+    if (!d || altr_hwdec_failed(d) || !d->h) return -1;   /* !h: suspended */
     if (!d->first_input_ms)
         d->first_input_ms = mono_ms();
-    else if (!d->frames && mono_ms() - d->first_input_ms > 2000u) {
+    else if (altr_hwdec_frames(d) == d->session_base_frames && mono_ms() - d->first_input_ms > 2000u) {
         fprintf(stderr, "hw_decode: no picture 2 s after the first input -> software fallback\n");
-        d->failed = 1;
+        mark_failed(d);
         return -1;
     }
     while (len > 0) {
@@ -721,29 +840,46 @@ int altr_hwdec_feed(altr_hwdec_t *d, const uint8_t *data, size_t len) {
         len -= (size_t)used;
         if (au_size > 0 && submit_au(d, au, (size_t)au_size) < 0) return -1;
     }
-    return d->failed ? -1 : 0;
+    return altr_hwdec_failed(d) ? -1 : 0;
 }
 
 uint64_t altr_hwdec_frames(altr_hwdec_t *d) {
-    return d ? d->frames : 0;
+    uint64_t f;
+    if (!d) return 0;
+    pthread_mutex_lock(&d->lock);
+    f = d->frames;
+    pthread_mutex_unlock(&d->lock);
+    return f;
 }
 int altr_hwdec_failed(altr_hwdec_t *d) {
-    return d ? d->failed : 1;
+    int failed;
+    if (!d) return 1;
+    pthread_mutex_lock(&d->lock);
+    failed = d->failed;
+    pthread_mutex_unlock(&d->lock);
+    return failed;
 }
 unsigned altr_hwdec_damaged(altr_hwdec_t *d) {
-    return d ? d->damaged : 0;
+    unsigned dm;
+    if (!d) return 0;
+    pthread_mutex_lock(&d->lock);
+    dm = d->damaged;
+    pthread_mutex_unlock(&d->lock);
+    return dm;
 }
 void altr_hwdec_set_grid(altr_hwdec_t *d, int on) {
     if (d) d->grid = on ? 1 : 0;
 }
 
 int altr_hwdec_destroy(altr_hwdec_t *d) {
+    uint64_t frames;
     if (!d) return 0;
     if (hw_session_close(d) != 0) return -1;
+    frames = altr_hwdec_frames(d);
     if (d->cs) cluster_surface_destroy(d->cs);
     pthread_cond_destroy(&d->cond);
     pthread_mutex_destroy(&d->lock);
-    fprintf(stderr, "hw_decode: closed after %llu pictures\n", (unsigned long long)d->frames);
+    fprintf(stderr, "hw_decode: closed after %llu pictures\n", (unsigned long long)frames);
     free(d);
     return 0;
 }

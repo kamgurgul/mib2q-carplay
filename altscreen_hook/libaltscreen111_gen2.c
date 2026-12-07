@@ -24,8 +24,14 @@
 #ifndef MAP_ANON
 #define MAP_ANON MAP_ANONYMOUS
 #endif
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
+/* QNX 6.5 io-pkt rejects MSG_NOSIGNAL with ENOSYS; worker threads block SIGPIPE
+ * via pthread_sigmask() instead so dio_manager's signal disposition stays untouched. */
+#if defined(__QNX__)
+#define ALT111_SEND_FLAGS 0
+#elif defined(MSG_NOSIGNAL)
+#define ALT111_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define ALT111_SEND_FLAGS 0
 #endif
 
 /*
@@ -363,6 +369,9 @@ static int g_alt_client = -1;
 static int g_alt_listener_ipv6;
 static pthread_t g_alt_thread;
 static int g_alt_thread_started;
+static int g_alt_stopping;
+static int g_alt_stop_in_progress;
+static pthread_cond_t g_alt_stop_cv = PTHREAD_COND_INITIALIZER;
 static aes_ctr_storage_t g_alt_aes;
 static int g_alt_aes_valid;
 
@@ -398,7 +407,7 @@ static int g_tee_started;
 
 static int g_capture_listen = -1;
 static int g_capture_client = -1;
-static int g_capture_port = 19821;
+static int g_capture_port = 19822;
 static pthread_t g_capture_thread;
 static int g_capture_started;
 static int g_capture_wait_idr = 1;
@@ -452,7 +461,7 @@ static const char *g_view_animation_path = "/mnt/app/root/mibr-carplay111-view.a
  * no phone map (another VC tab, or the Audi map picked with a long roller press), showUI when
  * it is back. Java reports the state with CMD_ALT_HIDDEN. Shared with the Android Auto hook. */
 static const char *g_pause_hidden_marker = "/mnt/app/root/cluster_video.pause_hidden";
-static volatile int g2_cluster_hidden;
+static int g2_cluster_hidden; /* Under g2_core_lock. */
 /* The pause option took the map down (stopUI), not a teardown: only then does "shown" bring
  * it back. Under g2_core_lock. */
 static int g2_hidden_paused;
@@ -502,6 +511,7 @@ static uint64_t g_last_heartbeat_ms;
 static pthread_mutex_t g2_core_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g2_status_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g2_core_cv = PTHREAD_COND_INITIALIZER;
+static clockid_t g2_core_cv_clock = CLOCK_REALTIME;
 static struct alt111_profile g2_profile;
 static struct alt111_control g2_control;
 static struct alt111_video g2_video;
@@ -579,13 +589,13 @@ static void gen2_control_release(void);
 static void gen2_set_command_ready(unsigned ready);
 static void gen2_video_begin_current(void);
 static void gen2_video_end_current(void);
-static void gen2_close_consumer(void);
+static void gen2_close_consumer_locked(void);
 static void gen2_keyframe_intent(void);
 static void gen2_resync_poll(void);
 static void gen2_d2_schedule(unsigned source, const char *label);
 static void tee_drop_client_locked(void);
 static void capture_drop_client_locked(void);
-static void capture_mirror_send(const uint8_t *p, size_t n, const struct alt111_output_ticket *ticket);
+static const char *capture_mirror_send(const uint8_t *p, size_t n, const struct alt111_output_ticket *ticket);
 static int start_capture_server(void);
 static void gen2_runtime_ready(void);
 static void gen2_resolve_stock_targets(void);
@@ -809,10 +819,10 @@ static void renderer_hw_yield_stamp(uint64_t now) {
     char b[32];
     int fd, n;
 
-    n = snprintf(b, sizeof(b), "%llu\n", (unsigned long long)now);
-    fd = open(ALTR_HW_YIELD_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    n = snprintf(b, sizeof(b), "%020llu\n", (unsigned long long)now);
+    fd = open(ALTR_HW_YIELD_PATH, O_WRONLY | O_CREAT, 0644);
     if (fd >= 0) {
-        if (n > 0) (void)write(fd, b, (size_t)n);
+        if (n > 0 && (size_t)n < sizeof(b)) (void)write(fd, b, (size_t)n);
         close(fd);
     }
 }
@@ -858,14 +868,25 @@ static void renderer_hw_yield(const char *why) {
 #define G2_MARKER_POLL_MS 250u
 
 static unsigned gen2_d2_enabled(void) {
+    static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
     static uint64_t checked_ms;
     static unsigned on;
     uint64_t now = monotonic_ms();
-    if (!checked_ms || now - checked_ms >= G2_MARKER_POLL_MS) {
-        on = (access(g2_d2_enable_marker, F_OK) == 0 || access(g2_d2_persist_marker, F_OK) == 0) ? 1u : 0u;
-        checked_ms = now;
-    }
-    return on;
+    unsigned cached;
+    int stale;
+
+    pthread_mutex_lock(&cache_lock);
+    cached = on;
+    stale = (!checked_ms || now - checked_ms >= G2_MARKER_POLL_MS);
+    pthread_mutex_unlock(&cache_lock);
+    if (!stale) return cached;
+
+    cached = (access(g2_d2_enable_marker, F_OK) == 0 || access(g2_d2_persist_marker, F_OK) == 0) ? 1u : 0u;
+    pthread_mutex_lock(&cache_lock);
+    on = cached;
+    checked_ms = now ? now : 1u;
+    pthread_mutex_unlock(&cache_lock);
+    return cached;
 }
 
 static void gen2_d2_schedule(unsigned source, const char *label) {
@@ -1300,8 +1321,11 @@ static void active_alt_url_copy(char *out, size_t cap) {
     nav_tristate_value(g_nav_eta_path, eta, sizeof(eta), "yes");
     nav_maneuver_value(maneuver, sizeof(maneuver));
 
-    snprintf(out, cap, "%s?showSpeedLimit=%s&showCompass=%s&showETA=%s&maneuverLayout=%s", base, speed, compass, eta,
-             maneuver);
+    if (maneuver[0])
+        snprintf(out, cap, "%s?showSpeedLimit=%s&showCompass=%s&showETA=%s&maneuverLayout=%s", base, speed, compass,
+                 eta, maneuver);
+    else
+        snprintf(out, cap, "%s?showSpeedLimit=%s&showCompass=%s&showETA=%s", base, speed, compass, eta);
 }
 
 /* 0 = preserve stock, +1 = force bit 26, -1 = clear bit 26. */
@@ -1338,6 +1362,28 @@ static void apply_airplay_bit26_ab(CFMutableDictionaryRef info) {
     p_CFRelease(k);
 }
 
+CFDictionaryRef AirPlayCopyServerInfo(AirPlayReceiverSessionRef session, CFArrayRef properties, uint8_t *mac,
+                                      OSStatus *outErr);
+OSStatus AirPlayReceiverSessionControl(AirPlayReceiverSessionRef session, uint32_t flags, CFStringRef command,
+                                       CFTypeRef qualifier, CFDictionaryRef params, CFDictionaryRef *outParams);
+OSStatus AirPlayReceiverSessionPlatformControl(AirPlayReceiverSessionRef session, uint32_t flags, CFStringRef command,
+                                               CFTypeRef qualifier, CFDictionaryRef params, CFDictionaryRef *outParams);
+OSStatus AirPlayReceiverSessionSetup(AirPlayReceiverSessionRef s, CFDictionaryRef request,
+                                     CFDictionaryRef *outResponse);
+OSStatus AirPlayReceiverSessionStart(AirPlayReceiverSessionRef s, void *info);
+void AirPlayReceiverSessionTearDown(AirPlayReceiverSessionRef s, CFDictionaryRef request, OSStatus reason,
+                                    Boolean *outDone);
+__attribute__((noinline)) OSStatus AES_CBCFrame_Init(void *ctx, const uint8_t key[16], const uint8_t iv[16],
+                                                     Boolean encrypt);
+
+/* Never fall back to RTLD_DEFAULT for symbols this library exports, or a missing
+ * downstream symbol resolves to our own wrapper and recurses until stack overflow. */
+static void *sym_next_only(const char *name, const void *self) {
+    void *p = dlsym(RTLD_NEXT, name);
+    if (p == self) return NULL;
+    return p;
+}
+
 static void *sym_next(const char *name) {
     void *p = dlsym(RTLD_NEXT, name);
     if (!p) p = dlsym(RTLD_DEFAULT, name);
@@ -1353,9 +1399,17 @@ static int init_api(void) {
             return -1;                          \
         }                                       \
     } while (0)
-    RESOLVE(g_real_serverinfo, "AirPlayCopyServerInfo");
+#define RESOLVE_NEXT(dst, self, name)                                     \
+    do {                                                                  \
+        dst = (void *)sym_next_only(name, (const void *)(uintptr_t)self); \
+        if (!(dst)) {                                                     \
+            logf_u2("missing symbol %s", name);                           \
+            return -1;                                                    \
+        }                                                                 \
+    } while (0)
+    RESOLVE_NEXT(g_real_serverinfo, AirPlayCopyServerInfo, "AirPlayCopyServerInfo");
     RESOLVE(g_sendcmd, "AirPlayReceiverSessionSendCommand");
-    RESOLVE(g_real_aes_cbc_init, "AES_CBCFrame_Init");
+    RESOLVE_NEXT(g_real_aes_cbc_init, AES_CBCFrame_Init, "AES_CBCFrame_Init");
     RESOLVE(g_aes_ctr_init, "AES_CTR_Init");
     RESOLVE(g_aes_ctr_update, "AES_CTR_Update");
     RESOLVE(g_aes_ctr_final, "AES_CTR_Final");
@@ -1405,6 +1459,7 @@ static int init_api(void) {
         logf_u2("missing AirPlayReceiverSessionSetSecurityInfo");
         return -1;
     }
+#undef RESOLVE_NEXT
 #undef RESOLVE
     return 0;
 }
@@ -1443,28 +1498,38 @@ static CFMutableDictionaryRef dict_clone(CFDictionaryRef src) {
 
 static int stream_type(CFDictionaryRef d) {
     OSStatus e = 0;
-    CFStringRef k = s_cf("type");
-    int64_t v = p_CFDictionaryGetInt64(d, k, &e);
+    CFStringRef k;
+    int64_t v;
+    if (!d || p_CFGetTypeID(d) != p_CFDictionaryGetTypeID()) return -1;
+    k = s_cf("type");
+    if (!k) return -1;
+    v = p_CFDictionaryGetInt64(d, k, &e);
     p_CFRelease(k);
     return e ? -1 : (int)v;
 }
 
 static uint64_t stream_connection_id(CFDictionaryRef d) {
     OSStatus e = 0;
-    CFStringRef k = s_cf("streamConnectionID");
-    int64_t v = p_CFDictionaryGetInt64(d, k, &e);
+    CFStringRef k;
+    int64_t v;
+    if (!d || p_CFGetTypeID(d) != p_CFDictionaryGetTypeID()) return 0;
+    k = s_cf("streamConnectionID");
+    if (!k) return 0;
+    v = p_CFDictionaryGetInt64(d, k, &e);
     p_CFRelease(k);
     return e ? 0 : (uint64_t)v;
 }
 
 static CFArrayRef get_streams(CFDictionaryRef d) {
     CFStringRef k;
-    CFArrayRef a;
-    if (!d) return NULL;
+    CFTypeRef a;
+    if (!d || p_CFGetTypeID(d) != p_CFDictionaryGetTypeID()) return NULL;
     k = s_cf("streams");
-    a = (CFArrayRef)p_CFDictionaryGetValue(d, k);
+    if (!k) return NULL;
+    a = p_CFDictionaryGetValue(d, k);
     p_CFRelease(k);
-    return a;
+    if (!a || p_CFGetTypeID(a) != p_CFArrayGetTypeID()) return NULL;
+    return (CFArrayRef)a;
 }
 
 static int contains_stream_type(CFDictionaryRef request, int wanted) {
@@ -1857,13 +1922,16 @@ static void append_alt_setup_response(CFMutableDictionaryRef response, CFDiction
 
     if (!response || !requested) return;
     kstreams = s_cf("streams");
-    old = (CFArrayRef)p_CFDictionaryGetValue(response, kstreams);
+    if (kstreams) {
+        CFTypeRef raw = p_CFDictionaryGetValue(response, kstreams);
+        if (raw && p_CFGetTypeID(raw) == p_CFArrayGetTypeID()) old = (CFArrayRef)raw;
+    }
     a = old ? p_CFArrayCreateMutableCopy(NULL, 0, old) : p_CFArrayCreateMutable(NULL, 0, p_array_callbacks);
     sd = dict_clone(requested);
     kport = s_cf("dataPort");
     kstreamid = s_cf("streamID");
 
-    if (a && sd && kport && kstreamid) {
+    if (kstreams && a && sd && kport && kstreamid) {
         p_CFDictionarySetInt64(sd, kport, data_port);
         p_CFDictionarySetInt64(sd, kstreamid, K_STREAM_ALT);
         p_CFArrayAppendValue(a, sd);
@@ -2002,22 +2070,26 @@ static AirPlayReceiverSessionRef retain_active_session(void) {
 
 /* ---------------- Gen-2 video adapter ---------------- */
 
-static void gen2_close_consumer(void) {
+static void block_thread_sigpipe(void) {
+    sigset_t pipe_sig;
+    sigemptyset(&pipe_sig);
+    sigaddset(&pipe_sig, SIGPIPE);
+    (void)pthread_sigmask(SIG_BLOCK, &pipe_sig, NULL);
+}
+
+/* Lock order across the entire adapter: g2_core_lock -> g_lock. */
+static void gen2_close_consumer_locked(void) {
     pthread_mutex_lock(&g_lock);
     tee_drop_client_locked();
     pthread_mutex_unlock(&g_lock);
-
-    pthread_mutex_lock(&g2_core_lock);
     alt111_video_detach(&g2_video);
     alt111_resync_cancel(&g2_resync, ALT111_RESYNC_CANCEL_CONSUMER);
-    pthread_cond_broadcast(&g2_core_cv);
-    pthread_mutex_unlock(&g2_core_lock);
 }
 
 static void gen2_video_begin_current(void) {
     uint64_t session;
-    gen2_close_consumer();
     pthread_mutex_lock(&g2_core_lock);
+    gen2_close_consumer_locked();
     alt111_resync_cancel(&g2_resync, ALT111_RESYNC_CANCEL_STREAM);
     session = g2_control_session ? g2_control_session : (g2_control.session + 1u);
     g2_video_stream = alt111_video_begin(&g2_video, session);
@@ -2031,12 +2103,11 @@ static void gen2_video_end_current(void) {
     alt111_resync_cancel(&g2_resync, ALT111_RESYNC_CANCEL_STREAM);
     if (g2_video_stream) (void)alt111_video_end(&g2_video, g2_video_stream);
     g2_video_stream = 0;
-    pthread_cond_broadcast(&g2_core_cv);
-    pthread_mutex_unlock(&g2_core_lock);
-
     pthread_mutex_lock(&g_lock);
     tee_drop_client_locked();
     pthread_mutex_unlock(&g_lock);
+    pthread_cond_broadcast(&g2_core_cv);
+    pthread_mutex_unlock(&g2_core_lock);
 
     pthread_mutex_lock(&g_capture_lock);
     capture_drop_client_locked();
@@ -2049,12 +2120,10 @@ static int gen2_video_config(const uint8_t *p, size_t n) {
     int rc;
     pthread_mutex_lock(&g2_core_lock);
     rc = g2_video_stream ? alt111_video_config(&g2_video, g2_video_stream, p, n) : ALT111_STALE;
+    if (rc == ALT111_RESTART_CONSUMER || rc < 0) gen2_close_consumer_locked();
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
-    if (rc == ALT111_RESTART_CONSUMER || rc < 0) {
-        logf_u2("gen2 VideoConfig rc=%d -> consumer reset", rc);
-        gen2_close_consumer();
-    }
+    if (rc == ALT111_RESTART_CONSUMER || rc < 0) logf_u2("gen2 VideoConfig rc=%d -> consumer reset", rc);
     gen2_publish_status();
     return rc;
 }
@@ -2068,13 +2137,13 @@ static int gen2_video_submit_au(const uint8_t *p, size_t n, int *accepted, int *
     before = g2_video.source_aus;
     rc = g2_video_stream ? alt111_video_submit(&g2_video, g2_video_stream, p, n, 1) : ALT111_STALE;
     after_count = g2_video.source_aus;
+    if (rc == ALT111_RESTART_CONSUMER || rc < 0) gen2_close_consumer_locked();
     if (accepted && after_count > before) *accepted = 1;
     if (consumer_attached) *consumer_attached = g2_video.attached ? 1 : 0;
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
     if (rc == ALT111_RESTART_CONSUMER || rc < 0) {
         logf_u2("gen2 video AU rc=%d body=%zu -> consumer reset", rc, n);
-        gen2_close_consumer();
     } else if (rc == ALT111_RESYNC) {
         /* Renderer behind: backlog dropped, the same connection continues at the next IDR. */
         logf_u2("gen2 video AU queue full body=%zu -> backlog dropped, key frame requested", n);
@@ -2084,35 +2153,40 @@ static int gen2_video_submit_au(const uint8_t *p, size_t n, int *accepted, int *
 }
 
 static void gen2_keyframe_intent(void) {
-    int rc = ALT111_WAIT, dongle = 0;
+    int rc = ALT111_WAIT, has_ctrl = 0, dongle = 0;
     pthread_mutex_lock(&g2_core_lock);
-    if (g2_control_session) rc = alt111_control_keyframe(&g2_control, g2_control_session);
+    if (g2_control_session) {
+        has_ctrl = 1;
+        rc = alt111_control_keyframe(&g2_control, g2_control_session);
+    }
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
-    if (!g2_control_session && g_dongle_alt_cid) {
+    if (!has_ctrl) {
         pthread_mutex_lock(&g_lock);
-        g_alt_bc_keyframe = 1;
+        if (g_dongle_alt_cid) {
+            g_alt_bc_keyframe = 1;
+            dongle = 1;
+        }
         pthread_mutex_unlock(&g_lock);
-        dongle = 1;
     }
     logf_u2("gen2 consumer keyframe intent rc=%d%s", rc, dongle ? " (via dongle back-channel)" : "");
 }
 
-static void gen2_consumer_attach(void) {
+static void gen2_consumer_attach(int client_fd) {
     int rc;
     uint64_t generation = 0;
     pthread_mutex_lock(&g2_core_lock);
     if (g2_video.attached) alt111_video_detach(&g2_video);
     rc = alt111_video_attach(&g2_video);
     if (rc == ALT111_OK) generation = g2_video.consumer;
+    pthread_mutex_lock(&g_lock);
+    tee_drop_client_locked();
+    g_tee_client = client_fd;
+    g_tee_consumer_generation = generation;
+    pthread_mutex_unlock(&g_lock);
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
 
-    if (rc == ALT111_OK) {
-        pthread_mutex_lock(&g_lock);
-        if (g_tee_client >= 0) g_tee_consumer_generation = generation;
-        pthread_mutex_unlock(&g_lock);
-    }
     logf_u2("gen2 renderer consumer attach rc=%d generation=%llu", rc, (unsigned long long)generation);
     if (rc == ALT111_OK) gen2_keyframe_intent();
     gen2_publish_status();
@@ -2167,8 +2241,10 @@ static void *gen2_output_worker(void *arg) {
     size_t cap = 0;
     (void)arg;
 
+    block_thread_sigpipe();
     for (;;) {
         const uint8_t *p = NULL;
+        const char *capture_state = NULL;
         size_t n = 0, chunk = 0;
         struct alt111_output_ticket ticket;
         int prc, fd, send_failed = 0, would_block = 0, stale_socket = 0;
@@ -2194,7 +2270,7 @@ static void *gen2_output_worker(void *arg) {
              * waking dio_manager every 5 ms for nothing. The timeout only paces the
              * back-channel poll (a wall-clock step just delays that). */
             struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
+            clock_gettime(g2_core_cv_clock, &until);
             until.tv_nsec += 100000000L;
             if (until.tv_nsec >= 1000000000L) {
                 until.tv_sec++;
@@ -2226,7 +2302,7 @@ static void *gen2_output_worker(void *arg) {
         if (fd >= 0 && g_tee_consumer_generation != ticket.consumer) {
             stale_socket = 1;
         } else if (fd >= 0) {
-            do { sent = send(fd, copy, chunk, MSG_NOSIGNAL); } while (sent < 0 && errno == EINTR);
+            do { sent = send(fd, copy, chunk, ALT111_SEND_FLAGS); } while (sent < 0 && errno == EINTR);
 
             if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 would_block = 1;
@@ -2266,12 +2342,14 @@ static void *gen2_output_worker(void *arg) {
          * dropped on any backpressure/partial write; it can never delay or
          * detach the production consumer.
          */
-        capture_mirror_send(copy, (size_t)sent, &ticket);
+        capture_state = capture_mirror_send(copy, (size_t)sent, &ticket);
 
         arc = alt111_video_advance(&g2_video, &ticket, (size_t)sent);
         delivered_after = g2_video.delivered_aus;
         primed_after = g2_video.consumer_primed;
         pthread_mutex_unlock(&g2_core_lock);
+
+        if (capture_state) capture_publish_status(capture_state);
 
         if (arc == ALT111_OK && delivered_after > delivered_before) {
             /*
@@ -2340,28 +2418,28 @@ static void capture_drop_client_locked(void) {
     g_capture_wait_idr = 1;
 }
 
-static void capture_mirror_send(const uint8_t *p, size_t n, const struct alt111_output_ticket *ticket) {
+static const char *capture_mirror_send(const uint8_t *p, size_t n, const struct alt111_output_ticket *ticket) {
     ssize_t w;
     int drop = 0, publish = 0;
 
-    if (!p || !n || !ticket) return;
+    if (!p || !n || !ticket) return NULL;
 
     pthread_mutex_lock(&g_capture_lock);
     if (g_capture_client < 0) {
         pthread_mutex_unlock(&g_capture_lock);
-        return;
+        return NULL;
     }
 
     if (g_capture_wait_idr) {
         if (!ticket->idr || ticket->offset != 0) {
             pthread_mutex_unlock(&g_capture_lock);
-            return;
+            return NULL;
         }
         g_capture_wait_idr = 0;
         publish = 1;
     }
 
-    do { w = send(g_capture_client, p, n, MSG_NOSIGNAL); } while (w < 0 && errno == EINTR);
+    do { w = send(g_capture_client, p, n, ALT111_SEND_FLAGS); } while (w < 0 && errno == EINTR);
 
     if (w != (ssize_t)n) {
         ++g_capture_drops;
@@ -2378,7 +2456,7 @@ static void capture_mirror_send(const uint8_t *p, size_t n, const struct alt111_
     if (drop)
         logf_u2("GEN2 capture mirror dropped: nonblocking write rc=%ld expected=%zu; production unaffected", (long)w,
                 n);
-    if (publish) capture_publish_status(drop ? "dropped" : "recording");
+    return publish ? (drop ? "dropped" : "recording") : NULL;
 }
 
 static void *tee_accept_thread(void *arg) {
@@ -2394,12 +2472,8 @@ static void *tee_accept_thread(void *arg) {
             int flags = fcntl(c, F_GETFL, 0);
             if (flags >= 0) (void)fcntl(c, F_SETFL, flags | O_NONBLOCK);
         }
-        pthread_mutex_lock(&g_lock);
-        tee_drop_client_locked();
-        g_tee_client = c;
-        pthread_mutex_unlock(&g_lock);
         logf_u2("gen2 renderer connected nonblocking on 127.0.0.1:%d; waiting for config+complete IDR", g_tee_port);
-        gen2_consumer_attach();
+        gen2_consumer_attach(c);
     }
     return NULL;
 }
@@ -2426,6 +2500,7 @@ static int start_tee_server(void) {
 
 static void *capture_accept_thread(void *arg) {
     (void)arg;
+    block_thread_sigpipe();
     for (;;) {
         int c = accept(g_capture_listen, NULL, NULL);
         uint8_t cfg[ALT111_CODEC_CAP];
@@ -2451,7 +2526,7 @@ static void *capture_accept_thread(void *arg) {
          * for that IDR before recording pictures.
          */
         while (off < cfg_n) {
-            ssize_t w = send(c, cfg + off, cfg_n - off, MSG_NOSIGNAL);
+            ssize_t w = send(c, cfg + off, cfg_n - off, ALT111_SEND_FLAGS);
             if (w > 0) {
                 off += (size_t)w;
                 continue;
@@ -2536,12 +2611,11 @@ static void stop_alt_receiver(void) {
 
     pthread_mutex_lock(&g_alt_stop_lock);
     pthread_mutex_lock(&g_lock);
+    while (g_alt_stop_in_progress) pthread_cond_wait(&g_alt_stop_cv, &g_lock);
+    g_alt_stop_in_progress = 1;
+    g_alt_stopping = 1;
     if (g_alt_client >= 0) (void)shutdown(g_alt_client, SHUT_RDWR);
-    if (g_alt_listen >= 0) {
-        (void)shutdown(g_alt_listen, SHUT_RDWR);
-        close(g_alt_listen);
-        g_alt_listen = -1;
-    }
+    if (g_alt_listen >= 0) (void)shutdown(g_alt_listen, SHUT_RDWR);
     if (g_alt_thread_started && !pthread_equal(pthread_self(), g_alt_thread)) {
         t = g_alt_thread;
         g_alt_thread_started = 0;
@@ -2552,12 +2626,19 @@ static void stop_alt_receiver(void) {
     if (do_join) (void)pthread_join(t, NULL);
 
     pthread_mutex_lock(&g_lock);
+    if (g_alt_listen >= 0) {
+        close(g_alt_listen);
+        g_alt_listen = -1;
+    }
     if (!do_join && g_alt_client >= 0) {
         /* Constructor/failure fallback: no worker owns this descriptor. */
         close(g_alt_client);
         g_alt_client = -1;
     }
     alt_crypto_clear_locked();
+    g_alt_stopping = 0;
+    g_alt_stop_in_progress = 0;
+    pthread_cond_broadcast(&g_alt_stop_cv);
     pthread_mutex_unlock(&g_lock);
     pthread_mutex_unlock(&g_alt_stop_lock);
     gen2_video_end_current();
@@ -2565,8 +2646,8 @@ static void stop_alt_receiver(void) {
 
 /* Finish one back-channel message (VIEW or KEYF). A short write is resumed from the unsent tail.
  * Resending the whole 8 bytes makes the dongle see a second "VIEW" prefix.
- * MHI2Q must use MSG_NOSIGNAL: the constructor leaves SIGPIPE alone because
- * dio_manager snapshots that disposition. -1 means drop the client. */
+ * alt_receiver_thread blocks SIGPIPE per-thread and QNX uses ALT111_SEND_FLAGS=0 because
+ * io-pkt returns ENOSYS for MSG_NOSIGNAL. -1 means drop the client. */
 static int send_view_msg(int fd, const uint8_t *msg, size_t len) {
     size_t off = 0;
     uint64_t deadline = monotonic_ms() + 200;
@@ -2591,7 +2672,7 @@ static int send_view_msg(int fd, const uint8_t *msg, size_t len) {
             errno = ETIMEDOUT;
             return -1;
         }
-        w = send(fd, msg + off, len - off, MSG_NOSIGNAL | MSG_DONTWAIT);
+        w = send(fd, msg + off, len - off, ALT111_SEND_FLAGS | MSG_DONTWAIT);
         if (w > 0) {
             off += (size_t)w;
             continue;
@@ -2630,9 +2711,19 @@ static int dongle_send_controls(int fd) {
     return 0;
 }
 
+static void alt_close_listen_if(int listen_fd) {
+    pthread_mutex_lock(&g_lock);
+    if (g_alt_listen == listen_fd) {
+        close(g_alt_listen);
+        g_alt_listen = -1;
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void *alt_receiver_thread(void *arg) {
     int listen_fd = (int)(intptr_t)arg;
-    int c;
+    int c, stop_now;
+    block_thread_sigpipe();
     logf_u2("waiting for iPhone AltScreen connection on 0.0.0.0:%d", g_alt_port);
 #ifdef ALT111_TARGET_MHI2Q
     /*
@@ -2644,12 +2735,13 @@ static void *alt_receiver_thread(void *arg) {
         unsigned waited = 0;
         for (;;) {
             struct pollfd pf;
-            int n, current;
+            int n;
             pthread_mutex_lock(&g_lock);
-            current = g_alt_listen;
+            stop_now = g_alt_stopping || g_alt_listen != listen_fd;
             pthread_mutex_unlock(&g_lock);
-            if (current != listen_fd) {
+            if (stop_now) {
                 logf_u2("MHI2Q stream111: listener closed before accept");
+                alt_close_listen_if(listen_fd);
                 return NULL;
             }
             pf.fd = listen_fd;
@@ -2658,10 +2750,11 @@ static void *alt_receiver_thread(void *arg) {
             n = poll(&pf, 1, 1000);
             if (n > 0) {
                 pthread_mutex_lock(&g_lock);
-                current = g_alt_listen;
+                stop_now = g_alt_stopping || g_alt_listen != listen_fd;
                 pthread_mutex_unlock(&g_lock);
-                if (current != listen_fd) {
+                if (stop_now) {
                     logf_u2("MHI2Q stream111: listener closed before accept");
+                    alt_close_listen_if(listen_fd);
                     return NULL;
                 }
                 break;
@@ -2686,6 +2779,14 @@ static void *alt_receiver_thread(void *arg) {
             }
         }
     }
+#else
+    pthread_mutex_lock(&g_lock);
+    stop_now = g_alt_stopping || g_alt_listen != listen_fd;
+    pthread_mutex_unlock(&g_lock);
+    if (stop_now) {
+        alt_close_listen_if(listen_fd);
+        return NULL;
+    }
 #endif
     c = accept(listen_fd, NULL, NULL);
     if (c < 0) {
@@ -2693,6 +2794,16 @@ static void *alt_receiver_thread(void *arg) {
         goto fail_before_accept;
     }
     pthread_mutex_lock(&g_lock);
+    if (g_alt_stopping || g_alt_listen != listen_fd) {
+        if (g_alt_listen == listen_fd) {
+            close(g_alt_listen);
+            g_alt_listen = -1;
+        }
+        pthread_mutex_unlock(&g_lock);
+        close(c);
+        logf_u2("AltScreen stream 111 stopped during accept");
+        return NULL;
+    }
     g_alt_client = c;
     pthread_mutex_unlock(&g_lock);
     logf_u2("AltScreen stream 111 connected");
@@ -2865,6 +2976,7 @@ static int start_alt_receiver(AirPlayReceiverSessionRef session, uint64_t connec
     gen2_video_begin_current();
 
     pthread_mutex_lock(&g_lock);
+    while (g_alt_stop_in_progress) pthread_cond_wait(&g_alt_stop_cv, &g_lock);
     if (paired) {
         memcpy(g_alt_paired_key, paired_key, sizeof(g_alt_paired_key));
         memset(paired_key, 0, sizeof(paired_key));
@@ -2938,9 +3050,11 @@ static int start_alt_receiver(AirPlayReceiverSessionRef session, uint64_t connec
     }
     g_alt_port = actual;
     g_dongle_alt_cid = pinned_port > 0 ? connection_id : 0;
+    g_alt_stopping = 0;
     if (pthread_create(&g_alt_thread, NULL, alt_receiver_thread, (void *)(intptr_t)g_alt_listen) != 0) {
         close(g_alt_listen);
         g_alt_listen = -1;
+        g_dongle_alt_cid = 0;
         alt_crypto_clear_locked();
         pthread_mutex_unlock(&g_lock);
         gen2_video_end_current();
@@ -3191,7 +3305,7 @@ static int flight_dict_i64(CFDictionaryRef d, const char *key, int64_t *out) {
     CFStringRef k;
     OSStatus e = 0;
     int64_t v;
-    if (!d || !key || !out) return 0;
+    if (!d || !key || !out || p_CFGetTypeID(d) != p_CFDictionaryGetTypeID()) return 0;
     k = s_cf(key);
     if (!k) return 0;
     v = p_CFDictionaryGetInt64(d, k, &e);
@@ -3477,7 +3591,9 @@ CFDictionaryRef AirPlayCopyServerInfo(AirPlayReceiverSessionRef session, CFArray
     gen2_runtime_ready();
     advertised_fps = current_advertised_fps();
     current_physical_mm(&width_mm, &height_mm);
-    if (!g_real_serverinfo) g_real_serverinfo = (fn_serverinfo_t)sym_next("AirPlayCopyServerInfo");
+    if (!g_real_serverinfo)
+        g_real_serverinfo =
+            (fn_serverinfo_t)sym_next_only("AirPlayCopyServerInfo", (const void *)(uintptr_t)AirPlayCopyServerInfo);
     if (!g_real_serverinfo) {
         logf_u2("AirPlayCopyServerInfo stock delegate unavailable");
         if (outErr) *outErr = -1;
@@ -3804,10 +3920,13 @@ int altscreen111_set_rgi(int on) {
 int altscreen111_set_hidden(int hidden) {
     int rc = 0, applied = 0, pause;
     hidden = hidden ? 1 : 0;
-    if (g2_cluster_hidden == hidden) return 0;
-    g2_cluster_hidden = hidden;
-    pause = access(g_pause_hidden_marker, F_OK) == 0;
+    pause = hidden ? (access(g_pause_hidden_marker, F_OK) == 0) : 0;
     pthread_mutex_lock(&g2_core_lock);
+    if (g2_cluster_hidden == hidden) {
+        pthread_mutex_unlock(&g2_core_lock);
+        return 0;
+    }
+    g2_cluster_hidden = hidden;
     if (g2_control_session) {
         /* A stop this function did not ask for (session teardown, gen2_control_release) is
          * left alone: "shown" arriving while the session closes must not queue a showUI. */
@@ -3868,8 +3987,11 @@ static void gen2_publish_status(void) {
     char b[3072];
     int fd, n;
     struct alt111_control cs;
-    struct alt111_video vs;
     struct alt111_resync rs;
+    uint64_t v_stream, v_codec, v_consumer;
+    uint64_t v_source_aus, v_source_idrs, v_delivered_aus, v_dropped_aus, v_resyncs;
+    unsigned v_config_valid, v_consumer_primed, v_count;
+    size_t v_queued_bytes;
     mibr_mode_state_t ms;
     unsigned mode_valid;
     uint64_t mode_sequence;
@@ -3883,7 +4005,18 @@ static void gen2_publish_status(void) {
     uint64_t d2_event_triggers, d2_watchdog_triggers, d2_coalesced;
     pthread_mutex_lock(&g2_core_lock);
     cs = g2_control;
-    vs = g2_video;
+    v_stream = g2_video.stream;
+    v_codec = g2_video.codec;
+    v_consumer = g2_video.consumer;
+    v_config_valid = g2_video.config_valid;
+    v_source_aus = g2_video.source_aus;
+    v_source_idrs = g2_video.source_idrs;
+    v_consumer_primed = g2_video.consumer_primed;
+    v_delivered_aus = g2_video.delivered_aus;
+    v_dropped_aus = g2_video.dropped_aus;
+    v_resyncs = g2_video.resyncs;
+    v_count = g2_video.count;
+    v_queued_bytes = g2_video.queued_bytes;
     rs = g2_resync;
     ms = g2_last_mode_state;
     mode_valid = g2_last_mode_valid;
@@ -3892,7 +4025,6 @@ static void gen2_publish_status(void) {
     last_dispatched = g2_last_dispatched_request;
     last_completed = g2_last_completed_request;
     last_completion_status = g2_last_completion_status;
-    d2_enabled = gen2_d2_enabled();
     d2_pending_sources = g2_d2_pending_sources;
     d2_pending_due_ms = g2_d2_pending_due_ms;
     d2_last_request_ms = g2_d2_last_request_ms;
@@ -3901,6 +4033,7 @@ static void gen2_publish_status(void) {
     d2_watchdog_triggers = g2_d2_watchdog_triggers;
     d2_coalesced = g2_d2_coalesced;
     pthread_mutex_unlock(&g2_core_lock);
+    d2_enabled = gen2_d2_enabled();
     nav_query_enabled = access(g_nav_query_enable_marker, F_OK) == 0 ? 1u : 0u;
     active_alt_url_copy(nav_url, sizeof(nav_url));
     n = snprintf(
@@ -3924,11 +4057,11 @@ static void gen2_publish_status(void) {
         "mode_speech=%d\nmode_speech_detail=%d\nmode_phone=%d\nmode_turns=%d\n",
         (unsigned long long)cs.session, command_ready, cs.desired, cs.shown_ack, cs.reacquiring,
         (unsigned long long)last_dispatched, (unsigned long long)last_completed, last_completion_status,
-        nav_query_enabled, nav_url, (unsigned long long)vs.stream, (unsigned long long)vs.codec,
-        (unsigned long long)vs.consumer, vs.config_valid, (unsigned long long)vs.source_aus,
-        (unsigned long long)vs.source_idrs, vs.consumer_primed, (unsigned long long)vs.delivered_aus,
-        (unsigned long long)vs.dropped_aus, (unsigned long long)vs.resyncs, vs.count, vs.queued_bytes, rs.enabled,
-        rs.state, rs.reason, rs.cancel_reason, (unsigned long long)rs.epoch, (unsigned long long)rs.stream_at_arm,
+        nav_query_enabled, nav_url, (unsigned long long)v_stream, (unsigned long long)v_codec,
+        (unsigned long long)v_consumer, v_config_valid, (unsigned long long)v_source_aus,
+        (unsigned long long)v_source_idrs, v_consumer_primed, (unsigned long long)v_delivered_aus,
+        (unsigned long long)v_dropped_aus, (unsigned long long)v_resyncs, v_count, v_queued_bytes, rs.enabled, rs.state,
+        rs.reason, rs.cancel_reason, (unsigned long long)rs.epoch, (unsigned long long)rs.stream_at_arm,
         (unsigned long long)rs.codec_at_arm, (unsigned long long)rs.consumer_at_arm, (unsigned long long)rs.au_at_arm,
         (unsigned long long)rs.idr_at_arm, (unsigned long long)rs.requests, (unsigned long long)rs.retries,
         (unsigned long long)rs.completions, (unsigned long long)rs.cancels, (unsigned long long)rs.last_request_ms,
@@ -3960,8 +4093,10 @@ static void gen2_set_command_ready(unsigned ready) {
 static void gen2_control_projection_on(void) {
     int repeated = 0, rrc = ALT111_OK;
     /* The marker is read before the core lock, which the video path takes per picture. */
-    unsigned visible = (g2_cluster_hidden && access(g_pause_hidden_marker, F_OK) == 0) ? 0u : 1u;
+    int pause = access(g_pause_hidden_marker, F_OK) == 0;
+    unsigned visible;
     pthread_mutex_lock(&g2_core_lock);
+    visible = (g2_cluster_hidden && pause) ? 0u : 1u;
     if (!g2_control_session) {
         g2_control_session = alt111_control_begin(&g2_control);
     } else {
@@ -4393,8 +4528,36 @@ static void *gen2_control_worker(void *arg) {
     return NULL;
 }
 
+static void gen2_init_core_cv(void) {
+#if !defined(__APPLE__)
+    static int cv_inited;
+    int warn_cond = 0;
+    pthread_condattr_t ca;
+    if (cv_inited) return;
+    pthread_condattr_init(&ca);
+    pthread_mutex_lock(&g2_core_lock);
+    g2_core_cv_clock = CLOCK_REALTIME;
+    if (pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) == 0) {
+        pthread_cond_destroy(&g2_core_cv);
+        if (pthread_cond_init(&g2_core_cv, &ca) == 0) {
+            g2_core_cv_clock = CLOCK_MONOTONIC;
+        } else {
+            pthread_cond_init(&g2_core_cv, NULL);
+            warn_cond = 1;
+        }
+    } else {
+        warn_cond = 1;
+    }
+    cv_inited = 1;
+    pthread_mutex_unlock(&g2_core_lock);
+    pthread_condattr_destroy(&ca);
+    if (warn_cond) logf_u2("gen2 monotonic condition variable refused; waits on wall clock");
+#endif
+}
+
 static int gen2_start_workers(void) {
     if (g2_workers_started) return 0;
+    gen2_init_core_cv();
     if (pthread_create(&g2_control_thread, NULL, gen2_control_worker, NULL) != 0) return -1;
     pthread_detach(g2_control_thread);
     if (pthread_create(&g2_output_thread, NULL, gen2_output_worker, NULL) != 0) return -1;
@@ -4410,14 +4573,18 @@ static int install_arm_hook_expected(void *target, void *replacement, void **tra
     uint32_t *src = (uint32_t *)target;
     uint32_t *tr;
     long ps = sysconf(_SC_PAGESIZE);
+    uintptr_t start_addr = (uintptr_t)target;
     uintptr_t page;
+    size_t prot_len;
     int saved_errno;
 
-    if (ps <= 0) {
-        logf_u2("%s hook sysconf(_SC_PAGESIZE) failed ps=%ld errno=%d %s", name, ps, errno, strerror(errno));
+    if (!target || ps <= 0) {
+        logf_u2("%s hook sysconf(_SC_PAGESIZE) failed target=%p ps=%ld errno=%d %s", name, target, ps, errno,
+                strerror(errno));
         return -1;
     }
-    page = ((uintptr_t)target) & ~((uintptr_t)ps - 1u);
+    page = start_addr & ~((uintptr_t)ps - 1u);
+    prot_len = ((start_addr - page) + 8u > (uintptr_t)ps) ? ((size_t)ps * 2u) : (size_t)ps;
 
     if (src[0] != expected0 || src[1] != expected1) {
         logf_u2("%s prologue mismatch %08x %08x", name, src[0], src[1]);
@@ -4452,19 +4619,19 @@ static int install_arm_hook_expected(void *target, void *replacement, void **tra
     }
 
     errno = 0;
-    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_WRITE) != 0) {
+    if (mprotect((void *)page, prot_len, PROT_READ | PROT_WRITE) != 0) {
         uint8_t *shadow;
         void *fixed;
         saved_errno = errno;
         if (!allow_page_clone) {
-            logf_u2("%s target mprotect RW denied page=%p size=%ld errno=%d %s; refusing MAP_FIXED (other threads may "
+            logf_u2("%s target mprotect RW denied page=%p size=%zu errno=%d %s; refusing MAP_FIXED (other threads may "
                     "be executing this page)",
-                    name, (void *)page, ps, saved_errno, strerror(saved_errno));
+                    name, (void *)page, prot_len, saved_errno, strerror(saved_errno));
             munmap(tr, 16);
             return -1;
         }
-        logf_u2("%s target mprotect RW denied page=%p size=%ld errno=%d %s; trying anonymous MAP_FIXED clone", name,
-                (void *)page, ps, saved_errno, strerror(saved_errno));
+        logf_u2("%s target mprotect RW denied page=%p size=%zu errno=%d %s; trying anonymous MAP_FIXED clone", name,
+                (void *)page, prot_len, saved_errno, strerror(saved_errno));
 
         /*
          * QNX may refuse write permission on a file-backed executable text
@@ -4476,45 +4643,47 @@ static int install_arm_hook_expected(void *target, void *replacement, void **tra
          * from the preload library, so replacing the target page does not
          * replace the currently executing code.
          */
-        shadow = (uint8_t *)malloc((size_t)ps);
+        shadow = (uint8_t *)malloc(prot_len);
         if (!shadow) {
-            logf_u2("%s target page shadow allocation failed size=%ld", name, ps);
+            logf_u2("%s target page shadow allocation failed size=%zu", name, prot_len);
             munmap(tr, 16);
             return -1;
         }
-        memcpy(shadow, (const void *)page, (size_t)ps);
+        memcpy(shadow, (const void *)page, prot_len);
 
         errno = 0;
-        fixed = mmap((void *)page, (size_t)ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+        fixed = mmap((void *)page, prot_len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
         if (fixed == MAP_FAILED || fixed != (void *)page) {
             saved_errno = errno;
-            logf_u2("%s anonymous MAP_FIXED clone failed wanted=%p got=%p size=%ld errno=%d %s", name, (void *)page,
-                    fixed, ps, saved_errno, strerror(saved_errno));
+            logf_u2("%s anonymous MAP_FIXED clone failed wanted=%p got=%p size=%zu errno=%d %s", name, (void *)page,
+                    fixed, prot_len, saved_errno, strerror(saved_errno));
             free(shadow);
             munmap(tr, 16);
             return -1;
         }
-        memcpy(fixed, shadow, (size_t)ps);
+        memcpy(fixed, shadow, prot_len);
         free(shadow);
         src = (uint32_t *)target;
-        logf_u2("%s target page cloned private RW at %p size=%ld", name, (void *)page, ps);
+        logf_u2("%s target page cloned private RW at %p size=%zu", name, (void *)page, prot_len);
     }
+
+    *trampoline = tr;
+    __sync_synchronize();
 
     src[0] = 0xe51ff004u;
     src[1] = (uint32_t)(uintptr_t)replacement;
     __builtin___clear_cache((char *)src, (char *)src + 8);
 
     errno = 0;
-    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_EXEC) != 0) {
+    if (mprotect((void *)page, prot_len, PROT_READ | PROT_EXEC) != 0) {
         saved_errno = errno;
-        logf_u2("%s target restore RX failed page=%p size=%ld errno=%d %s", name, (void *)page, ps, saved_errno,
+        logf_u2("%s target restore RX failed page=%p size=%zu errno=%d %s", name, (void *)page, prot_len, saved_errno,
                 strerror(saved_errno));
         /* The hook is already installed. Keep the trampoline authoritative. */
     }
 
-    *trampoline = tr;
-    logf_u2("installed ARM hook %s target=%p replacement=%p trampoline=%p page=%p pagesize=%ld", name, target,
-            replacement, tr, (void *)page, ps);
+    logf_u2("installed ARM hook %s target=%p replacement=%p trampoline=%p page=%p len=%zu", name, target, replacement,
+            tr, (void *)page, prot_len);
     return 0;
 #else
     (void)target;
@@ -4542,16 +4711,26 @@ static int install_arm_hook(void *target, void *replacement, void **trampoline, 
  * always reaches stock.
  */
 static void gen2_resolve_stock_targets(void) {
-    if (!g_real_setup) g_real_setup = (fn_setup_t)sym_next("AirPlayReceiverSessionSetup");
-    if (!g_real_start) g_real_start = (fn_start_t)sym_next("AirPlayReceiverSessionStart");
-    if (!g_real_teardown) g_real_teardown = (fn_teardown_t)sym_next("AirPlayReceiverSessionTearDown");
+    if (!g_real_setup)
+        g_real_setup = (fn_setup_t)sym_next_only("AirPlayReceiverSessionSetup",
+                                                 (const void *)(uintptr_t)AirPlayReceiverSessionSetup);
+    if (!g_real_start)
+        g_real_start = (fn_start_t)sym_next_only("AirPlayReceiverSessionStart",
+                                                 (const void *)(uintptr_t)AirPlayReceiverSessionStart);
+    if (!g_real_teardown)
+        g_real_teardown = (fn_teardown_t)sym_next_only("AirPlayReceiverSessionTearDown",
+                                                       (const void *)(uintptr_t)AirPlayReceiverSessionTearDown);
     if (!g_real_platform_control)
-        g_real_platform_control = (fn_platform_control_t)sym_next("AirPlayReceiverSessionPlatformControl");
+        g_real_platform_control = (fn_platform_control_t)sym_next_only(
+            "AirPlayReceiverSessionPlatformControl", (const void *)(uintptr_t)AirPlayReceiverSessionPlatformControl);
     if (!g_real_session_control)
-        g_real_session_control = (fn_session_control_t)sym_next("AirPlayReceiverSessionControl");
+        g_real_session_control = (fn_session_control_t)sym_next_only(
+            "AirPlayReceiverSessionControl", (const void *)(uintptr_t)AirPlayReceiverSessionControl);
     if (!g_make_mode_state)
         g_make_mode_state = (fn_make_mode_state_t)sym_next("AirPlayReceiverSessionMakeModeStateFromDictionary");
-    if (!g_real_serverinfo) g_real_serverinfo = (fn_serverinfo_t)sym_next("AirPlayCopyServerInfo");
+    if (!g_real_serverinfo)
+        g_real_serverinfo =
+            (fn_serverinfo_t)sym_next_only("AirPlayCopyServerInfo", (const void *)(uintptr_t)AirPlayCopyServerInfo);
 }
 
 static OSStatus call_stock_setup(AirPlayReceiverSessionRef s, CFDictionaryRef request, CFDictionaryRef *outResponse) {
@@ -4617,6 +4796,7 @@ static OSStatus mibr_session_control(AirPlayReceiverSessionRef session, uint32_t
     int private111_active = 0;
 
     gen2_runtime_ready();
+    if (!g_enabled) return call_stock_session_control(session, flags, command, qualifier, params, outParams);
     flight_record_session_control(session, flags, command, qualifier, params, outParams);
     e = call_stock_session_control(session, flags, command, qualifier, params, outParams);
     c = flight_command_cstr(command, cbuf, sizeof(cbuf));
@@ -4716,6 +4896,7 @@ static OSStatus mibr_platform_control(AirPlayReceiverSessionRef session, uint32_
     int private111_active = 0;
 
     gen2_runtime_ready();
+    if (!g_enabled) return call_stock_platform_control(session, flags, command, qualifier, params, outParams);
     flight_record_platform_control(session, flags, command, qualifier, params, outParams);
     e = call_stock_platform_control(session, flags, command, qualifier, params, outParams);
     c = flight_command_cstr(command, cbuf, sizeof(cbuf));
@@ -4771,6 +4952,7 @@ static OSStatus mibr_session_setup(AirPlayReceiverSessionRef s, CFDictionaryRef 
     uint64_t cid = 0;
 
     gen2_runtime_ready();
+    if (!g_enabled) return call_stock_setup(s, request, outResponse);
     log_stream_types("SETUP entry", request);
     note_sender(request);
     if (g_enabled && request && contains_stream_type(request, 110)) renderer_hw_yield("setup110");
@@ -4835,14 +5017,20 @@ static OSStatus mibr_session_setup(AirPlayReceiverSessionRef s, CFDictionaryRef 
          * 111 explicitly and use the normal path below. */
         if (g_sender_noadvertise && !alt_wireless()) {
             uint64_t main_cid = stream_cid_of_type(request, 110);
-            if (main_cid && !(g_alt_thread_started && g_dongle_alt_cid == main_cid)) {
+            int already_running = 0;
+            pthread_mutex_lock(&g_lock);
+            already_running = g_alt_thread_started && g_dongle_alt_cid == main_cid;
+            pthread_mutex_unlock(&g_lock);
+            if (main_cid && !already_running) {
                 int pinned = dongle_listen_port();
                 int dport = pinned > 0 ? start_alt_receiver(s, main_cid, pinned) : -1;
                 if (dport > 0) {
                     logf_u2("dongle sender: stream111 listener cid=%llu port=%d aes=1 (110 key, response unchanged)",
                             (unsigned long long)main_cid, dport);
                 } else {
+                    pthread_mutex_lock(&g_lock);
                     g_dongle_alt_cid = 0;
+                    pthread_mutex_unlock(&g_lock);
                     logf_u2("dongle sender: stream111 listener not started cid=%llu port=%d",
                             (unsigned long long)main_cid, pinned);
                 }
@@ -4982,16 +5170,29 @@ static void mibr_session_teardown(AirPlayReceiverSessionRef s, CFDictionaryRef r
         gen2_control_release();
         gen2_set_command_ready(0);
         stop_alt_receiver();
+        pthread_mutex_lock(&g_lock);
         g_dongle_alt_cid = 0;
+        pthread_mutex_unlock(&g_lock);
+        g_sender_noadvertise = 0;
         clear_video_observer();
         publish_state("idle");
-    } else if (has_main && g_sender_noadvertise && g_dongle_alt_cid) {
-        /* This listener's AES key is stream 110's. A new 110 SETUP derives a
-         * new key; drop the old CTR state so the next listener starts at the IV. */
-        logf_u2("dongle sender: stream110 teardown -> stop stream111 listener");
-        stop_alt_receiver();
-        g_dongle_alt_cid = 0;
-        clear_video_observer();
+    } else if (has_main && g_sender_noadvertise) {
+        uint64_t dcid;
+        pthread_mutex_lock(&g_lock);
+        dcid = g_dongle_alt_cid;
+        pthread_mutex_unlock(&g_lock);
+        if (dcid) {
+            /* This listener's AES key is stream 110's. A new 110 SETUP derives a
+             * new key; drop the old CTR state so the next listener starts at the IV. */
+            logf_u2("dongle sender: stream110 teardown -> stop stream111 listener");
+            stop_alt_receiver();
+            pthread_mutex_lock(&g_lock);
+            g_dongle_alt_cid = 0;
+            pthread_mutex_unlock(&g_lock);
+            clear_video_observer();
+        } else {
+            logf_u2("GEN2 TEARDOWN stock110-only -> preserving private111 transport/control state");
+        }
     } else if (has_main) {
         logf_u2("GEN2 TEARDOWN stock110-only -> preserving private111 transport/control state");
     }
@@ -5024,7 +5225,13 @@ __attribute__((noinline)) OSStatus AES_CBCFrame_Init(void *ctx, const uint8_t ke
     void *ra = __builtin_return_address(0);
     OSStatus e;
     gen2_runtime_ready();
-    if (!g_real_aes_cbc_init) g_real_aes_cbc_init = (fn_aes_cbc_init_t)sym_next("AES_CBCFrame_Init");
+    if (!g_real_aes_cbc_init)
+        g_real_aes_cbc_init =
+            (fn_aes_cbc_init_t)sym_next_only("AES_CBCFrame_Init", (const void *)(uintptr_t)AES_CBCFrame_Init);
+    if (!g_real_aes_cbc_init) {
+        logf_u2("FATAL no stock AES_CBCFrame_Init delegate");
+        return -1;
+    }
     e = g_real_aes_cbc_init(ctx, key, iv, encrypt);
     if (g_enabled && e == K_NO_ERR && !encrypt && g_security_fn && (uintptr_t)ra >= g_security_fn &&
         (uintptr_t)ra < g_security_fn + 0x100u) {
@@ -5080,11 +5287,14 @@ static int gen2_configure_profile(void) {
 static int text_page_mprotect_ok(void *target) {
 #if defined(__arm__)
     long ps = sysconf(_SC_PAGESIZE);
+    uintptr_t start_addr = (uintptr_t)target;
     uintptr_t page;
+    size_t prot_len;
     if (!target || ps <= 0) return 0;
-    page = ((uintptr_t)target) & ~((uintptr_t)ps - 1u);
-    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_WRITE) != 0) return 0;
-    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_EXEC) != 0) {
+    page = start_addr & ~((uintptr_t)ps - 1u);
+    prot_len = ((start_addr - page) + 8u > (uintptr_t)ps) ? ((size_t)ps * 2u) : (size_t)ps;
+    if (mprotect((void *)page, prot_len, PROT_READ | PROT_WRITE) != 0) return 0;
+    if (mprotect((void *)page, prot_len, PROT_READ | PROT_EXEC) != 0) {
         logf_u2("MHI2Q inline hooks: restore RX failed page=%p errno=%d %s", (void *)page, errno, strerror(errno));
         return 0;
     }
@@ -5101,11 +5311,13 @@ static int text_page_mprotect_ok(void *target) {
  * A mismatch or a text page that needs MAP_FIXED leaves that symbol on PLT.
  */
 static void gen2_install_inline_hooks(void) {
-    void *setup = sym_next("AirPlayReceiverSessionSetup");
-    void *start = sym_next("AirPlayReceiverSessionStart");
-    void *td = sym_next("AirPlayReceiverSessionTearDown");
-    void *platform = sym_next("AirPlayReceiverSessionPlatformControl");
-    void *control = sym_next("AirPlayReceiverSessionControl");
+    void *setup = sym_next_only("AirPlayReceiverSessionSetup", (const void *)(uintptr_t)AirPlayReceiverSessionSetup);
+    void *start = sym_next_only("AirPlayReceiverSessionStart", (const void *)(uintptr_t)AirPlayReceiverSessionStart);
+    void *td = sym_next_only("AirPlayReceiverSessionTearDown", (const void *)(uintptr_t)AirPlayReceiverSessionTearDown);
+    void *platform = sym_next_only("AirPlayReceiverSessionPlatformControl",
+                                   (const void *)(uintptr_t)AirPlayReceiverSessionPlatformControl);
+    void *control =
+        sym_next_only("AirPlayReceiverSessionControl", (const void *)(uintptr_t)AirPlayReceiverSessionControl);
     if (!setup || !start || !td || !platform || !control) {
         logf_u2("MHI2Q inline hooks: missing target(s); staying on PLT interposition only");
         return;
@@ -5196,7 +5408,7 @@ __attribute__((constructor)) static void altscreen111_init(void) {
     g_enabled = env_i("ALTSCREEN111_ENABLED", 1);
     g_alt_port = env_i("ALTSCREEN111_PORT", ALT111_DEFAULT_PORT);
     g_tee_port = env_i("ALTSCREEN111_TEE_PORT", 19820);
-    g_capture_port = env_i("ALTSCREEN111_CAPTURE_PORT", 19821);
+    g_capture_port = env_i("ALTSCREEN111_CAPTURE_PORT", 19822);
     g_width = env_i("ALTSCREEN111_WIDTH", ALT111_DEFAULT_WIDTH);
     g_height = env_i("ALTSCREEN111_HEIGHT", ALT111_DEFAULT_HEIGHT);
     /* Physical geometry defaults are per-target (ALT111_DEFAULT_* block). */
@@ -5266,11 +5478,12 @@ __attribute__((constructor)) static void altscreen111_init(void) {
     }
     if (start_capture_server() != 0)
         logf_u2("GEN2 diagnostic H264 capture mirror unavailable; production path unchanged");
-    setup = sym_next("AirPlayReceiverSessionSetup");
-    start = sym_next("AirPlayReceiverSessionStart");
-    td = sym_next("AirPlayReceiverSessionTearDown");
-    platform = sym_next("AirPlayReceiverSessionPlatformControl");
-    control = sym_next("AirPlayReceiverSessionControl");
+    setup = sym_next_only("AirPlayReceiverSessionSetup", (const void *)(uintptr_t)AirPlayReceiverSessionSetup);
+    start = sym_next_only("AirPlayReceiverSessionStart", (const void *)(uintptr_t)AirPlayReceiverSessionStart);
+    td = sym_next_only("AirPlayReceiverSessionTearDown", (const void *)(uintptr_t)AirPlayReceiverSessionTearDown);
+    platform = sym_next_only("AirPlayReceiverSessionPlatformControl",
+                             (const void *)(uintptr_t)AirPlayReceiverSessionPlatformControl);
+    control = sym_next_only("AirPlayReceiverSessionControl", (const void *)(uintptr_t)AirPlayReceiverSessionControl);
     g_make_mode_state = (fn_make_mode_state_t)sym_next("AirPlayReceiverSessionMakeModeStateFromDictionary");
     g_real_setup = (fn_setup_t)setup;
     g_real_start = (fn_start_t)start;

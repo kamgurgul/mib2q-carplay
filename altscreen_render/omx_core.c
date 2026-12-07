@@ -40,8 +40,11 @@ const altr_omx_core_t *altr_omx_core_acquire_from(const char *const *const *deps
     }
 
     if (!g_omx_deps_loaded && deps) {
-        for (; *deps; ++deps) (void)open_first(*deps, 0);
-        g_omx_deps_loaded = 1;
+        int all_ok = 1;
+        for (; *deps; ++deps) {
+            if (!open_first(*deps, 0)) all_ok = 0;
+        }
+        if (all_ok) g_omx_deps_loaded = 1;
     }
 
     if (!g_omx_dl) {

@@ -77,6 +77,17 @@ static void url_tests(void) {
     CHECK(strcmp(out, "untouched") == 0, "url: out untouched when not flipped");
     CHECK(alt111_url_eta_off("maps:/x?showETA=yes", out, 19) == 1 && strcmp(out, "maps:/x?showETA=no") == 0,
           "url: out exactly big enough");
+    CHECK(alt111_url_eta_off("maps:/car/instrumentcluster?showETA=1&showSpeedLimit=no", out, sizeof(out)) == 1 &&
+              strcmp(out, "maps:/car/instrumentcluster?showETA=no&showSpeedLimit=no") == 0,
+          "url: numeric showETA=1 flipped to no");
+    memcpy(out, "untouched", sizeof("untouched"));
+    CHECK(alt111_url_eta_off("maps:/car/instrumentcluster?showETA=10", out, sizeof(out)) == 0,
+          "url: showETA=10 must not match");
+    CHECK(alt111_url_eta_off("maps:/x?a=1", out, sizeof(out)) == 0, "url: short query safe");
+    CHECK(alt111_url_eta_off("maps:/x?showETA=1", out, 18) == 0 && strcmp(out, "untouched") == 0,
+          "url: showETA=1 out too short");
+    CHECK(alt111_url_eta_off("maps:/x?showETA=1", out, 19) == 1 && strcmp(out, "maps:/x?showETA=no") == 0,
+          "url: showETA=1 out exactly big enough");
 }
 
 int main(void) {
@@ -210,6 +221,43 @@ int main(void) {
     CHECK(plain_show(&c), "reacquire 2: real SHOW");
     settle(&c);
     CHECK(!c.reacquiring && c.shown_ack, "reacquire 2 settled");
+
+    /* Plain reshow while a non-flipped SHOW is in flight queues one follow-up SHOW. */
+    alt111_control_reshow(&c, s, 0);
+    CHECK(alt111_control_next(&c, now_ms, &cmd) == ALT111_OK && cmd.type == ALT111_CMD_SHOW && !cmd.flip,
+          "reshow during SHOW: first SHOW in flight");
+    CHECK(alt111_control_reshow(&c, s, 0) == ALT111_OK, "reshow during SHOW: queued");
+    CHECK(alt111_control_reshow(&c, s, 0) == ALT111_OK, "reshow during SHOW: burst coalesced");
+    alt111_control_complete(&c, cmd.session, cmd.request, 1, now_ms + 10);
+    now_ms += 20;
+    CHECK(!c.shown_ack && !c.reshow_pending, "reshow during SHOW: shown_ack stays 0");
+    CHECK(plain_show(&c), "reshow during SHOW: follow-up SHOW");
+    CHECK(step(&c, 1) == ALT111_CMD_VIEW, "reshow during SHOW: VIEW, no third SHOW");
+    CHECK(step(&c, 1) == ALT111_CMD_KEYFRAME, "reshow during SHOW: KEYFRAME");
+    CHECK(step(&c, 1) == ALT111_CMD_NONE, "reshow during SHOW: idle");
+
+    /* If that in-flight SHOW fails, its retry already carries the fresh URL (no extra SHOW). */
+    alt111_control_reshow(&c, s, 0);
+    CHECK(alt111_control_next(&c, now_ms, &cmd) == ALT111_OK && cmd.type == ALT111_CMD_SHOW && !cmd.flip,
+          "failed SHOW reshow: SHOW in flight");
+    alt111_control_reshow(&c, s, 0);
+    alt111_control_complete(&c, cmd.session, cmd.request, 0, now_ms + 10);
+    now_ms += 20 + ALT111_RETRY_MS;
+    CHECK(!c.reshow_pending, "failed SHOW reshow: reshow_pending cleared on failure");
+    CHECK(plain_show(&c), "failed SHOW reshow: single retry SHOW");
+    CHECK(step(&c, 1) == ALT111_CMD_VIEW, "failed SHOW reshow: VIEW, no extra SHOW");
+    settle(&c);
+
+    /* Dispatching STOP clears shown_ack at once so re-enabling after a failed STOP sends SHOW. */
+    CHECK(c.shown_ack == 1, "before STOP: shown_ack set");
+    alt111_control_intent(&c, 0, 2);
+    CHECK(alt111_control_next(&c, now_ms, &cmd) == ALT111_OK && cmd.type == ALT111_CMD_STOP, "STOP dispatched");
+    CHECK(!c.shown_ack, "STOP dispatch clears shown_ack");
+    alt111_control_complete(&c, cmd.session, cmd.request, 0, now_ms + 10);
+    now_ms += 20;
+    alt111_control_intent(&c, 1, 2);
+    CHECK(plain_show(&c), "on after failed STOP: SHOW sent");
+    settle(&c);
 
     /* Stale or ended sessions are refused; teardown drops a due flip. */
     CHECK(alt111_control_reshow(&c, s + 1, 1) == ALT111_STALE, "other session stale");

@@ -91,7 +91,8 @@ static void emit(altr_decoder_t *d) {
                            ? ALTR_CS_BT601
                            : ALTR_CS_UNSPECIFIED;
         f.full_range = d->frame->color_range == AVCOL_RANGE_JPEG;
-        if (f.width > 0 && f.height > 0 && f.y && f.u && f.v) {
+        if ((d->frame->format == AV_PIX_FMT_YUV420P || d->frame->format == AV_PIX_FMT_YUVJ420P) && f.width > 0 &&
+            f.height > 0 && f.y && f.u && f.v) {
             d->frames++;
             if (d->cb) d->cb(d->user, &f);
         } else {

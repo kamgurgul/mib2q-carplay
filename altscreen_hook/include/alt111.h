@@ -50,8 +50,8 @@ struct alt111_profile {
 void alt111_profile_mu1440(struct alt111_profile *p, unsigned hid_ready);
 int alt111_profile_validate(const struct alt111_profile *p);
 const char *alt111_initial_url(void);
-/* url with its exact query item showETA=yes changed to showETA=no: 1 when out
- * holds that URL, 0 (out untouched) when url has no such item or out is short. */
+/* url with its exact query item showETA=yes (or showETA=1) changed to showETA=no:
+ * 1 when out holds that URL, 0 (out untouched) when url has no such item or out is short. */
 int alt111_url_eta_off(const char *url, char *out, size_t cap);
 
 enum alt111_command_type { ALT111_CMD_NONE, ALT111_CMD_SHOW, ALT111_CMD_STOP, ALT111_CMD_VIEW, ALT111_CMD_KEYFRAME };
@@ -66,7 +66,7 @@ struct alt111_control {
     uint64_t session, sequence, deadline_ms, retry_at_ms;
     uint64_t keyframe_wanted, keyframe_done;
     unsigned active, desired, desired_view, view_count;
-    unsigned shown_ack, may_be_visible, reacquiring, flip;
+    unsigned shown_ack, may_be_visible, reacquiring, flip, reshow_pending;
     unsigned failures, exhausted;
     int acknowledged_view;
     struct alt111_command pending;

@@ -69,9 +69,12 @@ int altr_omx_probe(int width, int height) {
     omx = altr_omx_core_acquire();
     if (!omx) return -1;
 
-    if (omx->name_enum)
-        for (i = 0; i < 64 && omx->name_enum(name, sizeof(name), i) == 0; ++i)
+    if (omx->name_enum) {
+        for (i = 0; i < 64 && omx->name_enum(name, sizeof(name), i) == 0; ++i) {
+            name[sizeof(name) - 1] = '\0';
             fprintf(stderr, "omx_probe: component[%u] %s\n", i, name);
+        }
+    }
 
     e = omx->get_handle(&handle, "OMX.qcom.video.decoder.avc", NULL, &cbs);
     if (e != 0 || !handle) {
