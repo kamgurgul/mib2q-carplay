@@ -602,13 +602,28 @@ def apply_si_stage2(stock_path, out_path):
     }
 
 
+def is_si_launcher_raw(raw):
+    return len(raw) < 131072 and b'si-startup:' in raw and b'/si-wireless/smartphone_integrator' in raw
+
+
 def check_si(si_path):
     if stat_reg(si_path) is None:
         return 4, {'status': 'skipped', 'reason': 'missing smartphone_integrator'}
     bak = si_path + '.carplay-stock'
-    src = bak if stat_reg(bak) is not None else si_path
-    with open(src, 'rb') as fp:
+    with open(si_path, 'rb') as fp:
         raw = fp.read()
+    src = si_path
+    if is_si_launcher_raw(raw):
+        if stat_reg(bak) is not None:
+            del raw
+            gc.collect()
+            src = bak
+            with open(bak, 'rb') as fp:
+                raw = fp.read()
+        else:
+            del raw
+            gc.collect()
+            return 4, {'status': 'skipped', 'reason': 'live smartphone_integrator is launcher (no stock backup)'}
     info, err = resolve_si(raw)
     del raw
     gc.collect()

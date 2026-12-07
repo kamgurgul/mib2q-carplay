@@ -272,7 +272,7 @@ def parse_driver_elf(raw):
     }, None
 
 
-def is_patched_driver(raw):
+def is_patched_driver(raw, any_abi=False):
     parsed, _ = parse_driver_elf(raw)
     if not parsed:
         return False
@@ -281,9 +281,24 @@ def is_patched_driver(raw):
             off = p[1] + 0x200 + 20  # wl_patch_cfg right after wl_native_base (20 bytes)
             if off + 8 <= len(raw):
                 m, abi = struct.unpack_from('<II', raw, off)
-                if m == WL_CONFIG_MAGIC and abi == WL_CONFIG_ABI:
+                if m == WL_CONFIG_MAGIC and (any_abi or abi == WL_CONFIG_ABI):
                     return True
     return False
+
+
+def select_stock_driver(path, bak):
+    """Inspect live driver first so a firmware update's new stock binary is never
+    silently downgraded from a stale .carplay-stock backup."""
+    with open(path, 'rb') as fp:
+        live_raw = fp.read()
+    if is_patched_driver(live_raw, any_abi=True):
+        if stat_reg(bak) is not None:
+            del live_raw
+            gc.collect()
+            with open(bak, 'rb') as fp:
+                return bak, fp.read(), False
+        return path, live_raw, False
+    return path, live_raw, True
 
 
 def resolve_driver(raw):
@@ -306,8 +321,29 @@ def resolve_driver(raw):
             break
     if note_seg is None:
         return None, 'driver missing expected PT_NOTE at 0xf4'
+    e_phoff = parsed['e_phoff']
+    old_phdr_end = e_phoff + len(phdrs) * 32
+    new_phdr_end = e_phoff + (len(phdrs) + 2) * 32
+    if old_phdr_end != 0xF4:
+        return None, 'unexpected PHDR end 0x%x (expected 0xf4)' % old_phdr_end
     if (len(phdrs) + 2) * 32 > 512:
         return None, 'PHDR prefix would exceed 512B'
+    if new_phdr_end > len(raw):
+        return None, 'extended PHDR table exceeds driver file size'
+    if note_seg[4] > 512 or note_seg[1] + note_seg[4] > len(raw):
+        return None, 'PT_NOTE exceeds 512B prefix or file bounds'
+    note_sh = secs['.note.gnu.build-id']
+    if note_sh[4] != note_seg[1] or note_sh[5] != note_seg[4]:
+        return None, '.note.gnu.build-id does not match PT_NOTE at 0xf4'
+    hash_sh = secs['.hash']
+    if hash_sh[4] + hash_sh[5] > len(raw):
+        return None, '.hash exceeds driver file bounds'
+    relocated = (parsed['sec_idx']['.note.gnu.build-id'], parsed['sec_idx']['.hash'])
+    for idx, sh in enumerate(parsed['shdrs']):
+        if idx == 0 or idx in relocated or sh[1] == 8 or sh[5] == 0:
+            continue  # SHT_NULL, relocated section, SHT_NOBITS, or empty
+        if sh[4] < new_phdr_end and sh[4] + sh[5] > e_phoff:
+            return None, 'extended PHDR overlaps non-relocated section %d' % idx
 
     # Parse .symtab
     st = secs['.symtab']
@@ -488,12 +524,15 @@ def build_patched_driver(stock_raw, meta, code_in, state_in, drv, iopkt):
     note_seg = drv['note_seg']
     hash_sh = secs['.hash']
     hash_data = stock_raw[hash_sh[4]:hash_sh[4] + hash_sh[5]]
-    hash_delta = 512 + len(code)
+    hash_delta = align(512 + len(code), 4)
+    hash_pad = hash_delta - (512 + len(code))
     new_hash_va = code_load_va + hash_delta
 
     code_bytes = bytearray(512)
     code_bytes[0:note_seg[4]] = stock_raw[note_seg[1]:note_seg[1] + note_seg[4]]
     code_bytes.extend(code)
+    if hash_pad:
+        code_bytes.extend(b'\x00' * hash_pad)
     code_bytes.extend(hash_data)
 
     state_off = align(code_off + len(code_bytes), PAGE)
@@ -607,9 +646,7 @@ def check(directory, path, stack, train=None):
         return 4, {'status': 'skipped', 'reason': ierr}
 
     bak = path + '.carplay-stock'
-    stock_src = bak if stat_reg(bak) is not None else path
-    with open(stock_src, 'rb') as fp:
-        stock_raw = fp.read()
+    stock_src, stock_raw, _ = select_stock_driver(path, bak)
     drv, derr = resolve_driver(stock_raw)
     if drv is None:
         # If no backup exists and current file is already our universal patched driver, keep it
@@ -642,9 +679,7 @@ def install(directory, path, stack, train=None):
         return 4, {'status': 'skipped', 'reason': ierr}
 
     bak = path + '.carplay-stock'
-    stock_src = bak if stat_reg(bak) is not None else path
-    with open(stock_src, 'rb') as fp:
-        stock_raw = fp.read()
+    stock_src, stock_raw, refresh_bak = select_stock_driver(path, bak)
     drv, derr = resolve_driver(stock_raw)
     if drv is None:
         if stock_src == path and is_patched_driver(stock_raw):
@@ -661,7 +696,10 @@ def install(directory, path, stack, train=None):
     lock = path + '.carplay-install-lock'
     os.mkdir(lock)
     try:
-        backup_once_verified(stock_src, bak)
+        if refresh_bak:
+            write_atomic(bak, stock_raw, sha256_bytes(stock_raw))
+        else:
+            backup_once_verified(stock_src, bak)
         write_atomic(path, patched, pinfo['sha256'])
     finally:
         try:

@@ -186,6 +186,22 @@ def parse_elf32(raw):
     return e_phoff, phdrs, shdrs, secs
 
 
+def has_any_graft(raw):
+    try:
+        _, phdrs, _, _ = parse_elf32(raw)
+    except Exception:
+        return False
+    for p in phdrs:
+        if p[0] == 1 and (p[6] & 1) and p[4] >= 16:
+            for delta in (0, 0x200):
+                off = p[1] + delta
+                if off + 16 <= len(raw):
+                    m, _ = struct.unpack_from('<II', raw, off)
+                    if m == GRAFT_MAGIC:
+                        return True
+    return False
+
+
 def has_current_graft(raw, expected_blob_sha=None):
     try:
         _, phdrs, _, _ = parse_elf32(raw)
@@ -445,14 +461,36 @@ def apply_graft(blob_dir, stock_path, out_path):
     }
 
 
+def check_is_patched(bt_path):
+    if stat_reg(bt_path) is None:
+        return 1, {'patched': False, 'reason': 'missing btstack'}
+    with open(bt_path, 'rb') as fp:
+        raw = fp.read()
+    patched = has_any_graft(raw)
+    del raw
+    gc.collect()
+    return (0 if patched else 3), {'patched': patched}
+
+
 def check_btstack(blob_dir, bt_path):
     load_blob(blob_dir)
     if stat_reg(bt_path) is None:
         return 4, {'status': 'skipped', 'reason': 'missing btstack'}
     bak = bt_path + '.carplay-stock'
-    src = bak if stat_reg(bak) is not None else bt_path
-    with open(src, 'rb') as fp:
+    with open(bt_path, 'rb') as fp:
         raw = fp.read()
+    src = bt_path
+    if has_any_graft(raw):
+        if stat_reg(bak) is not None:
+            del raw
+            gc.collect()
+            src = bak
+            with open(bak, 'rb') as fp:
+                raw = fp.read()
+        else:
+            del raw
+            gc.collect()
+            return 4, {'status': 'skipped', 'reason': 'already patched (no stock backup)'}
     info, err = resolve_btstack(raw)
     del raw
     gc.collect()
@@ -465,10 +503,12 @@ def main(argv):
     try:
         if len(argv) == 4 and argv[1] == 'check':
             rc, res = check_btstack(argv[2], argv[3])
+        elif len(argv) == 3 and argv[1] == 'is-patched':
+            rc, res = check_is_patched(argv[2])
         elif len(argv) == 5 and argv[1] == 'patch':
             rc, res = apply_graft(argv[2], argv[3], argv[4])
         else:
-            print('usage: btstack_patcher.py check BLOB_DIR BT_BIN | patch BLOB_DIR STOCK_BT OUT_BT')
+            print('usage: btstack_patcher.py check BLOB_DIR BT_BIN | is-patched BT_BIN | patch BLOB_DIR STOCK_BT OUT_BT')
             return 1
         print(json.dumps(res))
         return rc
