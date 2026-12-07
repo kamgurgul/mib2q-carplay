@@ -49,7 +49,7 @@ static struct {
     bool writer_running;
     bool shutdown;
     pthread_t writer_tid;
-    int owner_pid;
+    volatile int owner_pid;
     log_entry_t queue[LOG_QUEUE_CAPACITY];
     unsigned queue_head;
     unsigned queue_tail;
@@ -240,6 +240,10 @@ void log_shutdown(void) {
     bool collect = false;
     int waited_ms = 0;
 
+    /* Check before locking g_log.lock: a fork child can inherit the mutex held
+     * by a vanished parent thread. Recheck under the lock below for races. */
+    if (g_log.owner_pid != 0 && g_log.owner_pid != (int)getpid()) return;
+
     ensure_lock_init();
     pthread_mutex_lock(&g_log.lock);
 
@@ -323,12 +327,12 @@ void log_write(log_level_t level, const char* module, const char* fmt, ...) {
     ensure_lock_init();
     pthread_mutex_lock(&g_log.lock);
 
-    /* Auto-init if needed. Same defaults AND the same verbose-marker check as log_init() — this is the
-     * path that actually runs, so the marker has to be honoured here or it does nothing. */
-    if (!g_log.initialized) {
+    /* Auto-init if needed (never resurrect after log_shutdown(); only explicit
+     * log_init() clears shutdown). Same defaults AND the same verbose-marker
+     * check as log_init(). */
+    if (!g_log.initialized && !g_log.shutdown) {
         log_apply_defaults_locked();
         g_log.owner_pid = (int)getpid();
-        g_log.shutdown = false;
         g_log.initialized = true;
         if (!log_start_writer_locked()) g_log.initialized = false;
     }

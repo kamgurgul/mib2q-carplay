@@ -60,7 +60,9 @@ static void on_alt_zoom(uint16_t type, uint8_t flags, const uint8_t* payload, ui
         }
         return;
     }
-    LOG_INFO(LOG_MODULE, "CMD_ALT_ZOOM steps=%d rc=%d", steps, g_map_zoom(steps));
+    int rc = g_map_zoom(steps);
+    (void)rc;
+    LOG_INFO(LOG_MODULE, "CMD_ALT_ZOOM steps=%d rc=%d", steps, rc);
 }
 
 /* CMD_ALT_ZONE [u8 mode 0=full/1=sport/2=classic][u16 LE ms]: the VC layout.
@@ -81,7 +83,9 @@ static void on_alt_zone(uint16_t type, uint8_t flags, const uint8_t* payload, ui
         }
         return;
     }
-    LOG_INFO(LOG_MODULE, "CMD_ALT_ZONE mode=%u -> view area %d rc=%d", payload[0], view, g_view_area(view));
+    int rc = g_view_area(view);
+    (void)rc;
+    LOG_INFO(LOG_MODULE, "CMD_ALT_ZONE mode=%u -> view area %d rc=%d", payload[0], view, rc);
 }
 
 /* CMD_ALT_RGI [u8 0=off 1=on]: Java's confirmed route-guidance presentation. The AltScreen
@@ -94,7 +98,9 @@ static void on_alt_rgi(uint16_t type, uint8_t flags, const uint8_t* payload, uin
     if (!payload || len < 1) return;
     resolve();
     if (!g_set_rgi) return;   /* base install: no AltScreen, nothing to switch */
-    LOG_INFO(LOG_MODULE, "CMD_ALT_RGI %u rc=%d", payload[0], g_set_rgi(payload[0] ? 1 : 0));
+    int rc = g_set_rgi(payload[0] ? 1 : 0);
+    (void)rc;
+    LOG_INFO(LOG_MODULE, "CMD_ALT_RGI %u rc=%d", payload[0], rc);
 }
 
 /* CMD_ALT_HIDDEN [u8 0=shown 1=hidden]: whether the cockpit shows the phone's map. The
@@ -106,7 +112,9 @@ static void on_alt_hidden(uint16_t type, uint8_t flags, const uint8_t* payload, 
     if (!payload || len < 1) return;
     resolve();
     if (!g_set_hidden) return;   /* base install or an older AltScreen hook */
-    LOG_INFO(LOG_MODULE, "CMD_ALT_HIDDEN %u rc=%d", payload[0], g_set_hidden(payload[0] ? 1 : 0));
+    int rc = g_set_hidden(payload[0] ? 1 : 0);
+    (void)rc;
+    LOG_INFO(LOG_MODULE, "CMD_ALT_HIDDEN %u rc=%d", payload[0], rc);
 }
 
 static void altzoom_init(void) {

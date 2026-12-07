@@ -123,7 +123,7 @@ size_t tel_build_initiate_call(uint8_t* out, size_t out_max, uint8_t service, co
 static void copy_str(char* dst, const iap2_tlv_t* t) {
     size_t n = t->value_len;
     if (n >= TEL_TEXT_MAX) n = TEL_TEXT_MAX - 1;
-    memcpy(dst, t->value, n);
+    if (n > 0) memcpy(dst, t->value, n);
     dst[n] = 0;
     dst[strcspn(dst, "\r\n")] = 0;      /* one bus text line per value */
 }
@@ -194,10 +194,15 @@ bool tel_parse_list_update(const uint8_t* payload, size_t len, tel_lists_t* out)
 
 static void merge_list(tel_list_t* last, const tel_list_t* upd) {
     size_t i;
-    if (upd->count_set) last->n = upd->count < TEL_LIST_MAX ? upd->count : TEL_LIST_MAX;
+    if (upd->count_set) {
+        size_t new_n = upd->count < TEL_LIST_MAX ? upd->count : TEL_LIST_MAX;
+        if (new_n < last->n) memset(&last->e[new_n], 0, (last->n - new_n) * sizeof(last->e[0]));
+        last->n = new_n;
+    }
     for (i = 0; i < upd->n; i++) {
         size_t at = upd->e[i].index;
         if (at >= TEL_LIST_MAX) continue;
+        if (at > last->n) memset(&last->e[last->n], 0, (at - last->n) * sizeof(last->e[0]));
         last->e[at] = upd->e[i];
         if (last->n <= at) last->n = at + 1;
     }
@@ -473,11 +478,17 @@ static bool tel_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
          * message is on the wire, and the injection worker could overtake it; the extended
          * request therefore waits for the phone's first PowerUpdate, which proves stock's own
          * request has arrived. */
+        uint8_t tmp[sizeof(tel_power_union)];
         size_t n;
         if (!tel_battery_enabled) return false;
-        n = tel_build_power_union(f->payload, f->payload_len, tel_power_union, sizeof(tel_power_union));
+        n = tel_build_power_union(f->payload, f->payload_len, tmp, sizeof(tmp));
         pthread_mutex_lock(&tel_lock);
-        tel_power_union_len = tel_power_requested ? 0 : n;
+        if (!tel_power_requested && n > 0) {
+            memcpy(tel_power_union, tmp, n);
+            tel_power_union_len = n;
+        } else {
+            tel_power_union_len = 0;
+        }
         pthread_mutex_unlock(&tel_lock);
         {
             char hex[3 * 24 + 1];
