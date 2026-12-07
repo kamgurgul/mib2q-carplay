@@ -100,6 +100,18 @@ cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook \
     hook/framework/iap2_protocol.c -o "$OUT/state_trace"
 "$OUT/state_trace" && echo OK
 
+printf '%-32s ' cursor_overlay_test
+# Touch cursor ring (displayable 97) against a mock QNX Screen; includes cursor_overlay.c.
+cc -std=c99 -O1 -D_DEFAULT_SOURCE -DENABLE_LOGGING=0 \
+    tests/cursor_overlay_test.c -o "$OUT/cursor_overlay" -lpthread -lm
+"$OUT/cursor_overlay"
+
+printf '%-32s ' cursor_pinch_test
+# Touch cursor multitouch HID (Eso_TouchScreen upgrade, pinch) against mock libairplay.
+cc -std=c99 -O1 -D_DEFAULT_SOURCE -DENABLE_LOGGING=0 \
+    tests/cursor_pinch_test.c -o "$OUT/cursor_pinch" -lpthread
+"$OUT/cursor_pinch"
+
 printf '%-32s ' signal_guard_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
     tests/signal_guard_test.c hook/framework/signal_guard.c \
@@ -142,6 +154,9 @@ sh scripts/test_install_listing.sh
 
 printf '%-32s ' install_payload_test
 sh scripts/test_install_payload.sh
+
+printf '%-32s ' install_displaymanager_test
+sh scripts/test_install_displaymanager.sh
 
 printf '%-32s ' install_wireless_test
 sh scripts/test_install_wireless.sh
@@ -411,7 +426,7 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Iwireless/si \
 "$OUT/si_envv"
 
 printf '%-32s ' binpatch_py_check
-python3 -m py_compile deploy/binpatch/btstack_patcher.py deploy/binpatch/si_wireless_patcher.py deploy/binpatch/wifi_runtime.py
+python3 -m py_compile deploy/binpatch/binpatch.py deploy/binpatch/btstack_patcher.py deploy/binpatch/si_wireless_patcher.py deploy/binpatch/wifi_runtime.py
 echo "binpatch py_compile: PASS"
 
 printf '%-32s ' rgi_persistence_contract

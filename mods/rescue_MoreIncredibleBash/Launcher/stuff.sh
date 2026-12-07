@@ -71,6 +71,16 @@ echo -ne "\n--- CarPlay rescue: restoring stock usblauncher_otg.lua --\n" | $TEE
 rescue_lua
 ls -l /net/mmx$CPL* 2>&1 | $TEE -i -a $LOG
 
+# The installer's display manager patch (touch cursor alpha blend fix) back to stock, when it
+# left a .carplay-stock: if the screen stays dark after an install. A copy, so the backup stays.
+echo -ne "\n--- CarPlay rescue: restoring stock libdm_modMain.so --\n" | $TEE -i -a $LOG
+CPD=/mnt/app/eso/lib/libdm_modMain.so
+mount -uw /net/mmx/mnt/app 2>/dev/null
+[ -f /net/mmx$CPD.carplay-stock ] && cp /net/mmx$CPD.carplay-stock /net/mmx$CPD 2>/dev/null
+on -f mmx /bin/sh -c "mount -uw /mnt/app; [ -f $CPD.carplay-stock ] && cp $CPD.carplay-stock $CPD; sync" 2>/dev/null
+sync 2>/dev/null
+ls -l /net/mmx$CPD* 2>&1 | $TEE -i -a $LOG
+
 echo -ne "\n--- Load PNG to display during finalscript --\n" | $TEE -i -a $LOG
 ${2}/apps/showimage -load 0 ${2}/mod/images/showimage/ finalscript.png SWDL
 echo -ne "\n--- Running basic backup --------------------\n" | $TEE -i -a $LOG

@@ -99,6 +99,7 @@ run hooks_ls.txt ls -la /mnt/app/root/hooks /mnt/app/eso/hmi/lsd/jars /mnt/app/e
 # Setting markers (HW decoder off, cluster map, route guidance, MMI CarPlay settings).
 run markers_ls.txt ls -la /mnt/app /mnt/app/root
 run carplay_stock_ls.txt find /mnt/app /mnt/system -name '*.carplay-stock'
+run displaymanager_ls.txt ls -l /mnt/app/eso/lib/libdm_modMain.so /mnt/app/eso/lib/libdm_modMain.so.carplay-stock
 run tmp_ls.txt ls -la "$SRC/"     # /tmp is a symlink to /dev/shmem: list what it points at
 run cores_ls.txt ls -la "$CORE"
 run errdump_ls.txt ls -la "$ERRDUMP"
