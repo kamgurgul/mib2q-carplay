@@ -68,7 +68,8 @@ public final class ScreenCombiBAPListener extends CombiBAPListener {
             /* Android Auto has no zoom command for its cluster map: stock map/scale bar only. */
             com.luka.carplay.framework.Log.i("AltZoom", "roller steps=" + steps
                 + " stock only (Android Auto cluster map has no zoom)");
-        } else if (steps != 0 && connected && video) {
+        } else if (steps != 0 && connected && video
+                && com.luka.carplay.core.CarPlayApp.isActive()) {
             int clamped = steps > 127 ? 127 : (steps < -128 ? -128 : steps);
             boolean sent = com.luka.carplay.bus.CarplayBus.getInstance().sendBinary(
                 com.luka.carplay.bus.CarplayBus.CMD_ALT_ZOOM, new byte[]{(byte) clamped});

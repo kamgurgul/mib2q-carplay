@@ -94,7 +94,12 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
         ClusterLayerController.onVcVisibility(true);
         capture.visible(0, 0, 0);
         check(!ScreenModule.isNavActive(), "late visibility cannot resurrect ended route");
+        // Stock-only connected session (terminal 1 not owned) must preserve stock backing opacity.
+        field("ownsTerminal", Boolean.FALSE);
+        ClusterLayerController.apply(dm, 1, null, true, 100, true);
+        capture.visible(0, 100, 0);
         // Release restores the stock hint-selected backing, not the CarPlay destination.
+        field("ownsTerminal", Boolean.TRUE);
         field("connected", Boolean.FALSE); // target: no altscreen videoAvailable
         ClusterLayerController.apply(dm, 1, null, true, 100, true);
         capture.visible(0, 100, 0);

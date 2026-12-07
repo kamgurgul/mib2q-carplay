@@ -355,9 +355,12 @@ public final class ClusterLayerController {
     private static void applyNow(
             IDisplayManagerKombiControl dm, int terminal, Geometry geometry, boolean stockVisible, int stockOpacity) {
         boolean popup;
+        boolean stockPopup;
         boolean carplayOwnsCluster = com.luka.carplay.core.ScreenModule.isConnected();
+        boolean ownsTerminal = com.luka.carplay.core.ScreenModule.ownsClusterTerminal();
         int permittedOpacity;
         synchronized (LOCK) {
+            stockPopup = lastStockPopup;
             popup = carplayOwnsCluster && haveVcStage ? vcPopup : lastStockPopup;
             permittedOpacity = haveVcVisibility ? (vcVisible ? 100 : 0) : (stockVisible ? stockOpacity : 0);
         }
@@ -382,8 +385,10 @@ public final class ClusterLayerController {
         if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) {
             /* Android Auto: the gal hook reads the layout from a file (no bus peer). */
             com.luka.carplay.aa.AaClusterView.publish(popup, geometry.layoutName, geometry.smallStageDX, geometry.mapY);
-        } else {
+        } else if (com.luka.carplay.core.CarPlayApp.isActive()) {
             sendAltViewArea(videoActive, popup, geometry.smallStageDX != 0);
+        } else {
+            lastZoneSent = -1;
         }
         try {
             /* Applied on every path below, including the early returns. */
@@ -394,13 +399,13 @@ public final class ClusterLayerController {
                 dm.setOpacity(VIDEO, terminal, 0);
             }
             /* 101/102 are shared with the stock KDK renderer.  Restore the last stock model
-             * when CarPlay releases terminal 1; otherwise a disconnect can leave
-             * Audi navigation's backing permanently transparent until an unrelated KDK delta. */
-            if (!carplayOwnsCluster) {
+             * whenever CarPlay is disconnected or does not own terminal 1 (stock-only session);
+             * otherwise native Audi navigation's backing stays transparent until an unrelated KDK delta. */
+            if (!carplayOwnsCluster || (!navActive && !ownsTerminal)) {
                 dm.setOpacity(MANEUVER, terminal, 0);
                 if (stockVisible) {
-                    dm.setOpacity(popup ? BACKING_POPUP : BACKING_SPORT, terminal, stockOpacity);
-                    dm.setOpacity(popup ? BACKING_SPORT : BACKING_POPUP, terminal, 0);
+                    dm.setOpacity(stockPopup ? BACKING_POPUP : BACKING_SPORT, terminal, stockOpacity);
+                    dm.setOpacity(stockPopup ? BACKING_SPORT : BACKING_POPUP, terminal, 0);
                 } else {
                     dm.setOpacity(BACKING_SPORT, terminal, 0);
                     dm.setOpacity(BACKING_POPUP, terminal, 0);
@@ -412,6 +417,7 @@ public final class ClusterLayerController {
                 dm.setOpacity(MANEUVER, terminal, 0);
                 dm.setOpacity(BACKING_SPORT, terminal, 0);
                 dm.setOpacity(BACKING_POPUP, terminal, 0);
+                errorLogged = false;
                 return;
             }
             // One composition path for both stock stages; visibility is independent.

@@ -210,8 +210,12 @@ public final class SteeringWheelInputModule implements Module {
     /** A real centre-console DDS event must never consume a stale wheel marker. */
     private static void clearCollapsedSelect(int rawState) {
         synchronized (SELECT_LOCK) {
-            if (rawState == KST_PRESSED) pendingPressUntil = 0L;
-            else if (rawState == KST_RELEASED) pendingReleaseUntil = 0L;
+            if (rawState == KST_PRESSED) {
+                pendingPressUntil = 0L;
+                wheelHeld = false;
+            } else if (rawState == KST_RELEASED) {
+                pendingReleaseUntil = 0L;
+            }
         }
     }
 

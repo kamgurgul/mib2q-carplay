@@ -272,6 +272,25 @@ public final class CarplayBusTransportTest {
                 });
         Thread.sleep(100);
         check(got[0] == -1, "held frame survived its connection");
+        /* Locally injected sticky frames (Android Auto) survive a hook socket disconnect. */
+        bus.off(CarplayBus.EVT_RGD_UPDATE);
+        check(
+                !bus.injectLocal(CarplayBus.EVT_RGD_UPDATE, CarplayBus.FLAG_STICKY, new byte[] {8}),
+                "local sticky with no listener returned consumed");
+        synchronized (get(bus, "lock")) {
+            call(bus, "closeConnectionLocked", new Class[] {String.class}, new Object[] {"test-local"});
+        }
+        got[0] = -1;
+        bus.on(
+                CarplayBus.EVT_RGD_UPDATE,
+                new CarplayBus.Listener() {
+                    public void onFrame(int type, int flags, byte[] bytes, int len) {
+                        got[0] = bytes[0];
+                    }
+                });
+        end = System.currentTimeMillis() + 3000;
+        while (got[0] != 8 && System.currentTimeMillis() < end) Thread.sleep(1);
+        check(got[0] == 8, "local sticky frame cleared by socket close");
         /* on() must not wait for a dispatch in progress (caller may hold a monitor the listener needs). */
         set(bus, "sock", s);
         call(

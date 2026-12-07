@@ -80,6 +80,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
     private final class ActiveDeviceStateListener implements IActiveDeviceStateListener {
         private final TerminalModeBapCombi this$0;
+        private boolean androidAutoSeen;
 
         private ActiveDeviceStateListener(TerminalModeBapCombi terminalmodebapcombi) {
             this.this$0 = terminalmodebapcombi;
@@ -105,6 +106,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                 if (tmdevice.isCarplayDevice()) {
                     this.carplaySourceSent = !(this.this$0.bapService instanceof NullCombiBAPService);
                     this.activeCarplayDeviceId = safeDeviceId(tmdevice);
+                    this.androidAutoSeen = false;
                     try {
                         com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
                         this.this$0.cachingEventListener.clearCachedEvents();
@@ -116,6 +118,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                      * Its session lifecycle is driven by com.luka.carplay.aa.AaBridge. */
                     try {
                         com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
+                        this.this$0.cachingEventListener.clearCachedEvents();
                         this.this$0.eventListener.resetCoverMerge();
                     } catch (Throwable t) { /* never crash the stock flow */ }
                 }
@@ -132,6 +135,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
              * track.  ACTIVE also marks a wireless session established for the Bluetooth guard. */
             if (tmdevice.connectionState().is(TMDevice.ConnectionState.ACTIVE)
                     && tmdevice.isCarplayDevice()) {
+                this.androidAutoSeen = false;
                 try {
                     this.ensureActiveSourceSent();
                     Object devId = safeDeviceId(tmdevice);
@@ -162,6 +166,25 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (!tmdevice.isCarplayDevice() && com.luka.carplay.core.CarPlayApp.isActive()) {
                 try {
                     com.luka.carplay.core.CarPlayApp.onDeactivate();
+                    com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
+                    this.this$0.cachingEventListener.clearCachedEvents();
+                    this.this$0.eventListener.resetCoverMerge();
+                } catch (Throwable t) { /* never crash the stock flow */ }
+            }
+
+            /* Android Auto disconnect: clear cached now-playing/cover merge regardless of
+             * whether AaBridge ran before or after this listener. Session teardown stays in AaBridge. */
+            TMDevice.ConnectionState state = tmdevice.connectionState();
+            boolean aaConnected = tmdevice.isAndroidAutoDevice()
+                && state != null
+                && !state.is(TMDevice.ConnectionState.INVALID)
+                && !state.is(TMDevice.ConnectionState.NOT_ATTACHED)
+                && !state.is(TMDevice.ConnectionState.ATTACHED);
+            if (aaConnected) {
+                this.androidAutoSeen = true;
+            } else if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive() || this.androidAutoSeen) {
+                this.androidAutoSeen = false;
+                try {
                     com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
                     this.this$0.cachingEventListener.clearCachedEvents();
                     this.this$0.eventListener.resetCoverMerge();
@@ -338,7 +361,10 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (currentTitle.length() > 0 || currentArtist.length() > 0 || currentAlbum.length() > 0) {
                 boolean hasCover = path != null && path.length() > 0 && artId != 0;
                 int effId = hasCover ? artId : 0;
-                if (hasCover && sentWithoutCover) effId = artId + 1;  /* force VC refresh */
+                if (hasCover && sentWithoutCover) {
+                    effId = artId + 1;  /* force VC refresh */
+                    if (effId == 0) effId = 1;
+                }
                 sentWithoutCover = !hasCover;
                 /* An explicit artwork clear must also reach the cluster. */
                 sendNowPlaying(currentTitle, currentArtist, currentAlbum, hasCover ? path : null, effId);

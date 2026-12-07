@@ -166,6 +166,8 @@ public final class ScreenModule implements Module {
     private static volatile int vcMainMap = -1;
     /* Last "phone map hidden" state handed to the hooks, -1 = none since the hook's hello. */
     private static int lastHiddenSent = -1;
+    /* Recorded at start() so stop() can flush hidden/RGI=0 even after CarPlayApp cleared active/owner. */
+    private static int sessionOwner = CarPlayApp.OWNER_NONE;
 
     /** True for any of OUR CarPlay cluster contexts (drift-reconciled at 250 ms). */
     private static boolean isOurCarPlayContext(int c) {
@@ -200,6 +202,11 @@ public final class ScreenModule implements Module {
         return connected && (mapPreference.isStockMap() || vcMainMap == 0);
     }
 
+    private static int effectiveOwnerLocked() {
+        if (sessionOwner != CarPlayApp.OWNER_NONE) return sessionOwner;
+        return connected ? CarPlayApp.sessionOwner() : CarPlayApp.OWNER_NONE;
+    }
+
     /**
      * CarPlay: CMD_ALT_HIDDEN to the AltScreen hook. Android Auto: /tmp/aa_cluster_hidden for the gal hook (no bus
      * peer). Only on change; the hook's hello resets the latch. Caller holds LOCK.
@@ -207,10 +214,11 @@ public final class ScreenModule implements Module {
     private static void publishHiddenLocked() {
         int hidden = phoneMapHiddenLocked() ? 1 : 0;
         if (hidden == lastHiddenSent) return;
+        int owner = effectiveOwnerLocked();
         boolean sent;
-        if (CarPlayApp.isActive()) {
+        if (owner == CarPlayApp.OWNER_CARPLAY) {
             sent = CarplayBus.getInstance().sendBinary(CarplayBus.CMD_ALT_HIDDEN, new byte[] {(byte) hidden});
-        } else if (CarPlayApp.isAndroidAutoActive()) {
+        } else if (owner == CarPlayApp.OWNER_ANDROID_AUTO) {
             sent = com.luka.carplay.aa.AaClusterView.publishHidden(hidden == 1);
         } else {
             sent = false;
@@ -226,7 +234,7 @@ public final class ScreenModule implements Module {
      * from luka-dev/mib2q-carplay-rgi AltScreenModule.)
      */
     private static boolean sendRgiStateLocked() {
-        if (!CarPlayApp.isActive()) return false; /* Android Auto has no stream 111 */
+        if (effectiveOwnerLocked() != CarPlayApp.OWNER_CARPLAY) return false; /* Android Auto has no stream 111 */
         boolean rgi = connected && navActive;
         return CarplayBus.getInstance().sendBinary(CarplayBus.CMD_ALT_RGI, new byte[] {(byte) (rgi ? 1 : 0)});
     }
@@ -251,8 +259,11 @@ public final class ScreenModule implements Module {
      * (or plain stock).
      */
     public static void setAltScreenActive(boolean active) {
-        if (altScreenActive == active) return;
-        altScreenActive = active;
+        synchronized (LOCK) {
+            if (active && !connected) return;
+            if (altScreenActive == active) return;
+            altScreenActive = active;
+        }
         Log.i(TAG, "altScreen video " + (active ? "live -> ctx 81/82" : "stopped -> ctx 74/80"));
         republish();
     }
@@ -478,6 +489,7 @@ public final class ScreenModule implements Module {
                 stockCtxBlocked = false;
                 stockRateBlocked = false;
             }
+            sessionOwner = CarPlayApp.sessionOwner();
             connected = true;
             navActive = false;
             routeGuidanceActive = false;
@@ -530,6 +542,14 @@ public final class ScreenModule implements Module {
         }
         CarplayBus.getInstance().off(CarplayBus.EVT_HELLO);
         republish();
+        boolean reapplyLayers;
+        synchronized (LOCK) {
+            if (!connected) sessionOwner = CarPlayApp.OWNER_NONE;
+            reapplyLayers = (currentCtx == CTX_STOCK_CLUSTER && !ownsTerminal);
+        }
+        if (reapplyLayers) {
+            com.luka.carplay.cluster.ClusterLayerController.reapply();
+        }
     }
 
     /* ============================================================
@@ -646,6 +666,7 @@ public final class ScreenModule implements Module {
      * we never changed the rate.
      */
     private void releaseUnappliedOwnership(IDisplayManager d) {
+        boolean released = false;
         try {
             while (true) {
                 int replayCtx = -1;
@@ -654,7 +675,8 @@ public final class ScreenModule implements Module {
                     if (dm != d || isOurCarPlayContext(desiredCtx)) return;
                     if (!stockCtxBlocked && !stockRateBlocked) {
                         ownsTerminal = false;
-                        return;
+                        released = true;
+                        break;
                     }
                     if (stockCtxBlocked) {
                         replayCtx = stockCtxRequest;
@@ -678,6 +700,9 @@ public final class ScreenModule implements Module {
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
+        }
+        if (released) {
+            com.luka.carplay.cluster.ClusterLayerController.reapply();
         }
     }
 
@@ -764,7 +789,7 @@ public final class ScreenModule implements Module {
         } catch (Throwable t) {
             Log.w(TAG, "switch(" + ctx + ") failed: " + t);
             synchronized (LOCK) {
-                currentCtx = -1;
+                if (dm == d) currentCtx = -1;
             }
             /* Throttle the retry: the bounce write and the stock path have no settle sleep, so a
              * persistently-throwing switchContext would otherwise hot-spin (busy loop + log flood). */

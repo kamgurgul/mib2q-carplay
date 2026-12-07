@@ -56,8 +56,11 @@ public class ReleaseAudioFocus extends AbstractCommand {
                     if (gen != deferredReleaseGeneration || !audioMgr.hasAudioFocus()) {
                         return;
                     }
-                    IStateHandler stateHandler = (IStateHandler)ctx.get(IStateHandler.class);
                     TMDevice activeDevice = ctx.getDeviceManager().getActiveDevice();
+                    if (activeDevice != null && activeDevice.isActive() && !activeDevice.isCarplayDevice()) {
+                        return;
+                    }
+                    IStateHandler stateHandler = (IStateHandler)ctx.get(IStateHandler.class);
                     boolean carplayActive = activeDevice != null
                         && activeDevice.isCarplayDevice()
                         && activeDevice.isActive();

@@ -28,7 +28,11 @@ final class CoverArtProviderMux implements IPictureProvider {
         if (manager == null || carPlay == null) return false;
         IPictureProvider stock = findProvider(manager, PICTURE_TYPE_COVER_ART);
         if (stock == null) return false;
-        if (stock instanceof CoverArtProviderMux) return true;
+        if (stock instanceof CoverArtProviderMux) {
+            CoverArtProviderMux existing = (CoverArtProviderMux) stock;
+            if (existing.carPlay == carPlay) return true;
+            stock = existing.stockMedia;
+        }
         manager.registerPictureProvider(PICTURE_TYPE_COVER_ART,
             new CoverArtProviderMux(stock, carPlay));
         return true;
@@ -53,16 +57,23 @@ final class CoverArtProviderMux implements IPictureProvider {
         return null;
     }
 
+    private boolean shouldRouteToCarPlay(long entryID) {
+        return com.luka.carplay.core.CarPlayApp.isSessionActive()
+            && carPlay.isInFocus()
+            && carPlay.hasPicture(entryID);
+    }
+
     public void requestPicture(long entryID) {
-        if (carPlay.hasPicture(entryID)) carPlay.requestPicture(entryID);
+        if (shouldRouteToCarPlay(entryID)) carPlay.requestPicture(entryID);
         else stockMedia.requestPicture(entryID);
     }
 
     public void requestPicture(long entryID, int sourceType) {
         /* BAP source 21 is Bluetooth audio, not CarPlay (Apple Link is 37).
-         * Route by the entry-ID mapping we actually own; otherwise preserve the
-         * stock Media provider for every source, including Bluetooth. */
-        if (carPlay.hasPicture(entryID)) {
+         * Route only while a phone session is active, TerminalMode holds audio
+         * focus, and we own the entry-ID mapping; otherwise preserve the stock
+         * Media provider for every source, including Bluetooth. */
+        if (shouldRouteToCarPlay(entryID)) {
             carPlay.requestPicture(entryID, sourceType);
         } else {
             stockMedia.requestPicture(entryID, sourceType);

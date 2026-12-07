@@ -92,10 +92,31 @@ public final class DomainStartRescue implements Runnable {
 
     public void run() {
         try {
-            long giveUp = System.currentTimeMillis() + WINDOW_MS;
+            Method fwMono = findMonotonicMethod();
+            long giveUp = -1L;
+            if (fwMono != null) {
+                try {
+                    giveUp = ((Long) fwMono.invoke(framework, new Object[0])).longValue() + WINDOW_MS;
+                } catch (Throwable t) {
+                    fwMono = null;
+                }
+            }
+            long waitedMs = 0L;
             while ((handler = findHandler()) == null) {
                 /* normally there before we start */
-                if (System.currentTimeMillis() > giveUp || !pause()) return;
+                boolean expired;
+                if (fwMono != null) {
+                    try {
+                        expired = ((Long) fwMono.invoke(framework, new Object[0])).longValue() > giveUp;
+                    } catch (Throwable t) {
+                        fwMono = null;
+                        expired = waitedMs >= WINDOW_MS;
+                    }
+                } else {
+                    expired = waitedMs >= WINDOW_MS;
+                }
+                if (expired || !pause()) return;
+                waitedMs += pollMs > 0L ? pollMs : 1L;
             }
             if (!resolve()) return;
             long until = now() + WINDOW_MS;
@@ -106,6 +127,21 @@ public final class DomainStartRescue implements Runnable {
             Log.i(TAG, "startup window over");
         } catch (Throwable t) {
             Log.w(TAG, "stopped: " + t);
+        }
+    }
+
+    private Method findMonotonicMethod() {
+        if (framework == null) return null;
+        try {
+            Method m = framework.getClass().getMethod("getMonotonicTime", new Class[0]);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable t) {
+            try {
+                return method(framework.getClass(), "getMonotonicTime", new Class[0]);
+            } catch (Throwable ignored) {
+                return null;
+            }
         }
     }
 
@@ -122,6 +158,7 @@ public final class DomainStartRescue implements Runnable {
     void poll(long now) throws Exception {
         Object syncer = fSyncer.get(handler);
         Object[] domains = (Object[]) fDomains.get(handler);
+        if (syncer == null || domains == null) return;
         long[] req = new long[4]; /* reqTs, reqState, updTs, updated */
         for (int i = 0; i < ids.length; i++) {
             Object d = domains[ids[i]];
@@ -177,15 +214,18 @@ public final class DomainStartRescue implements Runnable {
         List history = (List) fHistory.get(d);
         long reqTs = -1L, updTs = -1L;
         int reqState = 0;
-        for (int h = 0, n = history.size(); h < n; h++) {
-            Object e = history.get(h);
-            int action = fAction.getInt(e);
-            if (action == ACTION_REQUESTED) {
-                reqTs = fTs.getLong(e);
-                reqState = fStatus.getInt(e);
-                updTs = -1L;
-            } else if (action == ACTION_UPDATED && reqTs >= 0L) {
-                updTs = fTs.getLong(e);
+        if (history != null) {
+            for (int h = 0, n = history.size(); h < n; h++) {
+                Object e = history.get(h);
+                if (e == null) continue;
+                int action = fAction.getInt(e);
+                if (action == ACTION_REQUESTED) {
+                    reqTs = fTs.getLong(e);
+                    reqState = fStatus.getInt(e);
+                    updTs = -1L;
+                } else if (action == ACTION_UPDATED && reqTs >= 0L) {
+                    updTs = fTs.getLong(e);
+                }
             }
         }
         out[0] = reqTs;

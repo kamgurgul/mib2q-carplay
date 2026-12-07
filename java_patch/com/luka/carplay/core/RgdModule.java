@@ -55,11 +55,7 @@ final class RgdModule implements Module {
             /* Report started so CarPlayApp stops retrying; do NOT engage the BAP
              * takeover, so stock route guidance is left alone and the cluster is
              * free for CarPlay video. If a session was already running, stop it. */
-            if (rg != null) {
-                rg.stop();
-                rg.disengageTakeover();
-                rg = null;
-            }
+            stop();
             Log.w(TAG, "route guidance disabled by marker; skipping BAP takeover");
             return true;
         }
@@ -95,14 +91,22 @@ final class RgdModule implements Module {
     }
 
     public void stop() {
-        if (rg != null) {
-            rg.stop();
-            rg.disengageTakeover();
-            rg = null;
-        }
-        if (naviHandle != null) {
-            naviHandle.release();
-            naviHandle = null;
+        RouteGuidance current = rg;
+        FrameworkRef.ServiceHandle handle = naviHandle;
+        rg = null;
+        naviHandle = null;
+        try {
+            if (current != null) {
+                try {
+                    current.stop();
+                } finally {
+                    current.disengageTakeover();
+                }
+            }
+        } finally {
+            if (handle != null) {
+                handle.release();
+            }
         }
     }
 }
