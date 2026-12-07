@@ -467,6 +467,12 @@ public final class CarPlayApp {
                     Log.i(
                             TAG,
                             "onDeactivate async apply generation=" + generation + " owner=" + ownerName(appliedOwner));
+                    /* Touch cursor: hide the ring and drop any touch it holds. */
+                    try {
+                        com.luka.carplay.input.CursorPad.disconnect();
+                    } catch (Throwable t) {
+                        Log.w(TAG, "cursor disconnect: " + t);
+                    }
                     // Disconnect need not produce another HMI/parking callback.
                     // Restore the OPS screen and APS drawer on the lifecycle
                     // worker, outside the hot device callback/state lock.
