@@ -53,6 +53,15 @@ release_dir() {
     return 1
 }
 
+remove_marker() {
+    for rm_f in "$@"; do
+        if [ -e "$rm_f" ]; then
+            rm -f "$rm_f" && [ ! -e "$rm_f" ] \
+                || { echo "FAILED: cannot remove $rm_f (is /mnt/app read-only?)"; exit 1; }
+        fi
+    done
+}
+
 # CarPlay cluster map content switch: $1 = file suffix, $2 = default (yes|no), $3 = label.
 # Absent file = default; the toggle writes the other value or removes the file again.
 # With a CarPlay cluster session up, the hook re-sends showUI with the new URL.
@@ -64,7 +73,7 @@ cluster_switch() {
     if [ "$cur" = yes ]; then new=no; else new=yes; fi
     mount -uw /mnt/app 2>/dev/null
     if [ "$new" = "$2" ]; then
-        rm -f "$F"
+        remove_marker "$F"
     else
         echo "$new" > "$F" || { echo "FAILED: cannot write $F"; exit 1; }
     fi
@@ -82,7 +91,7 @@ cluster_switch() {
 marker_toggle() {
     mount -uw /mnt/app 2>/dev/null
     if [ -e "$1" ]; then
-        rm -f "$1"; sync
+        remove_marker "$1"; sync
         echo "DONE. $3"
     else
         : > "$1" || { echo "FAILED: cannot create $1"; exit 1; }
@@ -195,7 +204,7 @@ case $ACT in
         M=/mnt/app/root/mibr-carplay111-viewareas.single
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
-            rm -f "$M"; sync
+            remove_marker "$M"; sync
             echo "DONE. Three ViewAreas (wide + classic + sport) from the next CarPlay connection."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -218,7 +227,7 @@ case $ACT in
         rm -f /mnt/app/root/altscreen_render.hwdecode   # opt-in marker of older builds
         if [ -e "$M" ] || [ -e "$B" ] || [ -e "$AM" ] || [ -e "$AB" ]; then
             # The start records too: a fresh try is what ON asks for.
-            rm -f "$M" "$B" "$AM" "$AB" "$B.starts" "$AB.starts"; sync
+            remove_marker "$M" "$B" "$AM" "$AB" "$B.starts" "$AB.starts"; sync
             echo "DONE. Hardware decoder ON (default) from the next phone connection."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -236,7 +245,7 @@ case $ACT in
         M=/mnt/app/root/altscreen_render.hwdecode.delayed
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
-            rm -f "$M"; sync
+            remove_marker "$M"; sync
             echo "DONE. Cluster map hardware decoder starts at once (default) from the next connection."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -251,7 +260,7 @@ case $ACT in
         M=/mnt/app/carplay_verbose
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
-            rm -f "$M"; sync
+            remove_marker "$M"; sync
             echo "DONE. Verbose logging OFF from the next boot (WARN only)."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -266,7 +275,7 @@ case $ACT in
         M=/mnt/app/carplay_siri_short.on
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
-            rm -f "$M"; sync
+            remove_marker "$M"; sync
             echo "DONE. Short voice-key press: car voice control (default). Long press: Siri."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -281,7 +290,7 @@ case $ACT in
         M=/mnt/app/root/aa_cluster.daynight
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
-            rm -f "$M"; sync
+            remove_marker "$M"; sync
             echo "DONE. Android Auto cluster map always dark (default)."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
@@ -314,7 +323,7 @@ case $ACT in
             "Android Auto cluster map waits for the phone's own key frames (OFF: up to a minute or two after switching between Android Auto and the MMI)." \
             "Android Auto cluster map asks the phone for a key frame when it needs one (default)."
         if [ -e /mnt/app/root/aa_cluster.keyframe_refocus ]; then
-            rm -f /mnt/app/root/aa_cluster.keyframe_refocus; sync
+            remove_marker /mnt/app/root/aa_cluster.keyframe_refocus; sync
         fi
         ;;
     noasm)
@@ -322,7 +331,7 @@ case $ACT in
         # ARM/NEON assembly from 1.5. This marker selects its plain C code instead, slower
         # but the decoder of 1.4. The renderer sets it for the boot itself after an illegal
         # instruction. Read when the renderer starts: applies after the next reboot.
-        rm -f /tmp/altscreen_render.noasm
+        remove_marker /tmp/altscreen_render.noasm
         marker_toggle /mnt/app/root/altscreen_render.noasm \
             "Software decoder: plain C code, no NEON (after the next reboot)." \
             "Software decoder: ARM/NEON assembly (default, after the next reboot)."

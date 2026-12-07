@@ -2,7 +2,7 @@
 # M.I.B. -> Advanced Settings -> Run Custom Script.  QNX 6.5 /bin/sh is ksh.
 # Self-contained CarPlay uninstaller: needs no payload tree.
 #   - restore every *.carplay-stock the installer left (smartphone_integrator.json,
-#     dio_manager.json) by renaming the backup back;
+#     dio_manager.json, usblauncher_otg.lua) by renaming the backup back;
 #   - remove the files we added and own (hooks/.so/jar), which have no backup.
 # Upgrade-safe and idempotent: re-running is a no-op once everything is restored.
 # Copyright (c) 2026 LuKa (@LuKa_dev)
@@ -68,18 +68,51 @@ if [ -f "$RCM" ]; then
 fi
 slay -f wireless-daemon 2>/dev/null || true
 
-# 1. restore stock: every *.carplay-stock -> original (SI json, dio_manager.json; with wireless
-#    CarPlay also smartphone_integrator, btstack, the Wi-Fi driver and the pf profiles).
-LIST=/tmp/carplay_stock.$$
-# A find error (one unreadable directory) must not empty the list: what it did print is still
-# restored, or the patched btstack/SI/driver would stay while the files below are removed.
-find /mnt/app /mnt/system -name '*.carplay-stock' > "$LIST" 2>/dev/null || [ -f "$LIST" ] || : > "$LIST"
-while IFS= read -r bak; do
-    [ -n "$bak" ] || continue
+CFG=/mnt/system/etc/eso/production/smartphone_integrator.json
+DIO=/mnt/system/etc/eso/production/dio_manager.json
+USB=/mnt/system/etc/usblauncher_otg.lua
+
+restore_fail=0
+restore_stock() {
+    bak=$1
+    [ -e "$bak" ] || return 0
     orig=${bak%.carplay-stock}
-    mv -f "$bak" "$orig" && echo "  restored $orig" || echo "  WARN restore $orig"
+    if mv -f "$bak" "$orig"; then
+        echo "  restored $orig"
+    else
+        echo "  FAILED restore $orig"
+        restore_fail=1
+    fi
+}
+
+# 1. restore known stock backups explicitly (never relies on find succeeding),
+# then any remaining *.carplay-stock under /mnt/app and /mnt/system.
+for orig in "$CFG" "$DIO" "$USB"; do
+    restore_stock "$orig.carplay-stock"
+done
+
+LIST=/tmp/carplay_stock.$$
+: > "$LIST"
+find /mnt/app /mnt/system -name '*.carplay-stock' > "$LIST" 2>/dev/null || true
+while IFS= read -r bak || [ -n "$bak" ]; do
+    [ -n "$bak" ] || continue
+    case $bak in
+        "$CFG.carplay-stock"|"$DIO.carplay-stock"|"$USB.carplay-stock") continue ;;
+    esac
+    restore_stock "$bak"
 done < "$LIST"
 rm -f "$LIST"
+
+if [ "$restore_fail" != 0 ]; then
+    sync
+    echo "FAILED (uninstall): could not restore stock config(s); wrapper scripts left intact."
+    exit 1
+fi
+if [ -f "$CFG" ] && { grep -q 'carplay_startup\.sh' "$CFG" || grep -q 'aa_startup\.sh' "$CFG"; }; then
+    sync
+    echo "FAILED (uninstall): $CFG still references carplay_startup.sh or aa_startup.sh; wrapper scripts left intact."
+    exit 1
+fi
 
 # 2. remove the files we own (no stock backup for these).
 for f in $OWNED; do

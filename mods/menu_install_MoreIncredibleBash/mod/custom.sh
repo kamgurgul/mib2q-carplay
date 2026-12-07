@@ -60,14 +60,28 @@ for f in "$SRC"/scripts/carplay/*.sh; do
     copy_x "$f" "$STAGE/${f##*/}"
     n_src=$((n_src+1))
 done
+n_act=0
 for f in "$SRC"/scripts/carplay/actions/*/custom.sh; do
     [ -f "$f" ] || continue
     a=${f%/custom.sh}; a=${a##*/}
     mkdir -p "$STAGE/actions/$a" || { echo "FAILED: mkdir actions/$a"; rm -rf "$STAGE"; exit 1; }
     copy_x "$f" "$STAGE/actions/$a/custom.sh"
+    n_act=$((n_act+1))
 done
-[ -f "$STAGE/run.sh" ] && [ "$n_src" -gt 1 ] || { echo "FAILED: no scripts copied"; rm -rf "$STAGE"; exit 1; }
-rm -rf "$DST" && mv "$STAGE" "$DST" || { echo "FAILED: installing $DST"; exit 1; }
+[ -f "$STAGE/run.sh" ] && [ "$n_src" -gt 1 ] && [ "$n_act" -gt 0 ] \
+    || { echo "FAILED: no scripts copied (scripts=$n_src actions=$n_act)"; rm -rf "$STAGE"; exit 1; }
+OLD=$DST.old.$$
+rm -rf "$OLD"
+if [ -e "$DST" ]; then
+    mv "$DST" "$OLD" || { echo "FAILED: moving previous $DST aside"; rm -rf "$STAGE"; exit 1; }
+fi
+if ! mv "$STAGE" "$DST"; then
+    [ -e "$OLD" ] && mv "$OLD" "$DST"
+    rm -rf "$STAGE"
+    echo "FAILED: installing $DST"
+    exit 1
+fi
+rm -rf "$OLD"
 
 cp "$SRC/mib2q-carplay.esd" "$ESD.new.$$" && chmod 644 "$ESD.new.$$" && mv "$ESD.new.$$" "$ESD" \
     || { echo "FAILED: installing $ESD"; rm -f "$ESD.new.$$"; exit 1; }

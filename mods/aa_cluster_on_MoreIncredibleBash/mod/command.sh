@@ -3,5 +3,8 @@
 # GEM -> M.I.B. -> Advanced Settings -> "Run individual script"; M.I.B. main runs
 # /mod/custom.sh from "Run Custom Script". FAT cannot hold a symlink, so forward.
 case ${0##*/} in
-    command.sh) exec /bin/sh "${0%/*}/custom.sh" "$@" ;;
+    command.sh)
+        case $0 in */*) D=${0%/*} ;; *) D=. ;; esac
+        exec /bin/sh "$D/custom.sh" "$@"
+        ;;
 esac

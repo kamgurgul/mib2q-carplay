@@ -124,13 +124,74 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         run "$sh" "$layout" install   # re-run: backups must stay stock
         grep -q '"exec": "dio_manager"' "$P/smartphone_integrator.json.carplay-stock" || fail "$sh $layout" "backup overwritten"
 
+        mkdir -p "$S/mnt/persist/var/app/luka_carplay_maneuver"
+        : > "$S/mnt/persist/var/app/luka_carplay_maneuver/cache.bin"
         run "$sh" "$layout" uninstall
         for a in $ASSETS aa_startup.sh libaa_cluster_hook.so; do
             [ ! -e "$H/$a" ] && [ ! -e "$S/mnt/app/eso/hmi/lsd/jars/$a" ] || fail "$sh $layout" "$a not removed"
         done
+        [ ! -e "$S/mnt/persist/var/app/luka_carplay_maneuver" ] || fail "$sh $layout" "GL cache not removed"
         [ "$(cat "$P/smartphone_integrator.json")" = "$stock_si" ] || fail "$sh $layout" "SI json not restored"
         [ "$(cat "$P/dio_manager.json")" = "$stock_dio" ] || fail "$sh $layout" "dio_manager.json not restored"
     done
+
+    # Mixed flat + root/ tree payload: no staging collision, flat installed first so tree overrides.
+    rm -rf "$T/mixed"; S=$T/mixed
+    P=$S/mnt/system/etc/eso/production; H=$S/mnt/app/root/hooks
+    mkdir -p "$S/mod/carplay/root/mnt/app/root/hooks" "$P"
+    printf '%s\n' "$stock_si" > "$P/smartphone_integrator.json"
+    printf '%s\n' "$stock_dio" > "$P/dio_manager.json"
+    cp "$ROOT/deploy/smartphone_integrator/carplay_child.json" "$S/mod/carplay/"
+    for a in $ASSETS; do echo "flat:$a" > "$S/mod/carplay/$a"; done
+    echo "tree:libcarplay_hook.so" > "$S/mod/carplay/root/mnt/app/root/hooks/libcarplay_hook.so"
+    run "$sh" mixed install
+    [ "$(cat "$H/libcarplay_hook.so")" = "tree:libcarplay_hook.so" ] || fail "$sh mixed" "tree did not override flat"
+    [ "$(cat "$H/maneuver_render")" = "flat:maneuver_render" ] || fail "$sh mixed" "flat asset missing"
+    find "$S/mnt" -name '*.carplay-new.*' | grep -q . && fail "$sh mixed" "temporary file left"
+    # Installer uninstall refuses to delete wrappers when SI backup is missing.
+    mv "$P/smartphone_integrator.json.carplay-stock" "$T/si.bak"
+    run_fails "$sh" mixed uninstall
+    grep -q 'FAILED (uninstall)' "$S/out.log" || fail "$sh mixed" "uninstall missing FAILED line"
+    [ -f "$H/carplay_startup.sh" ] || fail "$sh mixed" "wrapper removed despite unrestored SI json"
+    mv "$T/si.bak" "$P/smartphone_integrator.json.carplay-stock"
+
+    # Standalone uninstall_MoreIncredibleBash: restores known backups + extra *.carplay-stock even
+    # when find exits non-zero, and refuses to delete wrappers if SI still references them.
+    rm -rf "$T/uninst"; S=$T/uninst
+    P=$S/mnt/system/etc/eso/production; H=$S/mnt/app/root/hooks
+    mkdir -p "$S/mod" "$S/bin" "$P" "$H" "$S/mnt/persist/var/app/luka_carplay_maneuver"
+    sed -e "s#/mnt/#$S/mnt/#g" -e 's#^\( *\)mount -uw#\1: mount -uw#' \
+        -e "s#^PATH=#PATH=$S/bin:#" \
+        "$ROOT/mods/uninstall_MoreIncredibleBash/mod/custom.sh" > "$S/mod/custom.sh"
+    cat > "$S/bin/find" <<EOF
+#!/bin/sh
+echo "$S/mnt/app/extra.cfg.carplay-stock"
+exit 1
+EOF
+    chmod +x "$S/bin/find"
+    echo patched-carplay_startup.sh > "$P/smartphone_integrator.json"
+    echo stock-usb > "$S/mnt/system/etc/usblauncher_otg.lua.carplay-stock"
+    echo patched-usb > "$S/mnt/system/etc/usblauncher_otg.lua"
+    echo stock-extra > "$S/mnt/app/extra.cfg.carplay-stock"
+    echo patched-extra > "$S/mnt/app/extra.cfg"
+    echo wrap > "$H/carplay_startup.sh"; echo aawrap > "$H/aa_startup.sh"
+    # Missing SI backup: abort and leave wrappers intact (known USB + extra backup still restored).
+    if "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1; then cat "$S/out.log"; fail "$sh uninst" "succeeded without SI backup"; fi
+    grep -q 'FAILED (uninstall)' "$S/out.log" || fail "$sh uninst" "no FAILED (uninstall)"
+    [ -f "$H/carplay_startup.sh" ] && [ -f "$H/aa_startup.sh" ] || fail "$sh uninst" "wrappers removed on failed uninstall"
+    [ "$(cat "$S/mnt/system/etc/usblauncher_otg.lua")" = stock-usb ] || fail "$sh uninst" "usblauncher_otg.lua not restored"
+    [ "$(cat "$S/mnt/app/extra.cfg")" = stock-extra ] || fail "$sh uninst" "extra backup lost on find error"
+    # With SI + dio backups present: restores both, removes wrappers and GL cache.
+    printf '%s\n' "$stock_si" > "$P/smartphone_integrator.json.carplay-stock"
+    printf '%s\n' "$stock_dio" > "$P/dio_manager.json.carplay-stock"
+    echo patched-dio > "$P/dio_manager.json"
+    "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1 || { cat "$S/out.log"; fail "$sh uninst" "clean uninstall failed"; }
+    [ "$(cat "$P/smartphone_integrator.json")" = "$stock_si" ] || fail "$sh uninst" "SI not restored"
+    [ "$(cat "$P/dio_manager.json")" = "$stock_dio" ] || fail "$sh uninst" "dio not restored"
+    [ ! -e "$H/carplay_startup.sh" ] && [ ! -e "$H/aa_startup.sh" ] || fail "$sh uninst" "wrappers not removed"
+    [ ! -e "$S/mnt/persist/var/app/luka_carplay_maneuver" ] || fail "$sh uninst" "GL cache not removed"
+    # Idempotent re-run.
+    "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1 || { cat "$S/out.log"; fail "$sh uninst" "re-run failed"; }
 
     # An update over an installed release that cannot complete replaces nothing.
     for bad in si dio copy gal; do
