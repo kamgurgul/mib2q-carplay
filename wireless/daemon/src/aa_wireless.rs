@@ -19,13 +19,13 @@
 //!        or wired USB sessions.
 
 use crate::control::Config;
+#[cfg(unix)]
+use crate::si_control::SiGalClient;
 use crate::{BridgeFrame, MAX_DATA, SERVICE_AA, TYPE_CONNECTED, TYPE_CONNECT_REQUEST, TYPE_DATA, TYPE_DISCONNECTED};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -427,28 +427,8 @@ pub fn encode_aa_frame(frame: &BridgeFrame) -> io::Result<Vec<u8>> {
 mod si_gal {
     use super::*;
 
-    const SI_WIRE_SIZE: usize = 192;
-    const SI_HELLO: u8 = 1;
-    const SI_UPSERT_PHONE: u8 = 3;
-    const SI_ACTIVATE: u8 = 4;
-    const SI_CANCEL: u8 = 5;
-    const SI_FLAG_APP_GAL: u8 = 0x10;
-    const SI_OK: u32 = 0;
-
-    fn put32(buf: &mut [u8], off: usize, v: u32) {
-        buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    fn get32(buf: &[u8], off: usize) -> u32 {
-        u32::from_le_bytes(buf[off..off + 4].try_into().unwrap())
-    }
-    fn get64(buf: &[u8], off: usize) -> u64 {
-        u64::from_le_bytes(buf[off..off + 8].try_into().unwrap())
-    }
-
     pub struct GalAdmission {
-        sock_path: PathBuf,
-        daemon_epoch: u32,
-        req_id: u32,
+        client: SiGalClient,
         si_epoch: u64,
         link_gen: u32,
         session_gen: u32,
@@ -457,77 +437,39 @@ mod si_gal {
     }
 
     impl GalAdmission {
-        pub fn activate(sock_path: &Path, key: &str, name: &str) -> io::Result<Self> {
-            let mut rnd = [0u8; 4];
-            if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-                let _ = f.read_exact(&mut rnd);
-            }
-            let daemon_epoch = u32::from_ne_bytes(rnd).max(1) | 0x4000_0000;
+        pub fn activate(client: &SiGalClient, key: &str, name: &str) -> io::Result<Self> {
             let link_gen = AA_SI_LINK_GEN.fetch_add(1, Ordering::AcqRel).max(1);
-            let mut adm = Self {
-                sock_path: sock_path.to_path_buf(),
-                daemon_epoch,
-                req_id: 0,
-                si_epoch: 0,
+            let (si_epoch, session_gen) = client.activate(link_gen, key, name)?;
+            Ok(Self {
+                client: client.clone(),
+                si_epoch,
                 link_gen,
-                session_gen: 0,
+                session_gen,
                 key: key.to_string(),
                 name: name.to_string(),
-            };
-            let (res, epoch, _) = adm.rpc(SI_HELLO, 0, 0)?;
-            if res != SI_OK || epoch == 0 {
-                return Err(io::Error::other(format!("SI_HELLO failed result={res}")));
-            }
-            adm.si_epoch = epoch;
-            let (res, _, _) = adm.rpc(SI_UPSERT_PHONE, SI_FLAG_APP_GAL, 0)?;
-            if res != SI_OK {
-                return Err(io::Error::other(format!("SI_UPSERT_PHONE(GAL) failed result={res}")));
-            }
-            let (res, _, session) = adm.rpc(SI_ACTIVATE, SI_FLAG_APP_GAL, 0)?;
-            if res != SI_OK {
-                return Err(io::Error::other(format!("SI_ACTIVATE(GAL) refused result={res}")));
-            }
-            adm.session_gen = session;
-            Ok(adm)
+            })
         }
 
         pub fn cancel(&mut self) {
             if self.si_epoch != 0 && self.session_gen != 0 {
-                let _ = self.rpc(SI_CANCEL, SI_FLAG_APP_GAL, self.session_gen);
+                let session = self.session_gen;
                 self.session_gen = 0;
+                if let Err(err) =
+                    self.client
+                        .cancel(self.si_epoch, self.link_gen, session, &self.key, &self.name)
+                {
+                    eprintln!(
+                        "[aa-wireless] SI_CANCEL(GAL) failed for {}: {err}",
+                        self.key
+                    );
+                }
             }
         }
+    }
 
-        fn rpc(&mut self, op: u8, flags: u8, session: u32) -> io::Result<(u32, u64, u32)> {
-            self.req_id = self.req_id.wrapping_add(1).max(1);
-            let mut req = [0u8; SI_WIRE_SIZE];
-            req[0..4].copy_from_slice(b"SIW2");
-            req[4] = 2;
-            req[5] = op;
-            req[6] = flags;
-            put32(&mut req, 8, SI_WIRE_SIZE as u32);
-            put32(&mut req, 12, self.req_id);
-            req[16..24].copy_from_slice(&self.si_epoch.to_le_bytes());
-            put32(&mut req, 24, self.daemon_epoch);
-            put32(&mut req, 28, self.link_gen);
-            let kbytes = self.key.as_bytes();
-            let klen = kbytes.len().min(31);
-            req[32..32 + klen].copy_from_slice(&kbytes[..klen]);
-            let nbytes = self.name.as_bytes();
-            let nlen = nbytes.len().min(95);
-            req[64..64 + nlen].copy_from_slice(&nbytes[..nlen]);
-            put32(&mut req, 160, session);
-
-            let mut stream = UnixStream::connect(&self.sock_path)?;
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-            stream.write_all(&req)?;
-            let mut rep = [0u8; SI_WIRE_SIZE];
-            stream.read_exact(&mut rep)?;
-            if &rep[0..4] != b"SIR2" || rep[4] != 2 || rep[5] != op {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid SIR2 reply"));
-            }
-            Ok((get32(&rep, 32), get64(&rep, 16), get32(&rep, 40)))
+    impl Drop for GalAdmission {
+        fn drop(&mut self) {
+            self.cancel();
         }
     }
 }
@@ -541,22 +483,49 @@ pub struct AaTcpBridge {
 
 impl AaTcpBridge {
     pub fn start(last_peer: Arc<Mutex<Option<String>>>) -> io::Result<Self> {
-        let tcp_port: u16 = std::env::var("AA_WIRELESS_TCP_PORT")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(AA_TCP_PORT);
-        let bridge_port: u16 = std::env::var("AA_WIRELESS_BRIDGE_PORT")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(AA_GAL_BRIDGE_PORT);
-        let si_sock = PathBuf::from(
-            std::env::var("CARPLAY_SI_CONTROL_SOCKET")
-                .unwrap_or_else(|_| "/tmp/carplay_si_control.sock".to_string()),
-        );
-        Self::start_on(
+        #[cfg(unix)]
+        let si_client = {
+            let sock = PathBuf::from(
+                std::env::var("CP_SI_CONTROL")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        std::env::var("CARPLAY_SI_CONTROL_SOCKET")
+                            .ok()
+                            .filter(|s| !s.is_empty())
+                    })
+                    .unwrap_or_else(|| "/tmp/carplay_si_control.sock".to_string()),
+            );
+            Some(SiGalClient::new(sock)?)
+        };
+        #[cfg(unix)]
+        {
+            Self::start_with_si(last_peer, si_client)
+        }
+        #[cfg(not(unix))]
+        {
+            Self::start_on_client(
+                &format!("0.0.0.0:{}", env_port("AA_WIRELESS_TCP_PORT", AA_TCP_PORT)),
+                &format!(
+                    "127.0.0.1:{}",
+                    env_port("AA_WIRELESS_BRIDGE_PORT", AA_GAL_BRIDGE_PORT)
+                ),
+                last_peer,
+            )
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn start_with_si(
+        last_peer: Arc<Mutex<Option<String>>>,
+        si_client: Option<SiGalClient>,
+    ) -> io::Result<Self> {
+        let tcp_port = env_port("AA_WIRELESS_TCP_PORT", AA_TCP_PORT);
+        let bridge_port = env_port("AA_WIRELESS_BRIDGE_PORT", AA_GAL_BRIDGE_PORT);
+        Self::start_on_client(
             &format!("0.0.0.0:{tcp_port}"),
             &format!("127.0.0.1:{bridge_port}"),
-            Some(si_sock),
+            si_client,
             last_peer,
         )
     }
@@ -565,6 +534,27 @@ impl AaTcpBridge {
         phone_bind: &str,
         gal_bind: &str,
         si_sock: Option<PathBuf>,
+        last_peer: Arc<Mutex<Option<String>>>,
+    ) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            let si_client = match si_sock {
+                Some(path) => Some(SiGalClient::new(path)?),
+                None => None,
+            };
+            Self::start_on_client(phone_bind, gal_bind, si_client, last_peer)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = si_sock;
+            Self::start_on_client(phone_bind, gal_bind, last_peer)
+        }
+    }
+
+    fn start_on_client(
+        phone_bind: &str,
+        gal_bind: &str,
+        #[cfg(unix)] si_client: Option<SiGalClient>,
         last_peer: Arc<Mutex<Option<String>>>,
     ) -> io::Result<Self> {
         let phone_listener = TcpListener::bind(phone_bind)?;
@@ -581,13 +571,27 @@ impl AaTcpBridge {
         let handle = std::thread::Builder::new()
             .name("aa-tcp-bridge".into())
             .spawn(move || {
-                bridge_loop(phone_listener, gal_listener, si_sock, last_peer, stop_bg);
+                bridge_loop(
+                    phone_listener,
+                    gal_listener,
+                    #[cfg(unix)]
+                    si_client,
+                    last_peer,
+                    stop_bg,
+                );
             })?;
         Ok(Self {
             stop,
             handle: Some(handle),
         })
     }
+}
+
+fn env_port(name: &str, default: u16) -> u16 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
 }
 
 impl Drop for AaTcpBridge {
@@ -621,31 +625,28 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, stop: &AtomicBool) {
     let _ = gal.set_nodelay(true);
     let _ = phone.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = gal.set_read_timeout(Some(Duration::from_millis(250)));
+    let _ = phone.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = gal.set_write_timeout(Some(Duration::from_secs(5)));
 
+    /* Operate on the original socket fds via Arc<TcpStream> (no try_clone()/dup()):
+     * on QNX 6.5 io-pkt, send() on a dup()'d socket fd returns ENOSYS
+     * (see hook/framework/bus.c). */
+    let phone = Arc::new(phone);
+    let gal = Arc::new(gal);
     let done = Arc::new(AtomicBool::new(false));
-    let done_tx = Arc::clone(&done);
-    let stop_tx = stop as *const AtomicBool as usize;
-    let _ = stop_tx;
-    let mut p_rx = match phone.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let mut g_tx = match gal.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let mut g_rx = gal;
-    let mut p_tx = phone;
+    let done_rx = Arc::clone(&done);
+    let p_rx = Arc::clone(&phone);
+    let g_tx = Arc::clone(&gal);
 
-    let t = std::thread::Builder::new()
+    let t = match std::thread::Builder::new()
         .name("aa-relay-rx".into())
         .spawn(move || {
-            let mut buf = [0u8; 65536];
-            while !done_tx.load(Ordering::Acquire) {
-                match p_rx.read(&mut buf) {
+            let mut buf = vec![0u8; 65536];
+            while !done_rx.load(Ordering::Acquire) && is_wireless_aa_enabled() {
+                match (&*p_rx).read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if g_tx.write_all(&buf[..n]).is_err() {
+                        if (&*g_tx).write_all(&buf[..n]).is_err() {
                             break;
                         }
                     }
@@ -662,17 +663,28 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, stop: &AtomicBool) {
                     Err(_) => break,
                 }
             }
-            done_tx.store(true, Ordering::Release);
+            done_rx.store(true, Ordering::Release);
             let _ = g_tx.shutdown(std::net::Shutdown::Both);
             let _ = p_rx.shutdown(std::net::Shutdown::Both);
-        });
+        }) {
+        Ok(h) => h,
+        Err(err) => {
+            eprintln!("[aa-wireless] failed to spawn aa-relay-rx thread: {err}");
+            let _ = phone.shutdown(std::net::Shutdown::Both);
+            let _ = gal.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+    };
 
-    let mut buf = [0u8; 65536];
-    while !done.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-        match g_rx.read(&mut buf) {
+    let mut buf = vec![0u8; 65536];
+    while !done.load(Ordering::Acquire)
+        && !stop.load(Ordering::Acquire)
+        && is_wireless_aa_enabled()
+    {
+        match (&*gal).read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if p_tx.write_all(&buf[..n]).is_err() {
+                if (&*phone).write_all(&buf[..n]).is_err() {
                     break;
                 }
             }
@@ -690,17 +702,15 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, stop: &AtomicBool) {
         }
     }
     done.store(true, Ordering::Release);
-    let _ = p_tx.shutdown(std::net::Shutdown::Both);
-    let _ = g_rx.shutdown(std::net::Shutdown::Both);
-    if let Ok(h) = t {
-        let _ = h.join();
-    }
+    let _ = phone.shutdown(std::net::Shutdown::Both);
+    let _ = gal.shutdown(std::net::Shutdown::Both);
+    let _ = t.join();
 }
 
 fn bridge_loop(
     phone_listener: TcpListener,
     gal_listener: TcpListener,
-    si_sock: Option<PathBuf>,
+    #[cfg(unix)] si_client: Option<SiGalClient>,
     last_peer: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
 ) {
@@ -726,13 +736,13 @@ fn bridge_loop(
         eprintln!("[aa-wireless] Android phone connected on TCP from {peer_addr} key={key}");
 
         #[cfg(unix)]
-        let mut admission = match si_sock.as_deref() {
-            Some(sock) if sock.exists() => {
+        let mut admission = match si_client.as_ref() {
+            Some(client) if client.socket_path().exists() => {
                 /* Drain any stale pre-existing local gal connection before SI spawns a new gal. */
                 while let Ok((stale, _)) = gal_listener.accept() {
                     drop(stale);
                 }
-                match si_gal::GalAdmission::activate(sock, &key, "Android Auto") {
+                match si_gal::GalAdmission::activate(client, &key, "Android Auto") {
                     Ok(a) => {
                         eprintln!("[aa-wireless] SI admitted wireless GAL for {key}");
                         Some(a)
@@ -940,5 +950,70 @@ mod tests {
         drop(phone);
         drop(gal);
         drop(bridge);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gal_admission_shares_daemon_epoch_and_cancels_on_drop() {
+        use std::os::unix::net::UnixListener;
+        let path = std::env::temp_dir().join(format!(
+            "aa_gal_shared_epoch_{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<(u8, u8, u32, u32)>::new()));
+        let seen_srv = Arc::clone(&seen);
+        let srv = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut req = [0u8; 192];
+                s.read_exact(&mut req).unwrap();
+                let op = req[5];
+                let flags = req[6];
+                let req_id = u32::from_le_bytes(req[12..16].try_into().unwrap());
+                let daemon = u32::from_le_bytes(req[24..28].try_into().unwrap());
+                seen_srv.lock().unwrap().push((op, flags, req_id, daemon));
+                let mut rep = [0u8; 192];
+                rep[0..4].copy_from_slice(b"SIR2");
+                rep[4] = 2;
+                rep[5] = op;
+                rep[8..12].copy_from_slice(&(192u32).to_le_bytes());
+                rep[12..16].copy_from_slice(&req_id.to_le_bytes());
+                rep[16..24].copy_from_slice(&(0x1122334455667788u64).to_le_bytes());
+                rep[32..36].copy_from_slice(&0u32.to_le_bytes()); // SI_OK
+                rep[36..40].copy_from_slice(&101u32.to_le_bytes()); // device
+                rep[40..44].copy_from_slice(&7u32.to_le_bytes()); // session
+                s.write_all(&rep).unwrap();
+            }
+        });
+
+        let cp = crate::si_control::SiReceiverControl::new(&path, 5000).unwrap();
+        let gal_client = cp.gal_client();
+        {
+            let _adm = si_gal::GalAdmission::activate(
+                &gal_client,
+                "aa:11:22:33:44:55:66",
+                "Android Auto",
+            )
+            .unwrap();
+        } // Drop must emit SI_CANCEL(FLAG_APP_GAL)
+        srv.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        let log = seen.lock().unwrap();
+        assert_eq!(log.len(), 4);
+        assert_eq!(log[0].0, 1); // HELLO
+        assert_eq!((log[1].0, log[1].1), (3, 0x10)); // UPSERT + GAL
+        assert_eq!((log[2].0, log[2].1), (4, 0x10)); // ACTIVATE + GAL
+        assert_eq!((log[3].0, log[3].1), (5, 0x10)); // CANCEL + GAL
+        let epoch0 = log[0].3;
+        assert!(epoch0 != 0);
+        for i in 0..4 {
+            assert_eq!(log[i].3, epoch0, "daemon_epoch must stay constant");
+            if i > 0 {
+                assert!(log[i].2 > log[i - 1].2, "request_id must increase strictly");
+            }
+        }
     }
 }

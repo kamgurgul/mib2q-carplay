@@ -64,8 +64,14 @@ DEFINE_LOG_MODULE(PAIRING);
 /* QNX 6.5 has no O_NOFOLLOW; lstat/fstat below verify regular file identity. */
 #define O_NOFOLLOW 0
 #endif
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
+/* QNX 6.5 <sys/socket.h> defines MSG_NOSIGNAL, but io-pkt rejects it with ENOSYS
+ * (matching hook/framework/bus.c and aa_hook/aa_wireless.c). */
+#if defined(__QNX__) || defined(__QNXNTO__)
+#define CP_PAIR_SEND_FLAGS 0
+#elif defined(MSG_NOSIGNAL)
+#define CP_PAIR_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define CP_PAIR_SEND_FLAGS 0
 #endif
 
 /* ---- TLV8 ---------------------------------------------------------------------------- */
@@ -927,7 +933,7 @@ static int transport_read(transport_t *t, void *buffer, size_t capacity, size_t 
 static int transport_writev(transport_t *t, struct iovec **vectors, int *count) {
     for (;;) {
         while (t->out_offset < t->out_length) {
-            ssize_t sent = send(t->fd, t->out + t->out_offset, t->out_length - t->out_offset, MSG_NOSIGNAL);
+            ssize_t sent = send(t->fd, t->out + t->out_offset, t->out_length - t->out_offset, CP_PAIR_SEND_FLAGS);
             if (sent > 0) {
                 t->out_offset += (size_t)sent;
                 continue;

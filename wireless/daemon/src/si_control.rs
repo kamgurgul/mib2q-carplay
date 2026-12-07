@@ -18,6 +18,7 @@ const CANCEL: u8 = 5;
 const REMOVE: u8 = 6;
 const SET_POLICY: u8 = 9;
 const FORGET_PEER: u8 = 12;
+const FLAG_APP_GAL: u8 = 0x10;
 
 #[derive(Debug, Clone, Copy)]
 struct Reply {
@@ -165,6 +166,7 @@ struct Client {
     path: PathBuf,
     daemon: u32,
     serial: Arc<Mutex<u32>>,
+    rpc_lock: Arc<Mutex<()>>,
     wired: Arc<Mutex<WiredWatch>>,
 }
 impl Client {
@@ -184,6 +186,7 @@ impl Client {
             path,
             daemon,
             serial: Arc::new(Mutex::new(0)),
+            rpc_lock: Arc::new(Mutex::new(())),
             wired: Arc::new(Mutex::new(WiredWatch::default())),
         })
     }
@@ -218,6 +221,12 @@ impl Client {
         peer: &PeerIdentity,
         budget: Duration,
     ) -> io::Result<Reply> {
+        // Serialize concurrent callers (CarPlay + Wireless AA) so request IDs
+        // arrive at si_control_submit() in strictly ascending order.
+        let _rpc_guard = self
+            .rpc_lock
+            .lock()
+            .map_err(|_| invalid("SI RPC lock poisoned"))?;
         let request = {
             let mut counter = self
                 .serial
@@ -372,6 +381,11 @@ impl SiReceiverControl {
             watch_failed: false,
             last_policy: None,
         })
+    }
+    pub fn gal_client(&self) -> SiGalClient {
+        SiGalClient {
+            client: self.client.clone(),
+        }
     }
     /// With no wireless admission nothing else talks to SI, so a wired-only
     /// session would end unseen. Read SI's snapshot for a key that names no
@@ -1088,12 +1102,102 @@ impl ReceiverControl for SiReceiverControl {
     }
 }
 
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+/// Shared SI RPC handle for Wireless Android Auto (GAL) admission.
+/// Clones the process's `SiReceiverControl` `Client` so AA and CarPlay share
+/// a single `daemon_epoch`, strictly ordered `request_id` sequence, and
+/// `SI_PENDING` retry handling instead of triggering `SI_STALE`.
+#[derive(Clone)]
+pub struct SiGalClient {
+    client: Client,
+}
+
+impl SiGalClient {
+    pub fn new(path: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            client: Client::new(path)?,
+        })
+    }
+
+    pub fn socket_path(&self) -> &Path {
+        &self.client.path
+    }
+
+    pub fn activate(&self, link_gen: u32, key: &str, name: &str) -> io::Result<(u64, u32)> {
+        let peer = PeerIdentity {
+            key: truncate_utf8(key, 31).to_string(),
+            name: truncate_utf8(name, 95).to_string(),
+        };
+        let hello = self.client.call(HELLO, 0, link_gen, 0, &peer)?;
+        let _ = self.client.call_within_flags(
+            UPSERT,
+            FLAG_APP_GAL,
+            hello.epoch,
+            link_gen,
+            0,
+            &peer,
+            Duration::from_secs(5),
+        )?;
+        let act = self.client.call_within_flags(
+            ACTIVATE,
+            FLAG_APP_GAL,
+            hello.epoch,
+            link_gen,
+            0,
+            &peer,
+            Duration::from_secs(5),
+        )?;
+        Ok((hello.epoch, act.session))
+    }
+
+    pub fn cancel(
+        &self,
+        si_epoch: u64,
+        link_gen: u32,
+        session_gen: u32,
+        key: &str,
+        name: &str,
+    ) -> io::Result<()> {
+        let peer = PeerIdentity {
+            key: truncate_utf8(key, 31).to_string(),
+            name: truncate_utf8(name, 95).to_string(),
+        };
+        self.client
+            .call_within_flags(
+                CANCEL,
+                FLAG_APP_GAL,
+                si_epoch,
+                link_gen,
+                session_gen,
+                &peer,
+                Duration::from_secs(5),
+            )
+            .map(|_| ())
+    }
+}
+
 #[derive(Clone)]
 pub enum ConfiguredReceiverControl {
     Standalone(LoopbackReceiverControl),
     Si(SiReceiverControl),
 }
 impl ConfiguredReceiverControl {
+    pub fn gal_client(&self) -> Option<SiGalClient> {
+        match self {
+            Self::Si(c) => Some(c.gal_client()),
+            Self::Standalone(_) => None,
+        }
+    }
     pub fn from_env(airplay_port: u32) -> io::Result<Self> {
         match std::env::var("CP_SI_CONTROL") {
             Ok(path) if !path.is_empty() => {
