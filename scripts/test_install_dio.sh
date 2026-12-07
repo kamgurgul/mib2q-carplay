@@ -52,6 +52,25 @@ for sh in $shells; do
     "$sh" "$T/h.sh" "$T/d" > /dev/null || fail "$sh" "misplaced IDs: patch returned non-zero"
     cmp -s "$T/d" "$T/want" || fail "$sh" "misplaced IDs not moved: $(diff "$T/want" "$T/d" | head -3)"
 
+    # Duplicate misplaced IDs and compact (no-space) comma lists leave valid JSON with no stragglers.
+    sed -e 's/\["0x5000", "0x5002", "0x4C05"\]/["0x5000","0x5201","0x5201","0x5002","0x4C05"]/' \
+        -e 's/\["0x4E09", "0x5001", "0x4C04"\]/["0x5203","0x5203","0x4E09","0x5001","0x4C04"]/' "$T/stock" > "$T/d"
+    "$sh" "$T/h.sh" "$T/d" > /dev/null || fail "$sh" "compact/dup misplaced IDs: patch returned non-zero"
+    grep -qE ',,|\[,|,]' "$T/d" && fail "$sh" "compact del_ids broke JSON commas: $(cat "$T/d")"
+    grep 'MessagesSentByAccessory' "$T/d" | grep -q '"0x5201"' && fail "$sh" "dup recv ID left in sent list"
+    grep 'MessagesReceivedFromDevice' "$T/d" | grep -q '"0x5203"' && fail "$sh" "dup sent ID left in recv list"
+    grep 'MessagesSentByAccessory' "$T/d" | grep -q '"0x5203"' || fail "$sh" "sent ID missing after compact move"
+    grep 'MessagesReceivedFromDevice' "$T/d" | grep -q '"0x5201"' || fail "$sh" "recv ID missing after compact move"
+    rm -f "$T/d.carplay-stock"
+
+    # Malformed "nmea" hex masks are rejected cleanly without modifying the file or making a backup.
+    for badhex in 0x12ZZ 0x; do
+        sed "s/0x0003/$badhex/" "$T/stock" > "$T/badnmea"; cp "$T/badnmea" "$T/badnmea0"; rm -f "$T/badnmea.carplay-stock"
+        "$sh" "$T/h.sh" "$T/badnmea" > /dev/null && fail "$sh" "malformed nmea $badhex accepted"
+        cmp -s "$T/badnmea" "$T/badnmea0" || fail "$sh" "malformed nmea $badhex modified file"
+        [ ! -e "$T/badnmea.carplay-stock" ] || fail "$sh" "malformed nmea $badhex created backup"
+    done
+
     # A backup left from an earlier install, with the stock file back live (firmware update,
     # manual restore): taken again, or uninstall would bring back the stale one.
     cp "$T/stock" "$T/d"; echo stale > "$T/d.carplay-stock"

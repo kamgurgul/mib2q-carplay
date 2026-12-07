@@ -32,15 +32,37 @@ DST=${CP_SAFEAREA_DST:-/mnt/app/root/mibr-carplay111-safearea.conf}   # GEM menu
 mount -uw /mnt/app 2>/dev/null || echo "custom.sh: mount -uw /mnt/app failed"
 
 if grep -q '^reset' "$SRC"; then
-    rm -f "$DST"
+    rm -f "$DST" && [ ! -e "$DST" ] \
+        || { echo "FAILED: cannot remove $DST (is /mnt/app read-only?)"; exit 1; }
     sync
     echo "DONE. SafeArea override removed (built-in SafeArea). Reconnect to apply."
     exit 0
 fi
 
+CR=$(printf '\r')
+TAB=$(printf '\t')
 X= Y= W= H=
-while IFS='=' read -r k v; do
-    v=$(echo "$v" | tr -d ' \r')
+while IFS='=' read -r k v || [ -n "$k" ]; do
+    while :; do
+        case $k in
+            *" "*)    k=${k%%" "*}${k#*" "} ;;
+            *"$TAB"*) k=${k%%"$TAB"*}${k#*"$TAB"} ;;
+            *"$CR"*)  k=${k%%"$CR"*}${k#*"$CR"} ;;
+            *)        break ;;
+        esac
+    done
+    case $k in
+        x|y|w|h) ;;
+        *) continue ;;
+    esac
+    while :; do
+        case $v in
+            *" "*)    v=${v%%" "*}${v#*" "} ;;
+            *"$TAB"*) v=${v%%"$TAB"*}${v#*"$TAB"} ;;
+            *"$CR"*)  v=${v%%"$CR"*}${v#*"$CR"} ;;
+            *)        break ;;
+        esac
+    done
     case $k in
         x) X=$v ;; y) Y=$v ;; w) W=$v ;; h) H=$v ;;
     esac

@@ -76,7 +76,7 @@ mode_for() {
 # count occurrences of $2 in $1 (ksh-safe, no external tools)
 count_char() { n=0; rest=$1; while :; do case $rest in *"$2"*) rest=${rest#*"$2"}; n=$((n+1)) ;; *) break ;; esac; done; echo "$n"; }
 
-backup_once() { [ -e "$2" ] || cp -p "$1" "$2" || { echo "FAILED backup $2"; return 1; }; }
+backup_once() { [ -e "$2" ] || backup_fresh "$1" "$2"; }
 # backup_fresh <file> <backup>: replace an older backup (temporary file + rename).
 backup_fresh() {
     cp -p "$1" "$2.carplay-new.$$" && mv -f "$2.carplay-new.$$" "$2" \
@@ -209,14 +209,18 @@ del_ids() {   # $1 = line holding one list, rest = IDs that belong to the other 
     l=$1; shift
     for id in "$@"; do
         q="\"$id\""
-        case $l in
-            *", $q"*) l=${l%%", $q"*}${l#*", $q"} ;;
-            *"$q, "*) l=${l%%"$q, "*}${l#*"$q, "} ;;
-            *"$q"*)   l=${l%%"$q"*}${l#*"$q"} ;;
-        esac
+        while :; do
+            case $l in
+                *", $q"*) l=${l%%", $q"*}${l#*", $q"} ;;
+                *"$q, "*) l=${l%%"$q, "*}${l#*"$q, "} ;;
+                *",$q"*)  l=${l%%",$q"*}${l#*",$q"} ;;
+                *"$q,"*)  l=${l%%"$q,"*}${l#*"$q,"} ;;
+                *"$q"*)   l=${l%%"$q"*}${l#*"$q"} ;;
+                *)        break ;;
+            esac
+        done
     done
-    printf '%s
-' "$l"
+    printf '%s\n' "$l"
 }
 # Every iAP2 message the hook relies on, stock ones included: each is added only when missing,
 # so a dio_manager.json that something else trimmed is repaired too; an ID found in the wrong
@@ -236,9 +240,18 @@ DIO_SENT_IDS="0x5000 0x5002 0xAE00 0xAE02 0xFFFB 0x4154 0x4157 0x415A 0x415B 0x4
 DIO_RECV_IDS="0x5001 0xAE01 0xFFFA 0xFFFC 0x4155 0x4158 0x4171 0x5201 0x5202 0x5204 0xA100 0xA102"
 # "nmea":"0xNNNN" is the NMEA bitmask dio advertises in Identify (LocationInformationComponent).
 # Bit 0x08 = PASCD (VehicleSpeedData): the hook supplies the wheel-speed sentences.
-add_nmea_speed() {   # $1 = line; prints the new line
-    l=$1; pre=${l%%\"nmea\":\"*}; v=${l#*\"nmea\":\"}; rest=${v#*\"}; v=${v%%\"*}
-    case $v in 0x[0-9A-Fa-f]*) printf '%s"nmea":"0x%04X"%s\n' "$pre" $((v | 8)) "$rest" ;; *) printf '%s\n' "$l" ;; esac
+add_nmea_speed() {   # $1 = line; prints the new line (fails on malformed hex mask)
+    l=$1; pre=${l%%\"nmea\":\"*}; tail=${l#*\"nmea\":\"}
+    case $tail in *\"*) ;; *) return 1 ;; esac
+    rest=${tail#*\"}; v=${tail%%\"*}
+    case $v in
+        0x|0x*[!0-9A-Fa-f]*) return 1 ;;
+        0x[0-9A-Fa-f]*)
+            dec=$(printf '%d' "$v" 2>/dev/null) || return 1
+            case $dec in ''|*[!0-9]*) return 1 ;; esac
+            printf '%s"nmea":"0x%04X"%s\n' "$pre" $((dec | 8)) "$rest" ;;
+        *) printf '%s\n' "$l" ;;
+    esac
 }
 patch_dio() {
     [ -f "$DIO" ] || { echo "  WARN no $DIO - route guidance will not arrive"; return 0; }
@@ -248,11 +261,30 @@ patch_dio() {
         case $line in
             *'##'*) new=$line ;;
             *'"MessagesSentByAccessory":['*']'*)
-                sent=$((sent+1)); new=$(add_ids "$(del_ids "$line" $DIO_RECV_IDS)" $DIO_SENT_IDS) ;;
+                sent=$((sent+1))
+                new=$(del_ids "$line" $DIO_RECV_IDS) && [ -n "$new" ] \
+                    && new=$(add_ids "$new" $DIO_SENT_IDS) && [ -n "$new" ] \
+                    || { echo "  WARN dio_manager.json: failed editing sent list; left as-is"; rm -f "$tmp"; return 1; }
+                for id in $DIO_RECV_IDS; do
+                    case $new in *"\"$id\""*)
+                        echo "  WARN dio_manager.json: recv ID $id remained in sent list; left as-is"
+                        rm -f "$tmp"; return 1 ;;
+                    esac
+                done ;;
             *'"MessagesReceivedFromDevice":['*']'*)
-                recv=$((recv+1)); new=$(add_ids "$(del_ids "$line" $DIO_SENT_IDS)" $DIO_RECV_IDS) ;;
+                recv=$((recv+1))
+                new=$(del_ids "$line" $DIO_SENT_IDS) && [ -n "$new" ] \
+                    && new=$(add_ids "$new" $DIO_RECV_IDS) && [ -n "$new" ] \
+                    || { echo "  WARN dio_manager.json: failed editing recv list; left as-is"; rm -f "$tmp"; return 1; }
+                for id in $DIO_SENT_IDS; do
+                    case $new in *"\"$id\""*)
+                        echo "  WARN dio_manager.json: sent ID $id remained in recv list; left as-is"
+                        rm -f "$tmp"; return 1 ;;
+                    esac
+                done ;;
             *'"nmea":"0x'*)
-                new=$(add_nmea_speed "$line") ;;
+                new=$(add_nmea_speed "$line") && [ -n "$new" ] \
+                    || { echo "  WARN dio_manager.json: unsupported nmea value; left as-is"; rm -f "$tmp"; return 1; } ;;
             *) new=$line ;;
         esac
         [ "$new" = "$line" ] || { line=$new; changed=1; }
@@ -642,10 +674,12 @@ case $ACTION in
 install)
     # 1. Copy every file next to its destination. Nothing is live yet.
     : > "$STAGE" || { echo "FAILED create $STAGE"; rm -f "$LIST"; exit 1; }
+    idx=0
     while IFS='|' read -r f dest; do
         dir=${dest%/*}
         mkdir -p "$dir" || { echo "FAILED mkdir $dir"; abort_install; }
-        tmp=$dest.carplay-new.$$
+        idx=$((idx+1))
+        tmp=$dest.carplay-new.$$.$idx
         printf '%s|%s\n' "$tmp" "$dest" >> "$STAGE"   # listed first, so an abort removes a partial copy
         cp -p "$f" "$tmp" || { echo "FAILED copy $f"; abort_install; }
         chmod $(mode_for "$dest") "$tmp" || { echo "FAILED chmod $tmp"; abort_install; }
@@ -722,6 +756,30 @@ install)
     fi
     ;;
 uninstall)
+    # Restore in-place patched configs first; keep wrapper scripts intact if restore fails.
+    restore_fail=0
+    for orig in "$CFG" "$DIO"; do
+        bak=$orig.carplay-stock
+        [ -e "$bak" ] || continue
+        if mv -f "$bak" "$orig"; then
+            echo "  restored $orig"
+        else
+            echo "  FAILED restore $orig"
+            restore_fail=1
+        fi
+    done
+    if [ "$restore_fail" != 0 ]; then
+        rm -f "$LIST"
+        sync
+        echo "FAILED (uninstall): could not restore stock config(s); wrapper scripts left intact."
+        exit 1
+    fi
+    if [ -f "$CFG" ] && { grep -q 'carplay_startup\.sh' "$CFG" || grep -q 'aa_startup\.sh' "$CFG"; }; then
+        rm -f "$LIST"
+        sync
+        echo "FAILED (uninstall): $CFG still references carplay_startup.sh or aa_startup.sh; wrapper scripts left intact."
+        exit 1
+    fi
     while IFS='|' read -r f dest; do
         rm -f "$dest"
     done < "$LIST"
@@ -740,9 +798,8 @@ uninstall)
         s=/mnt/system/etc/$profile
         [ -e "$s.carplay-stock" ] && mv -f "$s.carplay-stock" "$s"
     done
-    # restore in-place patched configs
-    [ -e "$CFG.carplay-stock" ] && mv -f "$CFG.carplay-stock" "$CFG"
-    [ -e "$DIO.carplay-stock" ] && mv -f "$DIO.carplay-stock" "$DIO"
+    # renderer GL program-binary cache (common/gl_program_cache.h)
+    rm -rf /mnt/persist/var/app/luka_carplay_maneuver
     sync
     echo "DONE (uninstall). Reboot the HU."
     ;;

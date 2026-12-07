@@ -189,7 +189,9 @@ mkdir "$OUT/tmp"
 for f in "$SRC"/*.log "$SRC"/*.log.* "$SRC"/carplay_* "$SRC"/*.pid \
          "$SRC"/altscreen_render.* "$SRC"/altscreen111.log \
          "$SRC"/mibr-alt111* "$SRC"/mibr-carplay111.* "$SRC"/mibr-carplay111-* \
-         "$SRC"/aa_cluster_view "$SRC"/aa_lanes "$SRC"/aa_supervisor.owner; do
+         "$SRC"/aa_cluster_view "$SRC"/aa_cluster_theme "$SRC"/aa_cluster_hidden \
+         "$SRC"/aa_cluster.unpinned "$SRC"/aa_lanes "$SRC"/aa_trip \
+         "$SRC"/aa_supervisor.owner; do
     [ -f "$f" ] || continue
     cp "$f" "$OUT/tmp/" 2>/dev/null || echo "copy failed: $f" >> "$OUT/info.txt"
 done

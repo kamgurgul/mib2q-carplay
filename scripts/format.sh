@@ -115,9 +115,17 @@ format_c() {
     install_clang_format
     if [ "$check" = 1 ]; then
         # Read the config first: a bad one would fail every file and look like a clean run.
-        run "$PY_IMAGE" sh -c "'$CLANG_FORMAT' --style=file:.clang-format --dump-config >/dev/null || exit 2
-            xargs -0 -r '$CLANG_FORMAT' --dry-run --Werror < '$TOOLS_REL/c.list' 2>&1 \
-            | sed -n 's/^\(.*\):[0-9]*:[0-9]*: error: code should be clang-formatted.*/\1/p' | sort -u"
+        run "$PY_IMAGE" sh -c '
+            "$1" --style=file:.clang-format --dump-config >/dev/null || exit 2
+            rc=0
+            xargs -0 -r "$1" --dry-run --Werror < "$2" >/tmp/cf.out 2>&1 || rc=$?
+            bad=$(sed -n "s/^\(.*\):[0-9]*:[0-9]*: error: code should be clang-formatted.*/\1/p" /tmp/cf.out | sort -u)
+            if [ "$rc" -ne 0 ] && { [ -z "$bad" ] || [ "$rc" -gt 123 ]; }; then
+                cat /tmp/cf.out >&2
+                exit "$rc"
+            fi
+            [ -z "$bad" ] || printf "%s\n" "$bad"
+        ' _ "$CLANG_FORMAT" "$TOOLS_REL/c.list"
     else
         run "$PY_IMAGE" sh -c "for pass in 1 2; do xargs -0 -r '$CLANG_FORMAT' -i < '$TOOLS_REL/c.list' || exit; done"
     fi

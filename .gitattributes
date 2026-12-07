@@ -4,6 +4,7 @@
 # the build and broken scripts/configs on the car.
 *.sh            text eol=lf
 *.json          text eol=lf
+*.conf          text eol=lf
 *.c             text eol=lf
 *.h             text eol=lf
 *.java          text eol=lf
