@@ -301,6 +301,8 @@ void maneuver_set_slide(float t) {
     if (t > 2.0f) t = 2.0f;
     g_route_slide = t;
     g_route_animating = 0;
+    g_tip_morph_active = 0;
+    g_tip_morph_t = 1.0f;
     clear_combined_transition();
     clear_camera_settle();
     clear_light_settle();
@@ -393,7 +395,7 @@ static void rpath_fillet_junctions(route_path_t *p, float fillet_r) {
     int i;
     for (i = 1; i < p->seg_count; i++) {
         if (new_count >= RPATH_MAX_SEGS - 2) {
-            new_segs[new_count++] = p->segs[i];
+            if (new_count < RPATH_MAX_SEGS) new_segs[new_count++] = p->segs[i];
             continue;
         }
 
@@ -1174,7 +1176,7 @@ static rab_snap_t snap_roundabout_exit(float exit_angle_deg, const float *juncti
         float best_diff = SNAP_SENTINEL;
         int i;
         for (i = 0; i < junction_angle_count && i < MAX_JUNCTION_ANGLES; i++) {
-            float diff = fabsf((float)junction_angles[i] - exit_angle_deg);
+            float diff = fmodf(fabsf((float)junction_angles[i] - exit_angle_deg), 360.0f);
             if (diff > 180.0f) diff = 360.0f - diff;
             if (diff < best_diff) {
                 best_diff = diff;
@@ -1593,7 +1595,7 @@ static void compute_combined_transform_from_poses(maneuver_exit_t cur_end, maneu
 
 /* Angular distance between two angles in degrees (0..180). */
 static float angle_dist(float a, float b) {
-    float d = fabsf(a - b);
+    float d = fmodf(fabsf(a - b), 360.0f);
     if (d > 180.0f) d = 360.0f - d;
     return d;
 }
@@ -1677,7 +1679,7 @@ static int has_forward_road(float exit_angle, const float *side_angles, int side
     /* The active straight exit is itself a road, even when iOS does not list
      * it among junction branches. Match the active-stub deduplication below. */
     if (fabsf(exit_angle) < ANGLE_DEDUP) return 1;
-    for (i = 0; i < side_count; i++) {
+    for (i = 0; i < side_count && i < MAX_JUNCTION_ANGLES; i++) {
         if (side_angles[i] > -30 && side_angles[i] < 30) return 1;
     }
     return 0;
@@ -2284,6 +2286,8 @@ static void draw_supplied_scene(const maneuver_state_t *s, float tx, float ty, f
 void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state) {
     if (s->icon == ICON_NONE && next_state == NULL) {
         g_flag_active = 0;
+        g_tip_morph_active = 0;
+        g_tip_morph_t = 1.0f;
         g_cached_state_valid = 0;
         render_select_road_fbo(0);
         render_begin_outline_mask();
@@ -2350,6 +2354,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
     /* Unified animation: slide from g_anim_start -> g_anim_target.
      * Progress normalized to [0,1] within that range.
      * Ease in/out + curvature slowdown on turns. */
+    int slide_changed = g_route_animating;
     if (g_route_animating) {
         float range = g_anim_target - g_anim_start;
         if (range < 0.01f) range = 0.01f;
@@ -2371,7 +2376,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         (g_route_slide >= 0.5f || g_anim_start >= 1.0f)) {
         g_tip_morph_active = 1;
     }
-    if (g_tip_morph_active && g_tip_morph_t < 1.0f) {
+    int morph_changed = (g_tip_morph_active && g_tip_morph_t < 1.0f);
+    if (morph_changed) {
         g_tip_morph_t += TIP_MORPH_SPEED * render_frame_step();
         if (g_tip_morph_t > 1.0f) g_tip_morph_t = 1.0f;
     }
@@ -2400,8 +2406,8 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         } else if (s->icon == ICON_ARRIVED) {
             g_route_path.tip_blend = g_tip_morph_t;
         }
-        if (!g_combined_window_active &&
-            (g_route_animating || g_route_slide != 1.0f || (g_tip_morph_active && g_tip_morph_t < 1.0f))) {
+        if (!g_combined_window_active && (g_route_animating || slide_changed || g_route_slide != 1.0f ||
+                                          (g_tip_morph_active && g_tip_morph_t < 1.0f) || morph_changed)) {
             /* Rebuild mesh at current slide (path segments still cached in g_route_path) */
             route_extrude_body();
         }

@@ -177,9 +177,15 @@ static inline void cr_progress_tint_target(cr_arrow_progress_t *p, int state, do
  * queued. Keep spatial brightness constant so its boundary visibly retreats;
  * any old blink glow fades during the departure, independently of the front. */
 static inline void cr_progress_begin_handoff(cr_arrow_progress_t *p, double now) {
-    if (p->handoff) return;
-    cr_progress_begin_maneuver(p, now);
-    p->handoff = 1;
+    if (p->handoff) {
+        p->handoff_released = 0;
+        cr_progress_tick(p, now);
+        p->initialized = p->active = 0;
+        p->velocity = 0;
+    } else {
+        cr_progress_begin_maneuver(p, now);
+        p->handoff = 1;
+    }
     p->handoff_released = 0;
     p->incoming_level = 16;
     p->incoming_state = CR_PROGRESS_OFF;

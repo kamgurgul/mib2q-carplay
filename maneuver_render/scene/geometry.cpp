@@ -17,7 +17,8 @@ void Builder::compile_native(const maneuver_state_t *m) {
             if (v[2] >= -.38f)
                 key_point(v[0], v[1], v[2]);
         }
-        projected_bounds(projection, 0, 0, frame_bounds);
+        if (!projected_bounds(projection, 0, 0, frame_bounds))
+            failed = true;
         /* Built-in scenes retain their original pose and route. Their
          * route must fit the stock crop, without the retained road layout's inset. */
         const Frame &frame = style::SmallFrame;

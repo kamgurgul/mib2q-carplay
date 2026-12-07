@@ -401,7 +401,7 @@ static const char *k_frag_src_body =
     "  diffuse_light += u_light_fill_color * fill_n * (0.08 + 0.18 * u_mat_surface.y);\n"
     /* specular */
     "  vec3 H = normalize(L + V);\n"
-    "  float ndotv = max(dot(N, V), 0.0);\n"
+    "  float ndotv = clamp(dot(N, V), 0.0, 1.0);\n"
     "  float fres = pow(1.0 - ndotv, u_mat_fx.y);\n"
     "  float spec_lobe = pow(max(dot(N, H), 0.0), u_mat_surface.w);\n"
     "  float coat_lobe = pow(max(dot(N, H), 0.0), u_mat_fx.w);\n"
@@ -1058,6 +1058,8 @@ int render_init(int fb_width, int fb_height) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_ss_w, g_ss_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenRenderbuffers(1, &g_ss_depth);
     glBindRenderbuffer(GL_RENDERBUFFER, g_ss_depth);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_FBO, g_ss_w, g_ss_h);
@@ -1077,6 +1079,8 @@ int render_init(int fb_width, int fb_height) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_ss_w, g_ss_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenFramebuffers(1, &g_fxaa_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_fxaa_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fxaa_tex, 0);
@@ -1222,18 +1226,6 @@ void render_build_framing_matrix(float out[16], float aspect, float dolly) {
 }
 
 static void sync_camera_uniforms(void) {
-    /* Animate g_persp_t toward target with ease-in-out */
-    {
-        float target = (float)g_perspective;
-        float diff = target - g_persp_t;
-        if (fabsf(diff) < 0.001f) {
-            g_persp_t = target;
-        } else {
-            g_persp_t += (diff > 0 ? 1.0f : -1.0f) * PERSP_ANIM_SPEED * g_frame_step;
-            if ((diff > 0 && g_persp_t > target) || (diff < 0 && g_persp_t < target)) g_persp_t = target;
-        }
-    }
-
     /* Quintic ease-in-out (smootherstep) */
     float t = g_persp_t;
     float ts = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
@@ -1320,6 +1312,17 @@ void render_begin_frame(void) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     use_lit_program();
     render_set_mask_entry_fade(0, 0);
+    /* Advance g_persp_t strictly once per frame (not on mid-frame camera resyncs). */
+    {
+        float target = (float)g_perspective;
+        float diff = target - g_persp_t;
+        if (fabsf(diff) < 0.001f) {
+            g_persp_t = target;
+        } else {
+            g_persp_t += (diff > 0 ? 1.0f : -1.0f) * PERSP_ANIM_SPEED * g_frame_step;
+            if ((diff > 0 && g_persp_t > target) || (diff < 0 && g_persp_t < target)) g_persp_t = target;
+        }
+    }
     sync_camera_uniforms();
 }
 

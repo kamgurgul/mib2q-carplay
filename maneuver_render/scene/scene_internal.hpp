@@ -102,7 +102,7 @@ struct Builder {
     }
     void compile_native(const maneuver_state_t *maneuver);
     void key_point(float x, float h, float y);
-    void projected_bounds(const float m[16], float px, float py, float b[4]);
+    bool projected_bounds(const float m[16], float px, float py, float b[4]);
 
     /* Pan only: production FOV/eye/tilt and route thickness stay unchanged.
      * Fit importance bounds in the existing source-pixel rectangle, with 8px inset.
