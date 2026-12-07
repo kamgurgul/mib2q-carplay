@@ -20,6 +20,12 @@
 #if HOOK_WIRELESS
 #include "wireless/wireless_hook.h"
 #endif
+#ifdef HOOK_CURSOR_OVERLAY
+#include "touch_cursor/cursor_overlay.h"
+#endif
+#ifdef HOOK_TOUCH_CURSOR
+#include "touch_cursor/pinch.h"
+#endif
 
 const hook_module_def_t* const hook_module_table[] = {
 #if HOOK_WIRELESS
@@ -28,8 +34,21 @@ const hook_module_def_t* const hook_module_table[] = {
      * dio_manager runs in wireless owner mode. */
     &wireless_module_def,
 #endif
-    &rgd_module_def,      &coverart_module_def, &altzoom_module_def,
-    &tel_module_def,      &vehicle_module_def,  &maps_profile_module_def,
+    &rgd_module_def,
+    &coverart_module_def,
+    &altzoom_module_def,
+    &tel_module_def,
+    &vehicle_module_def,
+    &maps_profile_module_def,
+#ifdef HOOK_CURSOR_OVERLAY
+    /* MMI touchpad cursor ring (luka-dev): displayable 97, inert unless switched on in the GEM. */
+    &cursor_overlay_module,
+#endif
+#ifdef HOOK_TOUCH_CURSOR
+    /* Two-finger pan and pinch for the cursor (luka-dev): multitouch Eso_TouchScreen, wireless
+     * build only (AirPlay seams).  Inert unless switched on in the GEM. */
+    &cursor_pinch_module,
+#endif
 };
 
 const size_t hook_module_table_count = sizeof(hook_module_table) / sizeof(hook_module_table[0]);

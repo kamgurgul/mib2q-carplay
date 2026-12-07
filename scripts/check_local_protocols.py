@@ -63,6 +63,9 @@ compare("maneuver_render/protocol.h", "java_patch/com/luka/carplay/rgd/RendererS
 compare("aa_hook/aa_trip.h", "java_patch/com/luka/carplay/aa/AaTripFeed.java", {
     "AA_TRIP_RECORD_SIZE": "RECORD_SIZE",
 })
+compare("hook/touch_cursor/cursor_overlay.h", "java_patch/de/audi/tghu/fwhmi/DisplayManagerMIB2High.java", {
+    "CURSOR_DISPLAYABLE_ID": "DISPLAYABLE_CARPLAY_CURSOR",
+})
 # ponytail: altscreen_render/AltscreenControlServer compare dropped (RGI-only fork has no altscreen).
 print(f"Local transport constants: {checks} matching Java/C ports, opcodes, flags, sizes and limits")
 jar = ROOT / "build/carplay_hook.jar"

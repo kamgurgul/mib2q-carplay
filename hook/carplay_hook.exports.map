@@ -45,6 +45,7 @@
         carplay_wireless_alt_claim;
         carplay_wireless_alt_release;
         carplay_wireless_alt_open;
+        HIDDevicePostReport;
     local:
         *;
 };
