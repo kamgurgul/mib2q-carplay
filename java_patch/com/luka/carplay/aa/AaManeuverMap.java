@@ -72,6 +72,7 @@ public final class AaManeuverMap {
 
     public static final int JUNCTION_INTERSECTION = 0;
     public static final int JUNCTION_ROUNDABOUT = 1;
+    public static final int DRIVING_SIDE_NOT_SET = -1;
     public static final int DRIVING_SIDE_RIGHT = 0; /* right-hand traffic (US) */
     public static final int DRIVING_SIDE_LEFT = 1;
 
@@ -107,7 +108,7 @@ public final class AaManeuverMap {
         m.angle = angle;
         m.anglePresent = anglePresent;
         m.junctionType = JUNCTION_INTERSECTION;
-        m.drivingSide = DRIVING_SIDE_RIGHT;
+        m.drivingSide = DRIVING_SIDE_NOT_SET;
         return m;
     }
 
@@ -142,6 +143,10 @@ public final class AaManeuverMap {
     }
 
     public static Result map(int event, int turnSide, int turnAngle, int turnNumber) {
+        return map(event, turnSide, turnAngle, turnNumber, false);
+    }
+
+    public static Result map(int event, int turnSide, int turnAngle, int turnNumber, boolean defaultLeftHandTraffic) {
         Result m;
         switch (event) {
             case EV_DEPART:
@@ -176,7 +181,7 @@ public final class AaManeuverMap {
             case EV_ROUNDABOUT_ENTER:
             case EV_ROUNDABOUT_EXIT:
             case EV_ROUNDABOUT_ENTER_AND_EXIT:
-                return roundabout(event, turnSide, turnAngle, turnNumber);
+                return roundabout(event, turnSide, turnAngle, turnNumber, defaultLeftHandTraffic);
             case EV_FERRY_BOAT:
             case EV_FERRY_TRAIN:
                 return r(MT_ENTER_FERRY, 0, false);
@@ -191,9 +196,11 @@ public final class AaManeuverMap {
         }
     }
 
-    private static Result roundabout(int event, int turnSide, int turnAngle, int turnNumber) {
+    private static Result roundabout(
+            int event, int turnSide, int turnAngle, int turnNumber, boolean defaultLeftHandTraffic) {
         /* AA turnSide on a roundabout = direction of travel: LEFT = clockwise (left-hand traffic) */
-        boolean lht = turnSide == SIDE_LEFT;
+        boolean knownSide = turnSide == SIDE_LEFT || turnSide == SIDE_RIGHT;
+        boolean lht = knownSide ? (turnSide == SIDE_LEFT) : defaultLeftHandTraffic;
         int exit = roundaboutExitAngle(turnAngle, lht);
         if (exit == Integer.MIN_VALUE && event == EV_ROUNDABOUT_ENTER_AND_EXIT) {
             /* no angle: without one ManeuverMapper draws every exit straight across */
@@ -215,7 +222,9 @@ public final class AaManeuverMap {
         }
         /* junctionType 1 selects the roundabout side-street algorithm */
         m.junctionType = JUNCTION_ROUNDABOUT;
-        m.drivingSide = lht ? DRIVING_SIDE_LEFT : DRIVING_SIDE_RIGHT;
+        if (turnSide == SIDE_LEFT) m.drivingSide = DRIVING_SIDE_LEFT;
+        else if (turnSide == SIDE_RIGHT) m.drivingSide = DRIVING_SIDE_RIGHT;
+        else m.drivingSide = DRIVING_SIDE_NOT_SET;
         return m;
     }
 }

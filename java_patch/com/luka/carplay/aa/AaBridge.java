@@ -58,7 +58,10 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     private final AaRgState rg = new AaRgState();
     private final Object queueLock = new Object();
     private byte[] queued;
+    private int queuedGen;
+    private boolean queuedSticky;
     private boolean sessionActive; /* guarded by this */
+    private volatile int sessionGen; /* mutated under this */
     private volatile long lastNavUpdateMs;
     private volatile int nTurn, nDist, nFrames, nDelivered;
 
@@ -159,30 +162,27 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
 
     public void updateActiveDeviceState(TMDevice d) {
         try {
-            boolean start = false, stop = false;
             synchronized (this) {
                 if (!sessionActive && sessionState(d)) {
                     sessionActive = true;
-                    start = true;
+                    int gen = ++sessionGen;
+                    Log.i(TAG, "device " + d.connectionState() + " -> session start");
+                    /* baseline: no route, so a sticky frame from an earlier session is never replayed */
+                    rg.resetSession();
+                    CarPlayApp.onActivateAndroidAuto(context);
+                    AaCoverArt.sessionStart();
+                    publish(gen, true);
                 } else if (sessionActive && sessionGone(d)) {
                     sessionActive = false;
-                    stop = true;
+                    int gen = ++sessionGen;
+                    String state = d == null ? "null" : String.valueOf(d.connectionState());
+                    Log.i(TAG, "device " + state + " -> session end");
+                    /* clean route end first (RouteGuidance may still be running for ~400 ms) */
+                    rg.resetSession();
+                    publish(gen, false);
+                    AaCoverArt.sessionEnd();
+                    CarPlayApp.onDeactivateAndroidAuto();
                 }
-            }
-            if (start) {
-                Log.i(TAG, "device " + d.connectionState() + " -> session start");
-                /* baseline: no route, so a sticky frame from an earlier session is never replayed */
-                rg.resetSession();
-                publish();
-                AaCoverArt.sessionStart();
-                CarPlayApp.onActivateAndroidAuto(context);
-            } else if (stop) {
-                Log.i(TAG, "device " + (d == null ? "null" : String.valueOf(d.connectionState())) + " -> session end");
-                /* clean route end first (RouteGuidance may still be running for ~400 ms) */
-                rg.resetSession();
-                publish();
-                AaCoverArt.sessionEnd();
-                CarPlayApp.onDeactivateAndroidAuto();
             }
         } catch (Throwable t) {
             Log.w(TAG, "device state handler failed: " + t);
@@ -194,28 +194,32 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     public void updateNavigationNextTurnEvent(
             String road, int turnSide, int event, int turnAngle, int turnNumber, int valid) {
         try {
-            nTurn++;
-            lastNavUpdateMs = System.currentTimeMillis();
-            boolean changed = rg.onTurn(road, turnSide, event, turnAngle, turnNumber, valid);
-            /* verbose (Info) only for events that change something; repeats are ~1 Hz */
-            if (changed || nTurn <= 3)
-                Log.i(
-                        TAG,
-                        "turn road='"
-                                + road
-                                + "' side="
-                                + turnSide
-                                + " event="
-                                + event
-                                + " angle="
-                                + turnAngle
-                                + " number="
-                                + turnNumber
-                                + " valid="
-                                + valid
-                                + " -> "
-                                + rg.lastAction());
-            if (changed) publish();
+            synchronized (this) {
+                if (!sessionActive) return;
+                nTurn++;
+                lastNavUpdateMs = System.currentTimeMillis();
+                boolean rhd = CarPlayApp.isVehicleRightHandDrive();
+                boolean changed = rg.onTurn(road, turnSide, event, turnAngle, turnNumber, valid, rhd);
+                /* verbose (Info) only for events that change something; repeats are ~1 Hz */
+                if (changed || nTurn <= 3)
+                    Log.i(
+                            TAG,
+                            "turn road='"
+                                    + road
+                                    + "' side="
+                                    + turnSide
+                                    + " event="
+                                    + event
+                                    + " angle="
+                                    + turnAngle
+                                    + " number="
+                                    + turnNumber
+                                    + " valid="
+                                    + valid
+                                    + " -> "
+                                    + rg.lastAction());
+                if (changed) publish(sessionGen, true);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "turn handler failed: " + t);
         }
@@ -223,21 +227,24 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
 
     public void updateNavigationNextTurnDistance(int distanceMeters, int timeSeconds, int valid) {
         try {
-            nDist++;
-            lastNavUpdateMs = System.currentTimeMillis();
-            boolean changed = rg.onDistance(distanceMeters, timeSeconds, valid);
-            if (nDist <= 3 || nDist % 20 == 0)
-                Log.i(
-                        TAG,
-                        "distance m="
-                                + distanceMeters
-                                + " s="
-                                + timeSeconds
-                                + " valid="
-                                + valid
-                                + " -> "
-                                + rg.lastAction());
-            if (changed) publish();
+            synchronized (this) {
+                if (!sessionActive) return;
+                nDist++;
+                lastNavUpdateMs = System.currentTimeMillis();
+                boolean changed = rg.onDistance(distanceMeters, timeSeconds, valid);
+                if (nDist <= 3 || nDist % 20 == 0)
+                    Log.i(
+                            TAG,
+                            "distance m="
+                                    + distanceMeters
+                                    + " s="
+                                    + timeSeconds
+                                    + " valid="
+                                    + valid
+                                    + " -> "
+                                    + rg.lastAction());
+                if (changed) publish(sessionGen, true);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "distance handler failed: " + t);
         }
@@ -254,9 +261,13 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
 
     public void navFocusRequestNotification(int focus, int valid) {
         try {
-            boolean changed = rg.onNavFocus(focus, valid);
-            Log.i(TAG, "navFocus focus=" + focus + " valid=" + valid + " -> " + rg.lastAction());
-            if (changed) publish();
+            synchronized (this) {
+                if (!sessionActive) return;
+                boolean changed = rg.onNavFocus(focus, valid);
+                if (changed && rg.isRouteActive()) lastNavUpdateMs = System.currentTimeMillis();
+                Log.i(TAG, "navFocus focus=" + focus + " valid=" + valid + " -> " + rg.lastAction());
+                if (changed) publish(sessionGen, true);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "navFocus handler failed: " + t);
         }
@@ -265,14 +276,17 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
     /* ------------------------------------------------------------------ frame delivery */
 
     /** Latest-wins hand-off to the worker; full frames make coalescing lossless. */
-    private void publish() {
+    private void publish(int gen, boolean sticky) {
         synchronized (queueLock) {
+            if (gen != sessionGen) return;
             String s = rg.snapshot();
             try {
                 queued = s.getBytes("UTF-8");
             } catch (Throwable t) {
                 queued = s.getBytes();
             }
+            queuedGen = gen;
+            queuedSticky = sticky;
             nFrames++;
             queueLock.notifyAll();
         }
@@ -284,14 +298,20 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                     public void run() {
                         while (true) {
                             byte[] p;
+                            int gen;
+                            boolean sticky;
                             try {
                                 synchronized (queueLock) {
                                     while (queued == null) queueLock.wait();
                                     p = queued;
+                                    gen = queuedGen;
+                                    sticky = queuedSticky;
                                     queued = null;
                                 }
-                                if (CarplayBus.getInstance()
-                                        .injectLocal(CarplayBus.EVT_RGD_UPDATE, CarplayBus.FLAG_STICKY, p))
+                                if (gen != sessionGen) continue;
+                                if (sticky ? !CarPlayApp.isAndroidAutoActive() : CarPlayApp.isActive()) continue;
+                                int flags = sticky ? CarplayBus.FLAG_STICKY : 0;
+                                if (CarplayBus.getInstance().injectLocal(CarplayBus.EVT_RGD_UPDATE, flags, p))
                                     nDelivered++;
                             } catch (Throwable e) {
                                 Log.w(TAG, "rgd worker: " + e);
@@ -311,16 +331,13 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                         while (true) {
                             try {
                                 Thread.sleep(LANE_POLL_MS);
-                                if (!rg.isRouteActive()) continue; /* route end already cleared the lanes */
-                                boolean changed = rg.onLanes(AaLaneFeed.read(AaLaneFeed.PATH));
-                                if (changed) {
-                                    Log.i(
-                                            TAG,
-                                            "lanes "
-                                                    + (rg.lanes().length() == 0 ? "none" : rg.lanes())
-                                                    + " event="
-                                                    + rg.laneEvent());
+                                int gen;
+                                synchronized (AaBridge.this) {
+                                    if (!sessionActive) continue;
+                                    gen = sessionGen;
                                 }
+                                if (!rg.isRouteActive()) continue; /* route end already cleared the lanes */
+                                AaLaneFeed.Lanes lanesSample = AaLaneFeed.read(AaLaneFeed.PATH);
                                 AaTripFeed.Trip trip = AaTripFeed.read(AaTripFeed.PATH);
                                 long systemMs = System.currentTimeMillis(), utcMs = systemMs;
                                 try {
@@ -328,8 +345,20 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                                 } catch (Exception e) {
                                     /* same system-clock fallback as BAPBridge */
                                 }
-                                if (rg.onTrip(trip, systemMs, utcMs)) changed = true;
-                                if (changed) publish();
+                                synchronized (AaBridge.this) {
+                                    if (!sessionActive || gen != sessionGen || !rg.isRouteActive()) continue;
+                                    boolean changed = rg.onLanes(lanesSample);
+                                    if (changed) {
+                                        Log.i(
+                                                TAG,
+                                                "lanes "
+                                                        + (rg.lanes().length() == 0 ? "none" : rg.lanes())
+                                                        + " event="
+                                                        + rg.laneEvent());
+                                    }
+                                    if (rg.onTrip(trip, systemMs, utcMs)) changed = true;
+                                    if (changed) publish(gen, true);
+                                }
                             } catch (Throwable e) {
                                 Log.w(TAG, "metadata: " + e);
                             }
@@ -373,14 +402,18 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                                                     + " lastUpdateAgoS="
                                                     + ((now - lastNavUpdateMs) / 1000));
                                 }
-                                if (rg.isRouteActive()
-                                        && now - lastNavUpdateMs > WATCHDOG_MS
-                                        && rg.endRoute(
-                                                "safety net: no Android Auto navigation update for "
-                                                        + (WATCHDOG_MS / 60000)
-                                                        + " min")) {
-                                    Log.w(TAG, rg.lastAction());
-                                    publish();
+                                synchronized (AaBridge.this) {
+                                    if (sessionActive
+                                            && rg.isRouteActive()
+                                            && now - lastNavUpdateMs > WATCHDOG_MS
+                                            && rg.endRoute(
+                                                    "safety net: no Android Auto navigation update for "
+                                                            + (WATCHDOG_MS / 60000)
+                                                            + " min",
+                                                    true)) {
+                                        Log.w(TAG, rg.lastAction());
+                                        publish(sessionGen, true);
+                                    }
                                 }
                             } catch (Throwable e) {
                                 Log.w(TAG, "watchdog: " + e);

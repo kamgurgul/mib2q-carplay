@@ -148,7 +148,7 @@ public class RouteGuidance implements CarplayBus.Listener {
         public int distManeuverM = -1;
 
         /* Time */
-        public int etaSeconds = -1;
+        public long etaSeconds = -1L;
         public long timeRemainingSeconds = -1;
         public long timeRemainingSampleSeconds = -1L;
 
@@ -208,7 +208,7 @@ public class RouteGuidance implements CarplayBus.Listener {
             maneuverOrder = null;
             distDestM = -1;
             distManeuverM = -1;
-            etaSeconds = -1;
+            etaSeconds = -1L;
             timeRemainingSeconds = -1;
             timeRemainingSampleSeconds = -1L;
             currentRoad = null;
@@ -252,7 +252,7 @@ public class RouteGuidance implements CarplayBus.Listener {
             maneuverCount = 0;
             distManeuverM = -1;
             distDestM = -1;
-            etaSeconds = -1;
+            etaSeconds = -1L;
             timeRemainingSeconds = -1;
             timeRemainingSampleSeconds = -1L;
             currentRoad = null;
@@ -754,75 +754,89 @@ public class RouteGuidance implements CarplayBus.Listener {
         long textWait = 0L;
         boolean retryPresentation = false, retryViewport = false, retryInfo = false;
         while (true) {
-            synchronized (presentationLock) {
-                if (!running || generation != presentationGeneration) return;
-                long now = System.currentTimeMillis();
-                long retryWait = retryAt == 0L ? -1L : retryAt - now;
-                // Wall-clock changes must not strand recovery for hours.
-                if (retryWait > PRESENTATION_RETRY_MS) retryWait = PRESENTATION_RETRY_MS;
-                long wait = textWait;
-                long infoWait = infoReturnWait(now);
-                if (infoWait >= 0L && (wait < 0L || infoWait < wait)) wait = infoWait;
-                if (retryWait >= 0L && (wait < 0L || retryWait < wait)) wait = retryWait;
-                if (retryAt != 0L && retryWait <= 0L) wait = 0L;
-                if (running && generation == presentationGeneration && !presentationWake && wait != 0L) {
-                    try {
-                        if (wait < 0L) presentationLock.wait();
-                        else presentationLock.wait(wait);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-                if (!running || generation != presentationGeneration) return;
-            }
-
-            // Never acquire the route monitor while holding presentationLock.
-            // Recheck generation AFTER acquiring it: stop/start may have retired
-            // this worker while it waited for an onFrame publication to finish.
-            synchronized (this) {
-                boolean drivePresentation, refreshViewport;
-                int infoPhase = -1;
+            boolean drivePresentation = false, refreshViewport = false;
+            int infoPhase = -1;
+            try {
                 synchronized (presentationLock) {
                     if (!running || generation != presentationGeneration) return;
-                    presentationWake = false;
                     long now = System.currentTimeMillis();
-                    if (infoReturnWait(now) == 0L) {
-                        desiredInfoPhase = 0;
-                        infoReturnDeadline = 0L;
-                        infoPresentationRefreshPending = true;
+                    long retryWait = retryAt == 0L ? -1L : retryAt - now;
+                    // Wall-clock changes must not strand recovery for hours.
+                    if (retryWait > PRESENTATION_RETRY_MS) retryWait = PRESENTATION_RETRY_MS;
+                    long wait = textWait;
+                    long infoWait = infoReturnWait(now);
+                    if (infoWait >= 0L && (wait < 0L || infoWait < wait)) wait = infoWait;
+                    if (retryWait >= 0L && (wait < 0L || retryWait < wait)) wait = retryWait;
+                    if (retryAt != 0L && retryWait <= 0L) wait = 0L;
+                    if (running && generation == presentationGeneration && !presentationWake && wait != 0L) {
+                        try {
+                            if (wait < 0L) presentationLock.wait();
+                            else presentationLock.wait(wait);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
                     }
-                    boolean retryDue = retryAt != 0L && (now >= retryAt || retryAt - now > PRESENTATION_RETRY_MS);
-                    drivePresentation = presentationDrivePending || (retryDue && retryPresentation);
-                    presentationDrivePending = false;
-                    refreshViewport = rendererViewportRefreshPending || (retryDue && retryViewport);
-                    rendererViewportRefreshPending = false;
-                    if (infoPresentationRefreshPending || (retryDue && retryInfo)) {
-                        // Read the latest requested mode, including route-end/View
-                        // resets. Never retain a failed old mode in the retry timer.
-                        infoPhase = desiredInfoPhase;
-                        infoPresentationRefreshPending = false;
-                    }
-                    if (retryDue) retryAt = 0L;
+                    if (!running || generation != presentationGeneration) return;
                 }
 
-                if (infoPhase >= 0) retryInfo = !driveInfoPresentation(infoPhase);
-                if (refreshViewport) retryViewport = !driveRendererViewport();
-                if (drivePresentation) retryPresentation = driveCachedPresentation();
-                // Apply View/OK/readiness changes before an already-due text step.
-                textWait = drivePositionScroll();
-                if (retryPresentation || retryViewport || retryInfo) {
-                    if (retryAt == 0L) retryAt = System.currentTimeMillis() + PRESENTATION_RETRY_MS;
-                    // A failed replay can notify its own readiness callback. Coalesce
-                    // only that replay request; preserve View/OK and viewport events.
+                // Never acquire the route monitor while holding presentationLock.
+                // Recheck generation AFTER acquiring it: stop/start may have retired
+                // this worker while it waited for an onFrame publication to finish.
+                synchronized (this) {
                     synchronized (presentationLock) {
-                        if (retryPresentation) presentationDrivePending = false;
-                        presentationWake =
-                                presentationDrivePending
-                                        || infoPresentationRefreshPending
-                                        || rendererViewportRefreshPending;
+                        if (!running || generation != presentationGeneration) return;
+                        presentationWake = false;
+                        long now = System.currentTimeMillis();
+                        if (infoReturnWait(now) == 0L) {
+                            desiredInfoPhase = 0;
+                            infoReturnDeadline = 0L;
+                            infoPresentationRefreshPending = true;
+                        }
+                        boolean retryDue = retryAt != 0L && (now >= retryAt || retryAt - now > PRESENTATION_RETRY_MS);
+                        drivePresentation = presentationDrivePending || (retryDue && retryPresentation);
+                        presentationDrivePending = false;
+                        refreshViewport = rendererViewportRefreshPending || (retryDue && retryViewport);
+                        rendererViewportRefreshPending = false;
+                        if (infoPresentationRefreshPending || (retryDue && retryInfo)) {
+                            // Read the latest requested mode, including route-end/View
+                            // resets. Never retain a failed old mode in the retry timer.
+                            infoPhase = desiredInfoPhase;
+                            infoPresentationRefreshPending = false;
+                        }
+                        if (retryDue) retryAt = 0L;
                     }
-                } else retryAt = 0L;
+
+                    if (infoPhase >= 0) retryInfo = !driveInfoPresentation(infoPhase);
+                    if (refreshViewport) retryViewport = !driveRendererViewport();
+                    if (drivePresentation) retryPresentation = driveCachedPresentation();
+                    // Apply View/OK/readiness changes before an already-due text step.
+                    textWait = drivePositionScroll();
+                    if (retryPresentation || retryViewport || retryInfo) {
+                        if (retryAt == 0L) retryAt = System.currentTimeMillis() + PRESENTATION_RETRY_MS;
+                        // A failed replay can notify its own readiness callback. Coalesce
+                        // only that replay request; preserve View/OK and viewport events.
+                        synchronized (presentationLock) {
+                            if (retryPresentation) presentationDrivePending = false;
+                            presentationWake =
+                                    presentationDrivePending
+                                            || infoPresentationRefreshPending
+                                            || rendererViewportRefreshPending;
+                        }
+                    } else retryAt = 0L;
+                }
+            } catch (Throwable t) {
+                if (t instanceof OutOfMemoryError) throw (OutOfMemoryError) t;
+                Log.w(TAG, "presentation worker failed; retrying", t);
+                if (infoPhase >= 0) retryInfo = true;
+                if (refreshViewport) retryViewport = true;
+                retryPresentation = true;
+                textWait = -1L;
+                retryAt = System.currentTimeMillis() + PRESENTATION_RETRY_MS;
+                synchronized (presentationLock) {
+                    presentationDrivePending = false;
+                    presentationWake = infoPresentationRefreshPending || rendererViewportRefreshPending;
+                }
             }
         }
     }
@@ -1147,7 +1161,7 @@ public class RouteGuidance implements CarplayBus.Listener {
             }
         }
         if (d.has("eta_seconds")) {
-            int v = d.num("eta_seconds", -1);
+            long v = d.num64("eta_seconds", -1L);
             if (v != state.etaSeconds) {
                 state.etaSeconds = v;
                 state.markDirty(State.DIRTY_ETA);

@@ -568,6 +568,7 @@ public class BAPBridge {
                     }
                 }
                 nativeStopWasRouteAbsent = true;
+                nativeAbortIssued = false;
                 logNativeStopEdge(3, "Pre-gate: DONE — native RG already inactive", false);
                 return true;
             }
@@ -576,6 +577,7 @@ public class BAPBridge {
             org.dsi.ifc.navigation.Route route = rm.getRoute();
             if (route == null) {
                 nativeStopWasRouteAbsent = true;
+                nativeAbortIssued = false;
                 logNativeStopEdge(3, "Pre-gate: DONE — native route already absent", false);
                 return true;
             }
@@ -743,6 +745,7 @@ public class BAPBridge {
             lastFirstRouteGeneration = -1L;
             resetActionBlinkState();
             clearDistanceToManeuverCache();
+            clearRendererPrimed();
             /* Action blink thread starts/stops with approach zone enter/exit
              * (see update() near approachChanged) — not on session start.
              * Outside approach zone the thread does nothing useful, and its
@@ -879,11 +882,12 @@ public class BAPBridge {
         forceClusterRouteInfoState(false);
         forceGfxAvailable(false);
         bapSessionStarted = false;
-        rendererPrimed = false;
+        clearRendererPrimed();
         crConsecutiveSendFailures = 0;
         /* Release FctIDs 19/20 only after our cleanup transaction has completed,
          * so stock cannot overwrite route text in the middle of rollback. */
         com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(false);
+        if (!takeoverEngaged) com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
         Log.w(TAG, "onStart rollback complete");
     }
 
@@ -1018,12 +1022,18 @@ public class BAPBridge {
                 rendererClient.dispose();
                 rendererClient = null;
             }
-            rendererPrimed = false;
+            clearRendererPrimed();
             /* REPLACE: keep the native RG gate SHUT for the whole connected session.
              * This path also runs when navigation ends within a session, so without
              * this guard the gate would reopen mid-session and stock nav RG could reappear on
              * the cluster.  disengageTakeover() (on real disconnect) is the only reopen. */
-            if (!takeoverEngaged) com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
+            if (!takeoverEngaged) {
+                nativeStopAttempted = false;
+                nativeStopWasRouteAbsent = false;
+                nativeAbortIssued = false;
+                nativeStopLogState = -1;
+                com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(false);
+            }
 
             /* The cluster RG-state override is always dropped above: forceClusterRouteInfoState
              * restores the value the DSI last reported, so a native route that really is
@@ -1264,8 +1274,29 @@ public class BAPBridge {
                         if (bargraph < 0) bargraph = 0;
                         if (bargraph > 100) bargraph = 100;
                         if (bargraph < BARGRAPH_BLINK_PERCENT) {
-                            /* Blink zone: the 600 ms worker sends FctID 18 and
-                             * maneuver_render together from one state snapshot. */
+                            /* Blink zone: emit synchronously when FctID 23 opened sync(1) or no
+                             * distance is cached yet so {23, 18, 49} closes immediately without
+                             * shifting actionBlinkFull; subsequent 600 ms pulses come from the
+                             * worker from one state snapshot. */
+                            synchronized (this) {
+                                boolean haveCached;
+                                int cachedBar;
+                                int cachedState;
+                                synchronized (distanceToManeuverLock) {
+                                    haveCached = hasLastDistM;
+                                    cachedBar = lastBar;
+                                    cachedState = lastProgressState;
+                                }
+                                if (descriptorSent || !haveCached) {
+                                    if (haveCached
+                                            && (cachedState == RendererServer.PROGRESS_BLINK_HIGH
+                                                    || cachedState == RendererServer.PROGRESS_BLINK_LOW)) {
+                                        sendDistanceToManeuverRaw(distM, true, cachedBar, cachedState);
+                                    } else {
+                                        sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
+                                    }
+                                }
+                            }
                         } else {
                             sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
                         }
@@ -1408,8 +1439,9 @@ public class BAPBridge {
             // later progress/lane command succeeded. Replay one shared snapshot.
             return rendererSendFailureSerial == failureSerial;
 
-        } catch (Exception e) {
-            Log.e(TAG, "update error", e);
+        } catch (Throwable t) {
+            if (t instanceof OutOfMemoryError) throw (OutOfMemoryError) t;
+            Log.e(TAG, "update error", t);
             return false;
         }
     }
@@ -2050,6 +2082,12 @@ public class BAPBridge {
 
     private volatile boolean customRendererStarted = false;
     private boolean rendererPrimed = false;
+    private int primedConnectionGen = -1;
+
+    private synchronized void clearRendererPrimed() {
+        rendererPrimed = false;
+        primedConnectionGen = -1;
+    }
 
     /* Last maneuver state sent to renderer — only send CMD_MANEUVER when these change.
      * lastCrVer tracks the slot version so a new maneuver with identical type/angle
@@ -2102,16 +2140,20 @@ public class BAPBridge {
             if (customRendererStarted && !rendererClient.isFrameReady()) {
                 forceGfxAvailable(false);
                 customRendererStarted = false;
-                rendererPrimed = false;
+                clearRendererPrimed();
                 notifyPresentationStateChanged("renderer-presentation-lost");
             }
             if (customRendererStarted) return true;
-            if (!rendererClient.isReady()) return false;
+            if (!rendererClient.isReady()) {
+                clearRendererPrimed();
+                return false;
+            }
             if (!refreshRendererViewport()) return false;
 
+            int connectionGen = rendererClient.getConnectionGeneration();
             /* Paint a deterministic frame, but do not expose displayable 98 until the peer
              * acknowledges eglSwapBuffers with FRAME_READY. */
-            if (!rendererPrimed) {
+            if (!rendererPrimed || connectionGen != primedConnectionGen) {
                 lastCrLaneGuidance = null;
                 lastCrIcon = -1;
                 lastCrDirection = -99;
@@ -2122,6 +2164,7 @@ public class BAPBridge {
                 boolean sent = rendererClient.sendManeuver(RendererMapper.ICON_APPROACH, 0, 0, 0, null, 0, 0, 1);
                 noteRendererSendResult(sent);
                 rendererPrimed = sent;
+                primedConnectionGen = sent ? connectionGen : -1;
                 if (!sent) return false;
             }
             if (!rendererClient.isFrameReady()) return false;
@@ -2177,8 +2220,9 @@ public class BAPBridge {
         } catch (Throwable t) {
             /* ignore */
         }
+        forceGfxAvailable(false);
         customRendererStarted = false;
-        rendererPrimed = false;
+        clearRendererPrimed();
         crConsecutiveSendFailures = 0;
         notifyPresentationStateChanged("renderer-send-failures");
     }
@@ -2192,7 +2236,7 @@ public class BAPBridge {
             if (rendererClient != null && !preserveSurface) rendererClient.sendClear();
             forceGfxAvailable(false);
             customRendererStarted = false;
-            rendererPrimed = false;
+            clearRendererPrimed();
             Log.i(TAG, "CR: stopped (preserveSurface=" + preserveSurface + ")");
         } catch (Throwable t) {
             Log.w(TAG, "CR stop failed: " + t.getClass().getName() + ": " + t.getMessage());

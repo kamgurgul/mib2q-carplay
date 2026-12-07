@@ -106,6 +106,8 @@ public class RendererServer {
     private volatile StateListener stateListener;
     private long lastBindFailureLogMs;
     private int suppressedBindFailures;
+    private long lastAcceptFailureLogMs;
+    private int suppressedAcceptFailures;
     private int connectionGeneration;
     private boolean haveVisibleArea;
     private int visibleX, visibleY, visibleW, visibleH;
@@ -198,6 +200,19 @@ public class RendererServer {
         }
     }
 
+    private void logAcceptFailure(IOException e) {
+        long now = System.currentTimeMillis();
+        if (lastAcceptFailureLogMs == 0 || now - lastAcceptFailureLogMs >= 10000L) {
+            String suffix =
+                    suppressedAcceptFailures > 0 ? " (" + suppressedAcceptFailures + " repeats suppressed)" : "";
+            Log.w(TAG, "accept failed: " + e.getMessage() + suffix);
+            lastAcceptFailureLogMs = now;
+            suppressedAcceptFailures = 0;
+        } else {
+            suppressedAcceptFailures++;
+        }
+    }
+
     /**
      * Accept loop running on a dedicated thread. Each accept replaces any current socket, so renderer respawn -> new
      * accept -> we automatically pick up the new connection.
@@ -270,10 +285,16 @@ public class RendererServer {
                     }
                 }
             } catch (IOException e) {
-                if (running) {}
                 /* If the listen socket was closed (dispose()), exit. */
                 synchronized (lock) {
-                    if (server == null || server.isClosed()) break;
+                    if (!isCurrentRun(lifecycle) || server == null || server != ss || server.isClosed()) break;
+                }
+                logAcceptFailure(e);
+                try {
+                    Thread.sleep(200L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
         }
@@ -510,6 +531,13 @@ public class RendererServer {
     public boolean isConnected() {
         synchronized (lock) {
             return sock != null && !sock.isClosed() && out != null;
+        }
+    }
+
+    /** Monotonic counter incremented on every accepted or closed renderer connection. */
+    public int getConnectionGeneration() {
+        synchronized (lock) {
+            return connectionGeneration;
         }
     }
 

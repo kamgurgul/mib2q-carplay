@@ -36,15 +36,19 @@ public final class AaLaneFeed {
         /** canonical text ("" = no lanes), equal content <=> equal key */
         public final String key;
 
-        Lanes(int[][] shape, boolean[][] hl, String key) {
+        /** SQ5L1 sequence token ("" for NONE). */
+        public final String seq;
+
+        Lanes(int[][] shape, boolean[][] hl, String key, String seq) {
             this.count = shape.length;
             this.shape = shape;
             this.hl = hl;
             this.key = key;
+            this.seq = seq == null ? "" : seq;
         }
     }
 
-    public static final Lanes NONE = new Lanes(new int[0][], new boolean[0][], "");
+    public static final Lanes NONE = new Lanes(new int[0][], new boolean[0][], "", "");
 
     private AaLaneFeed() {}
 
@@ -90,7 +94,7 @@ public final class AaLaneFeed {
                     hl[i][j] = h == '1';
                 }
             }
-            return new Lanes(shape, hl, n + ":" + body);
+            return new Lanes(shape, hl, n + ":" + body, seq);
         } catch (Throwable t) {
             return null;
         }
