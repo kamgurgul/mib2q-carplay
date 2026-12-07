@@ -130,20 +130,27 @@ static int is_native(int pid, int tid, unsigned long long start) {
     return 0;
 }
 
-/* Whole lines only: a line cut short by a failed write does not parse and is skipped. */
+/* Whole lines only: a line cut short by a failed write does not parse and is skipped.
+ * Returns 0 on load, 1 if the state file does not exist (ENOENT), -1 on error/OOM. */
 static int load_state(const char *path) {
     char line[128];
     FILE *f = fopen(path, "r");
-    if (f == NULL) return -1;
+    if (f == NULL) return errno == ENOENT ? 1 : -1;
     while (fgets(line, sizeof line, f) != NULL) {
         int pid, tid, from, to;
         unsigned long long start;
         size_t len = strlen(line);
         if (len == 0 || line[len - 1] != '\n') continue;
         if (sscanf(line, "P %d %llu %d %d", &pid, &start, &from, &to) == 4) {
-            if (add_proc(pid, start, from, to) != 0) break;
+            if (add_proc(pid, start, from, to) != 0) {
+                fclose(f);
+                return -1;
+            }
         } else if (sscanf(line, "N %d %d %llu", &pid, &tid, &start) == 3) {
-            if (add_native(pid, tid, start) != 0) break;
+            if (add_native(pid, tid, start) != 0) {
+                fclose(f);
+                return -1;
+            }
         }
     }
     fclose(f);
@@ -163,9 +170,28 @@ static int proc_start(int fd, unsigned long long *start, int *parent) {
 static int nprocs_loaded;
 
 static int boosted_pid(int pid) {
-    int i;
+    int i, pfd, found = 0;
+    char path[64];
+    unsigned long long pstart;
+
+    if (pid <= 1) return 0;
+    for (i = 0; i < nprocs_loaded; i++) {
+        if (procs[i].pid == pid) {
+            found = 1;
+            break;
+        }
+    }
+    if (!found) return 0;
+
+    snprintf(path, sizeof path, "/proc/%d/as", pid);
+    pfd = open(path, O_RDONLY);
+    if (pfd < 0) return 0;
+    found = (proc_start(pfd, &pstart, NULL) == 0);
+    close(pfd);
+    if (!found) return 0;
+
     for (i = 0; i < nprocs_loaded; i++)
-        if (procs[i].pid == pid) return 1;
+        if (procs[i].pid == pid && procs[i].start == pstart) return 1;
     return 0;
 }
 
@@ -234,7 +260,10 @@ static int boost(int from, int to, const char *state_path, char **names, int cou
     struct dirent *de;
     int sfd;
 
-    load_state(state_path);
+    if (load_state(state_path) < 0) {
+        fprintf(stderr, "nav_boost: cannot load %s\n", state_path);
+        return 1;
+    }
     nprocs_loaded = nprocs;
     sfd = open(state_path, O_WRONLY | O_APPEND | O_CREAT, 0644);
     if (sfd < 0) {
@@ -297,11 +326,16 @@ static int boost(int from, int to, const char *state_path, char **names, int cou
 }
 
 static int restore(const char *state_path) {
-    int restored = 0, i;
+    int restored = 0, i, rc;
 
-    if (load_state(state_path) != 0) {
+    rc = load_state(state_path);
+    if (rc > 0) {
         printf("0 0\n");                /* nothing was boosted */
         return 0;
+    }
+    if (rc < 0) {
+        fprintf(stderr, "nav_boost: cannot load %s\n", state_path);
+        return 1;
     }
     for (i = 0; i < nprocs; i++) {
         char path[64];

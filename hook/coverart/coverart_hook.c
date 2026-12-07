@@ -467,7 +467,11 @@ static int save_artwork(const uint8_t* data, size_t len, uint32_t generation) {
 
     /* CRC check for deduplication */
     uint32_t crc = crc32_bytes(data, len);
-    if (crc == g_coverart.last_crc) { return 1; /* Same image, already saved */ }
+    uint32_t prev_crc;
+    pthread_mutex_lock(&worker_mutex);
+    prev_crc = g_coverart.last_crc;
+    pthread_mutex_unlock(&worker_mutex);
+    if (crc == prev_crc) { return 1; /* Same image, already saved */ }
 
     /* Dump raw JPEG if enabled */
     dump_raw_jpeg(data, len, g_coverart.images_found + 1);
@@ -602,6 +606,7 @@ static pthread_cond_t runtime_cond = PTHREAD_COND_INITIALIZER;
 static int runtime_initialized = 0;      /* guarded by runtime_mutex */
 static int runtime_shutting_down = 0;    /* guarded by runtime_mutex */
 static int runtime_callbacks = 0;        /* guarded by runtime_mutex */
+static volatile int runtime_owner_pid = 0;
 
 static void coverart_deadline_after_ms(struct timespec* deadline, long ms) {
     clock_gettime(CLOCK_REALTIME, deadline);
@@ -825,6 +830,7 @@ static void coverart_reset_recv_stream(void) {
     ++recv_generation;
     pthread_mutex_lock(&worker_mutex);
     worker_generation = recv_generation;
+    g_coverart.last_crc = 0;
     free(pending_data);
     pending_data = NULL;
     pending_len = 0;
@@ -847,6 +853,7 @@ static void coverart_runtime_init_once(void) {
     coverart_resolve_syms();
 
     pthread_mutex_lock(&runtime_mutex);
+    runtime_owner_pid = (int)getpid();
     runtime_shutting_down = 0;
     runtime_initialized = 1;
     pthread_mutex_unlock(&runtime_mutex);
@@ -877,6 +884,10 @@ static void coverart_runtime_shutdown(void) {
     int worker_quiesced = 1;
     int wait_rc = 0;
     struct timespec deadline;
+
+    /* Fork children inherit mutexes/state without the parent's worker thread;
+     * skip teardown before locking runtime_mutex. */
+    if (runtime_owner_pid != 0 && runtime_owner_pid != (int)getpid()) return;
 
     /* The taps stay declared in the module def for the life of the process;
      * runtime_shutting_down below is what actually stops them.  It always was:

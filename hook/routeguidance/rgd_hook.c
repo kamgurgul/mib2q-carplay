@@ -469,7 +469,13 @@ static void rgd_drop_passed_lane_events(uint16_t active) {
 
 static void rgd_update_session_active(void) {
     hook_context_t* ctx = hook_framework_get_context();
-    if (ctx) { ctx->session_active = (g_rgd.active || g_rgd.got_520x); }
+    if (ctx) {
+        bool got_520x;
+        pthread_mutex_lock(&g_rgd_start_lock);
+        got_520x = g_rgd.got_520x;
+        pthread_mutex_unlock(&g_rgd_start_lock);
+        ctx->session_active = (g_rgd.active || got_520x);
+    }
 }
 
 /* Message filter */
@@ -997,13 +1003,16 @@ void rgd_clear_state(const char* reason) {
 }
 
 hook_result_t rgd_request_updates(void) {
-    uint64_t now = now_monotonic_ms();
+    uint64_t now;
     uint64_t retry_ms;
     unsigned int attempt;
+    uint16_t comp_id;
 
-    /* Serialize the transport callback and 1 Hz heartbeat.  Claim the retry
-     * timestamp before injection so both threads cannot emit the same 0x5200. */
+    /* Serialize the transport callback and 1 Hz heartbeat.  Sample the clock
+     * and claim the retry timestamp under the lock so concurrent callers never
+     * underflow now - last_5200_ms or emit duplicate 0x5200 frames. */
     pthread_mutex_lock(&g_rgd_start_lock);
+    now = now_monotonic_ms();
     if (!g_rgd.component_valid || !hook_is_ready()) {
         pthread_mutex_unlock(&g_rgd_start_lock);
         return HOOK_ERR_INIT;
@@ -1014,12 +1023,13 @@ hook_result_t rgd_request_updates(void) {
     }
     retry_ms =
         (g_rgd.start_5200_attempts < RGD_START_FAST_ATTEMPTS) ? RGD_START_FAST_RETRY_MS : RGD_START_SLOW_RETRY_MS;
-    if (g_rgd.last_5200_ms != 0 && now - g_rgd.last_5200_ms < retry_ms) {
+    if (g_rgd.last_5200_ms != 0 && (now <= g_rgd.last_5200_ms || now - g_rgd.last_5200_ms < retry_ms)) {
         pthread_mutex_unlock(&g_rgd_start_lock);
         return HOOK_OK;
     }
     g_rgd.last_5200_ms = now;
     attempt = ++g_rgd.start_5200_attempts;
+    comp_id = g_rgd.component_id;
     pthread_mutex_unlock(&g_rgd_start_lock);
 
     /*
@@ -1033,7 +1043,7 @@ hook_result_t rgd_request_updates(void) {
     size_t off = 0;
     size_t n = 0;
 
-    n = iap2_build_tlv_u16(tlv + off, sizeof(tlv) - off, RGD_START_TLV_COMPONENT_ID, g_rgd.component_id);
+    n = iap2_build_tlv_u16(tlv + off, sizeof(tlv) - off, RGD_START_TLV_COMPONENT_ID, comp_id);
     if (n == 0) return HOOK_ERR_PARAM;
     off += n;
 
@@ -1057,7 +1067,7 @@ hook_result_t rgd_request_updates(void) {
         g_rgd.active = true;
         rgd_update_session_active();
         LOG_INFO(LOG_MODULE, "Sent 0x5200 attempt=%u (component=0x%04X, opts=source_name+source_supports_rg+exit_info)",
-                 attempt, g_rgd.component_id);
+                 attempt, comp_id);
     } else {
         /* A transport failure was not a real attempt.  Make the next heartbeat
          * retry immediately instead of waiting for the backoff interval. */
@@ -1073,7 +1083,11 @@ hook_result_t rgd_stop_updates(void) {
     if (g_rgd.sent_5203 || !g_rgd.active) return HOOK_OK;
 
     uint8_t tlv[6];
-    iap2_build_tlv_u16(tlv, sizeof(tlv), RGD_START_TLV_COMPONENT_ID, g_rgd.component_id);
+    uint16_t comp_id;
+    pthread_mutex_lock(&g_rgd_start_lock);
+    comp_id = g_rgd.component_id;
+    pthread_mutex_unlock(&g_rgd_start_lock);
+    iap2_build_tlv_u16(tlv, sizeof(tlv), RGD_START_TLV_COMPONENT_ID, comp_id);
 
     hook_result_t res = hook_inject_message(IAP2_MSG_ROUTE_GUIDANCE_STOP, tlv, 6);
     if (res == HOOK_OK) {
@@ -1207,8 +1221,9 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
             }
 
             if (upd.route_state == 0) {
-                if (hard_clear) {
-                    LOG_INFO(LOG_MODULE, "Route hard clear: source_supports_rg=0");
+                if (hard_clear || source_changed) {
+                    LOG_INFO(LOG_MODULE, "Route hard clear: %s",
+                             hard_clear ? "source_supports_rg=0" : "source_changed");
                     rgd_update_cache_reset();
                     rgd_maneuver_map_reset();
                     rgd_cancel_pending_zero_locked("hard clear", 0);
@@ -1358,23 +1373,26 @@ static size_t rgd_identify_patcher(hook_context_t* ctx, uint8_t* buf, size_t len
     size_t existing_off = iap2_find_tlv_offset(buf + 6, len - 6, IDENT_TLV_ROUTE_GUIDANCE_COMPONENT, &existing_len);
     bool existing_found = (existing_len > 0);
 
+    uint16_t comp_id;
     if (existing_found) {
         existing_off += 6;
-        uint16_t comp_id = rgd_extract_component_id(buf + existing_off, existing_len);
-        if (comp_id != 0) {
-            g_rgd.component_id = comp_id;
-            LOG_INFO(LOG_MODULE, "Found existing 0x001E component=0x%04X", comp_id);
-        }
+        uint16_t extracted = rgd_extract_component_id(buf + existing_off, existing_len);
+        pthread_mutex_lock(&g_rgd_start_lock);
+        if (extracted != 0) g_rgd.component_id = extracted;
+        comp_id = g_rgd.component_id;
+        g_rgd.component_valid = true;
+        pthread_mutex_unlock(&g_rgd_start_lock);
+        if (extracted != 0) { LOG_INFO(LOG_MODULE, "Found existing 0x001E component=0x%04X", comp_id); }
     } else {
-        LOG_INFO(LOG_MODULE, "Appending 0x001E component=0x%04X", g_rgd.component_id);
+        pthread_mutex_lock(&g_rgd_start_lock);
+        comp_id = g_rgd.component_id;
+        g_rgd.component_valid = true;
+        pthread_mutex_unlock(&g_rgd_start_lock);
+        LOG_INFO(LOG_MODULE, "Appending 0x001E component=0x%04X", comp_id);
     }
 
-    pthread_mutex_lock(&g_rgd_start_lock);
-    g_rgd.component_valid = true;
-    pthread_mutex_unlock(&g_rgd_start_lock);
-
     uint8_t new_tlv[256];
-    size_t new_tlv_len = rgd_build_component_tlv(new_tlv, sizeof(new_tlv), g_rgd.component_id);
+    size_t new_tlv_len = rgd_build_component_tlv(new_tlv, sizeof(new_tlv), comp_id);
     if (new_tlv_len == 0) return len;
 
     size_t new_len = existing_found ? (len - existing_len + new_tlv_len) : (len + new_tlv_len);
@@ -1406,7 +1424,7 @@ static size_t rgd_identify_patcher(hook_context_t* ctx, uint8_t* buf, size_t len
     write_be16(buf + 2, (uint16_t)new_len);
     if (ctx && ctx->_priv) { *(unsigned int*)((char*)ctx->_priv + 4) = (unsigned int)new_len; }
 
-    ctx->rgd_component_id = g_rgd.component_id;
+    ctx->rgd_component_id = comp_id;
     ctx->rgd_component_valid = true;
     ctx->identify_patched = true;
 
@@ -1451,9 +1469,17 @@ static void rgd_state_handler(hook_context_t* ctx, int event, void* event_data) 
              * impossible. Preserve it; the heartbeat will request/retry as soon
              * as auth + injection context make hook_is_ready() true. */
         if (!g_rgd.active) {
+            uint16_t comp_id;
+            bool comp_valid;
+            pthread_mutex_lock(&g_rgd_start_lock);
+            comp_id = g_rgd.component_id;
+            comp_valid = g_rgd.component_valid;
+            pthread_mutex_unlock(&g_rgd_start_lock);
+            (void)comp_id;
+            (void)comp_valid;
             LOG_INFO(LOG_MODULE,
                      "Identify ended before RGI became active; retaining component=0x%04X valid=%d ctx_valid=%d",
-                     g_rgd.component_id, g_rgd.component_valid ? 1 : 0, (ctx && ctx->rgd_component_valid) ? 1 : 0);
+                     comp_id, comp_valid ? 1 : 0, (ctx && ctx->rgd_component_valid) ? 1 : 0);
         }
         break;
     }

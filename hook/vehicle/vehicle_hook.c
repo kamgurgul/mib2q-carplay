@@ -244,25 +244,43 @@ static bool status_changed(const veh_cmd_t* a, const veh_cmd_t* b) {
     return (a->valid & VEH_VALID_WARNING) && a->range_warning != b->range_warning;
 }
 
+typedef struct {
+    bool sent_any;
+    veh_cmd_t sent_state;
+    uint64_t last_ms;
+    uint64_t claimed_ms;
+} veh_status_snap_t;
+
 /* Under veh_lock: the VehicleStatusUpdate due now, if any. */
-static size_t status_due_locked(uint64_t now, uint8_t* out, size_t out_max) {
+static size_t status_due_locked(uint64_t now, uint8_t* out, size_t out_max, veh_status_snap_t* prev) {
     size_t n;
     if (!veh_want || !veh_have_state) return 0;
     if (veh_sent_any && !status_changed(&veh_now_state, &veh_sent_state)) return 0;
-    if (veh_sent_any && now - veh_status_last_ms < STATUS_MIN_INTERVAL_MS) return 0;
+    if (veh_sent_any && (now <= veh_status_last_ms || now - veh_status_last_ms < STATUS_MIN_INTERVAL_MS)) return 0;
     n = veh_build_status_update(out, out_max, veh_want, &veh_now_state);
     if (!n) return 0;
+    prev->sent_any = veh_sent_any;
+    prev->sent_state = veh_sent_state;
+    prev->last_ms = veh_status_last_ms;
+    prev->claimed_ms = now;
     veh_sent_state = veh_now_state;
     veh_sent_any = true;
     veh_status_last_ms = now;
     return n;
 }
 
-static void send_status(const uint8_t* p, size_t n) {
+static void send_status(const uint8_t* p, size_t n, const veh_status_snap_t* prev) {
     char hex[3 * 32 + 1];
     size_t i;
     if (!n) return;
     if (hook_inject_message(MSG_VEHICLE_STATUS_UPDATE, p, n) != HOOK_OK) {
+        pthread_mutex_lock(&veh_lock);
+        if (veh_sent_any && veh_status_last_ms == prev->claimed_ms) {
+            veh_sent_any = prev->sent_any;
+            veh_sent_state = prev->sent_state;
+            veh_status_last_ms = prev->last_ms;
+        }
+        pthread_mutex_unlock(&veh_lock);
         LOG_WARN(LOG_MODULE, "VehicleStatusUpdate not queued");
         return;
     }
@@ -310,6 +328,7 @@ static void send_pascd(const char* s, size_t n) {
 
 static void veh_on_cmd(uint16_t type, uint8_t flags, const uint8_t* p, uint32_t len, void* ctx) {
     veh_cmd_t c;
+    veh_status_snap_t prev;
     uint8_t status[32];
     char sentence[200];
     size_t sn, pn;
@@ -318,14 +337,15 @@ static void veh_on_cmd(uint16_t type, uint8_t flags, const uint8_t* p, uint32_t 
     (void)flags;
     (void)ctx;
     if (!veh_parse_cmd(p, len, &c)) return;
-    now = veh_now_ms();
+    memset(&prev, 0, sizeof(prev));
     pthread_mutex_lock(&veh_lock);
+    now = veh_now_ms();
     veh_now_state = c;
     veh_have_state = true;
-    sn = status_due_locked(now, status, sizeof(status));
+    sn = status_due_locked(now, status, sizeof(status), &prev);
     pn = pascd_feed_locked(now, &c, sentence, sizeof(sentence));
     pthread_mutex_unlock(&veh_lock);
-    send_status(status, sn);
+    send_status(status, sn, &prev);
     send_pascd(sentence, pn);
 }
 
@@ -350,8 +370,10 @@ static bool payload_has_foreign_pascd(const uint8_t* payload, size_t len) {
 }
 
 static bool veh_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
+    veh_status_snap_t prev;
     uint8_t status[32];
     size_t sn = 0;
+    memset(&prev, 0, sizeof(prev));
     if (ctx->direction == MSG_DIR_INCOMING) {
         pthread_mutex_lock(&veh_lock);
         switch (f->msgid) {
@@ -360,7 +382,7 @@ static bool veh_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
             veh_sent_any = false;
             LOG_WARN(LOG_MODULE, "phone started VehicleStatus updates: range=%d temp=%d warning=%d",
                      !!(veh_want & VEH_WANT_RANGE), !!(veh_want & VEH_WANT_TEMP), !!(veh_want & VEH_WANT_WARNING));
-            sn = status_due_locked(veh_now_ms(), status, sizeof(status));
+            sn = status_due_locked(veh_now_ms(), status, sizeof(status), &prev);
             break;
         case MSG_STOP_VEHICLE_STATUS:
             veh_want = 0;
@@ -380,7 +402,7 @@ static bool veh_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
         default: break;
         }
         pthread_mutex_unlock(&veh_lock);
-        send_status(status, sn);
+        send_status(status, sn, &prev);
     } else if (f->msgid == IAP2_MSG_LOCATION_INFO) {
         pthread_mutex_lock(&veh_lock);
         if (!veh_stock_pascd && payload_has_foreign_pascd(f->payload, f->payload_len)) {
@@ -462,12 +484,13 @@ static void veh_on_state(hook_context_t* ctx, int event, void* data) {
         /* Wireless: the daemon restarted the iAP2 session without a new Identify; the phone
          * gets the current status again (luka-dev MHI2Q-2026-12-06). */
         uint8_t status[32];
+        veh_status_snap_t prev;
         size_t size;
         pthread_mutex_lock(&veh_lock);
         veh_sent_any = false;
-        size = status_due_locked(veh_now_ms(), status, sizeof(status));
+        size = status_due_locked(veh_now_ms(), status, sizeof(status), &prev);
         pthread_mutex_unlock(&veh_lock);
-        send_status(status, size);
+        send_status(status, size, &prev);
         return;
     }
     if (event != HOOK_EVENT_IDENTIFY_START && event != HOOK_EVENT_DISCONNECT) return;

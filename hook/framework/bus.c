@@ -69,6 +69,8 @@ typedef struct {
     bus_policy_t policy;
     frame_t last;          /* cached sticky frame (payload heap) */
     bool has_last;
+    uint32_t last_sent_seq; /* newest sticky source seq written on current link */
+    bool has_sent_seq;
     bus_handler_t handler;
     void* handler_ctx;
 } type_slot_t;
@@ -204,6 +206,50 @@ static bool q_dequeue_nolock(frame_t* out) {
     return true;
 }
 
+static void clear_sent_seq_nolock(void) {
+    for (int i = 0; i < MAX_TYPES; i++) {
+        g_types[i].has_sent_seq = false;
+        g_types[i].last_sent_seq = 0;
+    }
+}
+
+/* Drop queued sticky frames already superseded by g_types[t].last. */
+static void q_drop_stale_sticky_nolock(void) {
+    int count = g_ring_count;
+    for (int i = 0; i < count; i++) {
+        frame_t f;
+        q_dequeue_nolock(&f);
+        type_slot_t* s = slot_for(f.type);
+        if (s && s->has_last && ((f.flags & BUS_FLAG_STICKY) || s->sticky) && (int32_t)(f.seq - s->last.seq) <= 0) {
+            frame_dispose(&f);
+        } else {
+            g_ring[g_ring_tail] = f;
+            g_ring_tail = (g_ring_tail + 1) % SEND_QUEUE_CAPACITY;
+            g_ring_count++;
+        }
+    }
+}
+
+/* Interruptible wait on g_cond (CLOCK_REALTIME, matching PTHREAD_COND_INITIALIZER)
+ * so shutdown wakes connector/timer promptly without calling usleep(>= 1 s). */
+static void bus_wait_ms(int ms) {
+    struct timespec deadline;
+    if (ms <= 0) return;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += ms / 1000;
+    deadline.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&g_lock);
+    while (!g_shutdown) {
+        int rc = pthread_cond_timedwait(&g_cond, &g_lock, &deadline);
+        if (rc == ETIMEDOUT || (rc != 0 && rc != EINTR)) break;
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 /* ============================================================
  * IO: write full frame to fd, big-endian header
  * ============================================================ */
@@ -232,11 +278,15 @@ static void disconnect_current_nolock(int fd, uint32_t gen) {
     /* close alone need not wake a recv already blocked in another thread. */
     shutdown(fd, SHUT_RDWR);
     g_client_fd = -1;
+    clear_sent_seq_nolock();
     pthread_cond_broadcast(&g_cond);
 }
 
-static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
+/* Caller holds g_sock_write.  Acquires g_lock briefly inside g_sock_write. */
+static int send_frame_locked(int fd, uint32_t gen, bool published, const frame_t* f) {
     uint8_t hdr[BUS_HEADER_SIZE];
+    type_slot_t* s = NULL;
+    bool is_sticky = false;
     write_be32(hdr + 0, BUS_MAGIC);
     write_be32(hdr + 4, f->seq);
     write_be16(hdr + 8, f->type);
@@ -244,17 +294,21 @@ static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
     hdr[11] = 0;
     write_be32(hdr + 12, f->len);
 
-    /* Atomic on-wire: header and payload together, no interleaving. */
-    pthread_mutex_lock(&g_sock_write);
     if (published) {
+        bool stale_sticky = false;
         pthread_mutex_lock(&g_lock);
         bool current = !g_shutdown && g_client_fd == fd && g_client_gen == gen;
+        if (current && !(f->flags & BUS_FLAG_REPLAY)) {
+            s = slot_for(f->type);
+            is_sticky = s && ((f->flags & BUS_FLAG_STICKY) || s->sticky);
+            if (is_sticky && s->has_sent_seq && (int32_t)(f->seq - s->last_sent_seq) <= 0) stale_sticky = true;
+        }
         pthread_mutex_unlock(&g_lock);
         if (!current) {
-            pthread_mutex_unlock(&g_sock_write);
             errno = ENOTCONN;
             return -1;
         }
+        if (stale_sticky) return 0;
     }
     int rc = 0;
     if (write_all(fd, hdr, sizeof(hdr)) != 0) {
@@ -268,7 +322,15 @@ static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
             rc = -1;
         }
     }
-    if (rc != 0 && published) {
+    if (rc == 0 && published && is_sticky) {
+        pthread_mutex_lock(&g_lock);
+        if (g_client_fd == fd && g_client_gen == gen &&
+            (!s->has_sent_seq || (int32_t)(f->seq - s->last_sent_seq) > 0)) {
+            s->last_sent_seq = f->seq;
+            s->has_sent_seq = true;
+        }
+        pthread_mutex_unlock(&g_lock);
+    } else if (rc != 0 && published) {
         /* Retire before another writer can append bytes to a partial frame. */
         int saved_errno = errno;
         pthread_mutex_lock(&g_lock);
@@ -276,6 +338,13 @@ static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
         pthread_mutex_unlock(&g_lock);
         errno = saved_errno;
     }
+    return rc;
+}
+
+static int send_frame(int fd, uint32_t gen, bool published, const frame_t* f) {
+    /* Atomic on-wire: header and payload together, no interleaving. */
+    pthread_mutex_lock(&g_sock_write);
+    int rc = send_frame_locked(fd, gen, published, f);
     pthread_mutex_unlock(&g_sock_write);
     return rc;
 }
@@ -374,7 +443,8 @@ hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t* payload, uin
     my_seq = g_tx_seq++;
     f.seq = my_seq;
 
-    if ((flags & BUS_FLAG_STICKY) || s->sticky) {
+    bool is_sticky = (flags & BUS_FLAG_STICKY) || s->sticky;
+    if (is_sticky) {
         frame_t cached;
         if (frame_dup(&cached, &f) != HOOK_OK) {
             /* Keep the previous valid cache intact; never publish a cache
@@ -391,8 +461,9 @@ hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t* payload, uin
 
     hook_result_t enq = q_enqueue_nolock(&f);
     if (enq == HOOK_OK) {
-        pthread_cond_signal(&g_cond);
-    } else {
+        /* Broadcast so timer/connector timedwait on g_cond cannot swallow writer's wakeup. */
+        pthread_cond_broadcast(&g_cond);
+    } else if (!is_sticky) {
         if (g_tx_seq == my_seq + 1) g_tx_seq--;
     }
     pthread_mutex_unlock(&g_lock);
@@ -410,46 +481,84 @@ hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t* payload, uin
  * without holding it - so concurrent bus_send() from iAP2 or OMX
  * callbacks is not blocked by slow network I/O here.
  * ============================================================ */
+typedef struct {
+    frame_t frame;
+    uint16_t type;
+    uint32_t src_seq;
+} snap_item_t;
+
 static int send_sync_snapshot(int fd, uint32_t gen, bool published) {
     frame_t begin = {EVT_SYNC_BEGIN, 0, 0, 0, NULL};
     frame_t end = {EVT_SYNC_END, 0, 0, 0, NULL};
-    frame_t* snapshot = NULL;
+    snap_item_t* snapshot = NULL;
+    int expected_count = 0;
     int snapshot_count = 0;
+    int sent_count = 0;
     int i;
 
+    /* Hold g_sock_write across snapshot capture + BEGIN..replay..END (locking
+     * g_lock only briefly inside) so writer_main cannot interleave frames or
+     * put a newer sticky frame on the wire ahead of an older snapshot. */
+    pthread_mutex_lock(&g_sock_write);
     pthread_mutex_lock(&g_lock);
+    if (published && (g_shutdown || g_client_fd != fd || g_client_gen != gen)) {
+        pthread_mutex_unlock(&g_lock);
+        pthread_mutex_unlock(&g_sock_write);
+        errno = ENOTCONN;
+        return -1;
+    }
+    if (!published) clear_sent_seq_nolock();
     begin.seq = g_tx_seq++;
 
     /* Count first, then allocate & copy. */
     for (i = 0; i < MAX_TYPES; i++)
-        if (g_types[i].has_last) snapshot_count++;
-    if (snapshot_count > 0) {
-        snapshot = (frame_t*)calloc((size_t)snapshot_count, sizeof(frame_t));
+        if (g_types[i].has_last) expected_count++;
+    if (expected_count > 0) {
+        snapshot = (snap_item_t*)calloc((size_t)expected_count, sizeof(snap_item_t));
         if (snapshot) {
             int k = 0;
             for (i = 0; i < MAX_TYPES; i++) {
                 if (!g_types[i].has_last) continue;
-                if (frame_dup(&snapshot[k], &g_types[i].last) == HOOK_OK) {
-                    snapshot[k].flags |= BUS_FLAG_REPLAY;
-                    snapshot[k].seq = g_tx_seq++;   /* fresh seq in tx order (was the stale cached seq) */
+                if (frame_dup(&snapshot[k].frame, &g_types[i].last) == HOOK_OK) {
+                    snapshot[k].type = (uint16_t)i;
+                    snapshot[k].src_seq = g_types[i].last.seq;
+                    snapshot[k].frame.flags |= BUS_FLAG_REPLAY;
+                    snapshot[k].frame.seq = g_tx_seq++; /* fresh seq in tx order */
                     k++;
                 }
             }
             snapshot_count = k;
-        } else {
-            snapshot_count = 0;
         }
     }
-    end.seq = g_tx_seq++;                            /* after the replay frames → begin < replay < end */
+    end.seq = g_tx_seq++; /* after the replay frames -> begin < replay < end */
+    if (!published && snapshot_count == expected_count) q_drop_stale_sticky_nolock();
     pthread_mutex_unlock(&g_lock);
 
     LOG_INFO(LOG_MODULE, "sending snapshot fd=%d count=%d", fd, snapshot_count);
-    int rc = send_frame(fd, gen, published, &begin);
+    int rc = send_frame_locked(fd, gen, published, &begin);
     for (i = 0; i < snapshot_count; i++) {
-        if (rc == 0) rc = send_frame(fd, gen, published, &snapshot[i]);
-        frame_dispose(&snapshot[i]);
+        if (rc == 0) {
+            rc = send_frame_locked(fd, gen, published, &snapshot[i].frame);
+            if (rc == 0) sent_count = i + 1;
+        }
+        frame_dispose(&snapshot[i].frame);
     }
-    if (rc == 0) rc = send_frame(fd, gen, published, &end);
+    if (rc == 0) rc = send_frame_locked(fd, gen, published, &end);
+    if (sent_count > 0) {
+        pthread_mutex_lock(&g_lock);
+        if (!published || (g_client_fd == fd && g_client_gen == gen)) {
+            for (i = 0; i < sent_count; i++) {
+                type_slot_t* s = slot_for(snapshot[i].type);
+                if (s && (!s->has_sent_seq || (int32_t)(snapshot[i].src_seq - s->last_sent_seq) > 0)) {
+                    s->last_sent_seq = snapshot[i].src_seq;
+                    s->has_sent_seq = true;
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    pthread_mutex_unlock(&g_sock_write);
+
     LOG_INFO(LOG_MODULE, "snapshot completed fd=%d rc=%d", fd, rc);
     free(snapshot);
     return rc;
@@ -643,8 +752,9 @@ static void* connector_main(void* arg) {
             fd = try_connect_once();
             if (fd < 0) {
                 LOG_DEBUG(LOG_MODULE, "connect failed (%s), retrying in %d ms", strerror(errno), backoff_ms);
-                usleep(backoff_ms * 1000);
-                if (backoff_ms < 2000) backoff_ms *= 2;
+                bus_wait_ms(backoff_ms);
+                backoff_ms *= 2;
+                if (backoff_ms > 2000) backoff_ms = 2000;
             }
         }
         if (g_shutdown) {
@@ -744,7 +854,7 @@ static void* timer_main(void* arg) {
     (void)arg;
     LOG_INFO(LOG_MODULE, "timer thread started (1 s interval)");
     while (!g_shutdown) {
-        usleep(1000 * 1000);   /* 1 second */
+        bus_wait_ms(1000);   /* 1 second */
         if (g_shutdown) break;
 
         /* Fire registered periodic tick.  Callback runs on timer
@@ -859,6 +969,7 @@ hook_result_t bus_init(void) {
     g_ring_head = 0;
     g_ring_tail = 0;
     g_ring_count = 0;
+    clear_sent_seq_nolock();
     pthread_mutex_unlock(&g_lock);
     g_tx_seq = 1;
     g_shutdown = false;
@@ -959,6 +1070,8 @@ void bus_shutdown(void) {
     for (i = 0; i < MAX_TYPES; i++) {
         if (g_types[i].has_last) frame_dispose(&g_types[i].last);
         g_types[i].has_last = false;
+        g_types[i].has_sent_seq = false;
+        g_types[i].last_sent_seq = 0;
     }
     pthread_mutex_unlock(&g_lock);
 

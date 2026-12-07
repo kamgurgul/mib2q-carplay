@@ -113,7 +113,7 @@ static struct {
     hook_context_t ctx;
     pthread_mutex_t lock;
     bool initialized;
-    bool shutting_down;
+    volatile bool shutting_down;
     volatile bool bus_started;
     volatile bool bus_disabled;
     bool bus_starting;
@@ -139,6 +139,10 @@ static struct {
     int (*real_iap_release)(void*);
     int (*real_iap_send_iap2)(void*, int, const void*, int);
 } g_fw = {.initialized = false, .shutting_down = false, .bus_started = false, .bus_disabled = false};
+
+/* PID that initialized the framework; forked children inherit mutex/state
+ * without the parent's threads and must skip hook_framework_shutdown(). */
+static volatile int g_fw_owner_pid = 0;
 
 /* ICinemoIAP::SendIAP2 is a synchronous stock call with no timeout.  It must
  * never run on NmeTransport's thread, the 1 Hz bus timer, or an ELF destructor:
@@ -343,7 +347,8 @@ static void inject_worker_shutdown(void) {
     }
 }
 
-static void resolve_functions(void) {
+/* Caller holds g_fw.lock. */
+static void resolve_functions_locked(void) {
     if (!g_fw.real_decode)
         g_fw.real_decode = (int (*)(void*, const uint8_t*, int))dlsym(RTLD_NEXT, "_ZN14NmeIAP2Message6DecodeEPKhi");
     if (!g_fw.real_encode)
@@ -358,6 +363,13 @@ static void resolve_functions(void) {
     if (!g_fw.real_iap_release) g_fw.real_iap_release = (int (*)(void*))dlsym(RTLD_NEXT, "ICinemoIAP_Release");
     if (!g_fw.real_iap_send_iap2)
         g_fw.real_iap_send_iap2 = (int (*)(void*, int, const void*, int))dlsym(RTLD_NEXT, "ICinemoIAP_SendIAP2");
+}
+
+static void resolve_functions(void) {
+    ensure_fw_lock_init();
+    pthread_mutex_lock(&g_fw.lock);
+    resolve_functions_locked();
+    pthread_mutex_unlock(&g_fw.lock);
 }
 
 /* Raw link bytes from NmeTransport::Recv, to every module that asked for them.
@@ -407,7 +419,10 @@ static void store_injection_context(const uint8_t* buf, size_t len, size_t frame
     iap2_link_header_t hdr;
     bool have_link = false;
 
-    if (buf && frame_offset >= 9 && frame_offset <= len) have_link = iap2_parse_link_header(buf, frame_offset, &hdr);
+    if (buf && frame_offset >= 9 && frame_offset <= len) {
+        const uint8_t* lhdr = buf + frame_offset - 9;
+        have_link = iap2_parse_link_header(lhdr, 9, &hdr) && iap2_cksum_neg(lhdr, 9) == 0;
+    }
 
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
@@ -464,7 +479,11 @@ static bool module_wants_message(hook_module_t* mod, uint16_t msgid) {
 static bool dispatch_message(const iap2_frame_t* frame, msg_direction_t direction, const uint8_t* raw_buf,
                              size_t raw_len) {
     bool consumed = false;
-    hook_context_t ctx = g_fw.ctx;
+    hook_context_t ctx;
+    ensure_fw_lock_init();
+    pthread_mutex_lock(&g_fw.lock);
+    ctx = g_fw.ctx;
+    pthread_mutex_unlock(&g_fw.lock);
     ctx.direction = direction;
     ctx.msgid = frame->msgid;
     ctx.raw_buf = raw_buf;
@@ -619,11 +638,12 @@ hook_result_t hook_framework_init(void) {
     if (!already_initialized) {
         /* Don't call log_init here - logging is lazy (auto-init on first write) */
 
-        resolve_functions();
+        resolve_functions_locked();
 
         memset(&g_fw.ctx, 0, sizeof(g_fw.ctx));
         g_fw.ctx.rgd_component_id = 0x0010;
 
+        g_fw_owner_pid = (int)getpid();
         g_fw.initialized = true;
     }
     pthread_mutex_unlock(&g_fw.lock);
@@ -649,6 +669,11 @@ void hook_framework_shutdown(void) {
     void* iap_to_release = NULL;
     int iap_owner_pid = 0;
     bool was_initialized;
+
+    /* Fork children inherit state/mutexes without parent threads; return
+     * before locking g_fw.lock so a child never deadlocks or tears down
+     * parent-owned sockets/COM refs during ELF destruction. */
+    if (g_fw_owner_pid != 0 && g_fw_owner_pid != (int)getpid()) return;
 
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
@@ -802,13 +827,15 @@ hook_result_t hook_inject_frame(const uint8_t* frame, size_t frame_len) {
     if (cp_dio_owner_is_wireless()) return semantic_send(frame, frame_len);
 #endif
 
-    resolve_functions();
-    if (!g_fw.real_iap_send_iap2 || !g_fw.real_iap_addref || !g_fw.real_iap_release) return HOOK_ERR_INIT;
-
     /* Snapshot only immutable routing state.  The injection worker revalidates
      * it and acquires the transient COM reference immediately before sending. */
     ensure_fw_lock_init();
     pthread_mutex_lock(&g_fw.lock);
+    resolve_functions_locked();
+    if (!g_fw.real_iap_send_iap2 || !g_fw.real_iap_addref || !g_fw.real_iap_release) {
+        pthread_mutex_unlock(&g_fw.lock);
+        return HOOK_ERR_INIT;
+    }
     if (g_fw.shutting_down || !g_fw.initialized || !g_fw.ctx.inject.valid || !g_fw.cinemo_iap ||
         g_fw.cinemo_iap_owner_pid != (int)getpid()) {
         pthread_mutex_unlock(&g_fw.lock);
@@ -938,24 +965,23 @@ HOOK_EXPORT int CinemoCreateIAP(void* args) {
 }
 
 HOOK_EXPORT int _ZN14NmeIAP2Message6DecodeEPKhi(void* self, const uint8_t* buf, int len) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
+    bool ready = !g_fw.shutting_down;
+    if (ready && (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)))
+        ready = (hook_framework_init() == HOOK_OK);
     resolve_functions();
 
-    int ret = 0;
+    int ret = -1;
     if (g_fw.real_decode) ret = g_fw.real_decode(self, buf, len);
 
-    if (ret != 0 || !buf || len < 6) return ret;
+    if (!ready || g_fw.shutting_down || ret != 0 || !buf || len < 6) return ret;
     if (buf[0] != 0x40 || buf[1] != 0x40) return ret;
 
     uint16_t frame_len = read_be16(buf + 2);
-    if (frame_len < 6 || frame_len > (uint16_t)len) return ret;
+    if (frame_len < 6 || (size_t)frame_len > (size_t)len) return ret;
 
     uint16_t msgid = read_be16(buf + 4);
 
-    {
-        size_t dump_len = (frame_len <= (uint16_t)len) ? (size_t)frame_len : (size_t)len;
-        log_unknown_52xx_msg(buf, dump_len, msgid, MSG_DIR_INCOMING);
-    }
+    log_unknown_52xx_msg(buf, (size_t)frame_len, msgid, MSG_DIR_INCOMING);
 
     handle_state_messages(msgid);
 
@@ -971,12 +997,14 @@ HOOK_EXPORT int _ZN14NmeIAP2Message6DecodeEPKhi(void* self, const uint8_t* buf, 
 }
 
 HOOK_EXPORT int _ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE(const void* self, void* out_array) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
+    bool ready = !g_fw.shutting_down;
+    if (ready && (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)))
+        ready = (hook_framework_init() == HOOK_OK);
     resolve_functions();
 
     int ret = -1;
     if (g_fw.real_encode) ret = g_fw.real_encode(self, out_array);
-    if (ret != 0) return ret;
+    if (!ready || g_fw.shutting_down || ret != 0) return ret;
 
     uint8_t* data = NULL;
     unsigned int len = 0;
@@ -1041,10 +1069,13 @@ HOOK_EXPORT int _ZN12NmeTransport4SendEPKhjPj(void* self, const uint8_t* buf, un
     bool have_header = false;
     int ret;
 
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
+    bool ready = !g_fw.shutting_down;
+    if (ready && (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)))
+        ready = (hook_framework_init() == HOOK_OK);
     resolve_functions();
 
     if (!g_fw.real_transport_send) return -1;
+    if (!ready || g_fw.shutting_down) return g_fw.real_transport_send(self, buf, len, sent);
 
     if (buf && len >= 6) have_frame = iap2_find_frame(buf, (size_t)len, &frame);
     if (have_frame && frame.offset >= 9u) have_header = iap2_parse_link_header(buf, frame.offset, &header);
@@ -1052,6 +1083,7 @@ HOOK_EXPORT int _ZN12NmeTransport4SendEPKhjPj(void* self, const uint8_t* buf, un
     /* The stock message must be committed first.  In particular LocationInfo
      * is never consumed or delayed as an injection carrier. */
     ret = g_fw.real_transport_send(self, buf, len, sent);
+    if (g_fw.shutting_down) return ret;
     if (have_frame)
         state_trace_note_iap_transport_tx(frame.msgid, ret, sent ? (int)*sent : -1, have_header ? 1 : 0,
                                           have_header ? header.ctrl : 0, have_header ? header.seq : 0,
@@ -1072,7 +1104,9 @@ HOOK_EXPORT int _ZN12NmeTransport4SendEPKhjPj(void* self, const uint8_t* buf, un
  * Fail-safe mirrors the Send hook: if the real symbol didn't resolve we return
  * -1 (same behaviour already deployed for Send). */
 HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array) {
-    if (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)) hook_framework_init();
+    bool ready = !g_fw.shutting_down;
+    if (ready && (!g_fw.initialized || (!g_fw.bus_started && !g_fw.bus_disabled)))
+        ready = (hook_framework_init() == HOOK_OK);
     resolve_functions();
 
     if (!g_fw.real_transport_recv) {
@@ -1088,6 +1122,7 @@ HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array
         return -1;
     }
     int ret = g_fw.real_transport_recv(self, out_array);
+    if (!ready || g_fw.shutting_down) return ret;
 
     uint8_t* data = NULL;
     unsigned int len = 0;
