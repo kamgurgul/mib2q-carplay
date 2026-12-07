@@ -514,7 +514,7 @@ static void test_phone_setup_failures(void) {
                 assert(find_stream(resp, 110) && !find_stream(resp, 111));
                 assert(ascii_eq(get_value(resp, "stockResult"), "preserved"));
             } else
-                assert(rc != 0 && setup_calls == calls && !find_stream(resp, 111));
+                assert(rc != 0 && setup_calls == calls && !resp);
             if (fault == 3) assert(bind_attempts == binds + 2); /* preferred and ephemeral */
             if (fault == 5)
                 assert(receiver && receiver->gen != g_rx_gen); /* worker retired */
@@ -1128,6 +1128,153 @@ static void test_pwr_bridge(void) {
     assert(sent_calls == s0 + 7 && sent_len == phone_identify(m, 1, 0) && !g_pwr.phone_ok);
     g_pwr.off = 0;
 }
+static int fail_string_at;
+static void *string_test(void *a, const char *s, uint32_t enc) {
+    if (fail_string_at > 0 && --fail_string_at == 0) return NULL;
+    return t_string(a, s, enc);
+}
+static void test_regressions(void) {
+    CFRef root = profile(), req, out, ui, view, fk, resp, filtered;
+    int s0, c0;
+    long now = 1000, dl;
+    uint8_t m[256], big[200], coal[128], p[128], patch_out[512], comp[64];
+    size_t n1, n2, cn = car_comp(comp);
+    /* #32: car_request() stream reset preserves cached g_controls[0..2] and clears inflight. */
+    capture_car_info(root);
+    ui = command("showUI");
+    view = command("updateViewArea");
+    fk = command("forceKeyFrame");
+    capture_car_command(ui);
+    capture_car_command(view);
+    g_controls[0].inflight = 42;
+    req = stream_request(110, 500);
+    out = encode(req);
+    assert(find_stream(out, 111) && g_controls[0].request && g_controls[1].request && !g_controls[0].inflight);
+    t_release(out);
+    /* #33: main-only SETUP response with dataPort clears pending 111 state. */
+    resp = stream_request(110, 500);
+    set_i64(find_stream(resp, 110), "dataPort", 6030);
+    filtered = decode(resp);
+    assert(find_stream(filtered, 110) && !g_car_pending && !g_car_cid && car_needs_setup());
+    t_release(filtered);
+    t_release(resp);
+    /* #33: same main_cid stays pending; new main_cid renegotiates while pending / keyless. */
+    out = encode(req);
+    assert(find_stream(out, 111) && g_car_pending && g_car_main_cid == 500);
+    t_release(out);
+    out = encode(req);
+    assert(!find_stream(out, 111) && g_car_main_cid == 500);
+    t_release(out);
+    t_release(req);
+    req = stream_request(110, 501);
+    out = encode(req);
+    assert(find_stream(out, 111) && g_car_main_cid == 501 && g_controls[0].request && g_controls[1].request);
+    t_release(out);
+    /* #34: SendCommand bypasses only when g_rx_active && slot cached; otherwise forwards. */
+    s0 = sends;
+    g_rx_active = 0;
+    assert(AirPlayReceiverSessionSendCommand((void *)1, ui, NULL, NULL) == 0 && sends == s0 + 1);
+    t_release(sent);
+    sent = NULL;
+    g_rx_active = 1;
+    assert(AirPlayReceiverSessionSendCommand((void *)1, ui, NULL, NULL) == 0 && sends == s0 + 1);
+    assert(AirPlayReceiverSessionSendCommand((void *)1, fk, NULL, NULL) == 0 && sends == s0 + 2);
+    t_release(sent);
+    sent = NULL;
+    g_rx_active = 0;
+    /* #35: s_cf() OOM fails closed in without_cluster, car_request, append_response_111. */
+    cf_string = string_test;
+    {
+        CFRef custom = dict(), arr = array(), item = dict(), empty = dict();
+        OSStatus de = 0;
+        set_i64(item, "type", 111);
+        t_append(arr, item);
+        set_value(custom, "other", arr);
+        fail_string_at = 2; /* get_value succeeds, set_value fails */
+        assert(!without_cluster(custom, "other"));
+        fail_string_at = 1; /* append_response_111 dataPort key fails */
+        assert(append_response_111(empty, item, 7100) == -1 && !find_stream(empty, 111));
+        fail_string_at = 2; /* append_response_111 streamID key fails */
+        assert(append_response_111(empty, item, 7100) == -1 && !find_stream(empty, 111));
+        car_reset_stream();
+        fail_string_at = 4; /* car_request set_value(alt, "uuid", ...) fails */
+        assert(!car_request(req) && !g_car_pending && !g_car_cid);
+        fail_string_at = 0;
+        fail_copy_src = root;
+        input = root;
+        assert(!CFBinaryPlistV0CreateWithData(NULL, 0, &de) && de == -1);
+        fail_copy_src = NULL;
+        t_release(empty);
+        t_release(item);
+        t_release(arr);
+        t_release(custom);
+    }
+    cf_string = t_string;
+    /* #9e: backward wall-clock jump clamps future deadline. */
+    dl = now + 5000;
+    clamp_deadline(&dl, now, 1);
+    assert(dl == now);
+    dl = now + 1;
+    clamp_deadline(&dl, now, 1);
+    assert(dl == now + 1);
+    /* #9b: rgd_phone_update continuation with 0x4040, cross-session 0x4040, coalesced msgs, off flag. */
+    g_rgd.off = 0;
+    g_rgd.rx_want = 0;
+    c0 = car_calls;
+    memset(big, 0x22, sizeof big);
+    big[0] = big[1] = 0x40;
+    put_be16(big + 2, sizeof big);
+    put_be16(big + 4, RGD_MANEUVER);
+    big[100] = 0x40;
+    big[101] = 0x40;
+    n1 = sizeof big;
+    rgd_phone_ready(NULL, big, 100, 1);
+    assert(car_calls == c0);
+    n2 = msg(m, RGD_UPDATE, p, 0);
+    rgd_phone_ready(NULL, m, (uint32_t)n2, 2); /* other session 0x4040 must not reset */
+    assert(car_calls == c0 && g_rgd.rx_want == n1);
+    rgd_phone_ready(NULL, big + 100, (uint32_t)(n1 - 100), 1); /* starts with 0x4040 */
+    assert(car_calls == c0 + 1 && car_len == n1 && !memcmp(car_msg, big, n1));
+    n1 = msg(coal, RGD_UPDATE, p, 0);
+    n2 = msg(coal + n1, RGD_LANE, p, 0);
+    rgd_phone_ready(NULL, coal, (uint32_t)(n1 + n2), 1);
+    assert(car_calls == c0 + 3 && iap_msg_id(car_msg, (uint32_t)car_len) == RGD_LANE);
+    g_rgd.off = 1;
+    rgd_phone_ready(NULL, m, (uint32_t)msg(m, RGD_UPDATE, p, 0), 1);
+    assert(car_calls == c0 + 3);
+    g_rgd.off = 0;
+    /* #9c: bridge_patch_identify rejects duplicate lists and odd pl; allows NULL comp when power-only. */
+    {
+        static const uint16_t s_ids[] = {0x5000}, r_ids[] = {0x5001};
+        size_t pn = 0;
+        pn += param(p + pn, ID_SENT_BY_ACC, s_ids, 1);
+        pn += param(p + pn, ID_SENT_BY_ACC, s_ids, 1);
+        pn += param(p + pn, ID_RECV_BY_ACC, r_ids, 1);
+        n1 = msg(m, IAP_ID_INFO, p, pn);
+        assert(!bridge_patch_identify(m, n1, comp, cn, 0, patch_out, sizeof patch_out));
+        pn = 0;
+        pn += param(p + pn, ID_SENT_BY_ACC, s_ids, 1);
+        pn += param(p + pn, ID_RECV_BY_ACC, r_ids, 1);
+        pn += param(p + pn, ID_RECV_BY_ACC, r_ids, 1);
+        n1 = msg(m, IAP_ID_INFO, p, pn);
+        assert(!bridge_patch_identify(m, n1, comp, cn, 0, patch_out, sizeof patch_out));
+        pn = 0;
+        put_be16(p + pn, 5);
+        put_be16(p + pn + 2, ID_SENT_BY_ACC);
+        p[pn + 4] = 0x50;
+        pn += 5;
+        pn += param(p + pn, ID_RECV_BY_ACC, r_ids, 1);
+        n1 = msg(m, IAP_ID_INFO, p, pn);
+        assert(!bridge_patch_identify(m, n1, comp, cn, 0, patch_out, sizeof patch_out));
+        n1 = phone_identify(m, 1, 0);
+        assert(bridge_patch_identify(m, n1, NULL, 0, 1, patch_out, sizeof patch_out) > n1);
+    }
+    t_release(req);
+    t_release(fk);
+    t_release(view);
+    t_release(ui);
+    t_release(root);
+}
 int main(void) {
     bind_cf();
     r_client_invalidate = invalidate_client;
@@ -1158,6 +1305,7 @@ int main(void) {
     test_rgd_identify();
     test_rgd_bridge();
     test_pwr_bridge();
+    test_regressions();
     car_reset(1);
     t_release(k_type);
     t_release(k_conn);
