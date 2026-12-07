@@ -1091,7 +1091,7 @@ impl ReceiverWorker {
                                 Ok(Some(frame))=> {
                                     did_work = true;
                                     if outgoing_tx.try_send((generation,worker_epoch.load(Ordering::Acquire),frame)).is_err(){semantic_ready=false;}
-                                    else { semantic_polled = std::time::Instant::now() - Duration::from_millis(50); }
+                                    else if let Some(back) = std::time::Instant::now().checked_sub(Duration::from_millis(50)) { semantic_polled = back; }
                                 },
                                 Ok(None)=>{},Err(error)=>eprintln!("[receiver-control] semantic poll rejected: {error}"),
                             }

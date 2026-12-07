@@ -331,12 +331,12 @@ mod qnx {
                     return (ecm0_ip, ecm1_ip);
                 }
                 let (rc, out) = capture_raw(ifconfig, &[ifname]);
-                if ifname == "ecm0" && rc == 0 {
+                if ifname == "ecm0" && rc >= 0 {
                     ecm0_ip = parse_ifconfig_inet(&out);
-                } else if ifname == "ecm1" && rc == 0 {
+                } else if ifname == "ecm1" && rc >= 0 {
                     ecm1_ip = parse_ifconfig_inet(&out);
                 }
-                let summary = if rc == 0 {
+                let summary = if rc >= 0 {
                     parse_ifconfig_summary(&out)
                 } else {
                     format!("rc={rc} {}", compact_text(&out, 2, 80))
@@ -431,8 +431,8 @@ mod qnx {
         }
         let mut last = HashMap::new();
         let mut tailer = DnsmasqTailer::default();
-        let mut last_snapshot = Instant::now() - Duration::from_secs(60);
-        let mut last_wan_probe = Instant::now() - Duration::from_secs(60);
+        let mut last_snapshot: Option<Instant> = None;
+        let mut last_wan_probe: Option<Instant> = None;
         let mut snapshots_taken: u32 = 0;
         let mut wan_probes_taken: u32 = 0;
         let mut pending_snapshot = true;
@@ -472,10 +472,10 @@ mod qnx {
             let now = Instant::now();
             if pending_snapshot
                 && snapshots_taken < 10
-                && now.duration_since(last_snapshot) >= Duration::from_secs(8)
+                && last_snapshot.is_none_or(|prev| now.duration_since(prev) >= Duration::from_secs(8))
             {
                 pending_snapshot = false;
-                last_snapshot = now;
+                last_snapshot = Some(now);
                 snapshots_taken += 1;
                 cached_ips = run_kernel_snapshot(active, &mut last);
             }
@@ -483,10 +483,10 @@ mod qnx {
             if let Some(due) = pending_wan_at
                 && now >= due
                 && wan_probes_taken < 4
-                && now.duration_since(last_wan_probe) >= Duration::from_secs(20)
+                && last_wan_probe.is_none_or(|prev| now.duration_since(prev) >= Duration::from_secs(20))
             {
                 pending_wan_at = None;
-                last_wan_probe = now;
+                last_wan_probe = Some(now);
                 wan_probes_taken += 1;
                 if cached_ips.0.is_none() && cached_ips.1.is_none() {
                     cached_ips = run_kernel_snapshot(active, &mut last);

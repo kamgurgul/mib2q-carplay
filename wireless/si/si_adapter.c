@@ -21,6 +21,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -693,6 +694,10 @@ static void handle_client(int fd) {
 static void status_socket_loop(void) {
     int listener = socket(AF_UNIX, SOCK_STREAM, 0);
     if (listener < 0) return;
+    {
+        int lfl = fcntl(listener, F_GETFD, 0);
+        if (lfl >= 0) (void)fcntl(listener, F_SETFD, lfl | FD_CLOEXEC);
+    }
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
@@ -707,9 +712,11 @@ static void status_socket_loop(void) {
     log_line("status socket %s", addr.sun_path);
     for (;;) {
 #ifdef SI_STAGE2
-        fd_set reads; FD_ZERO(&reads); FD_SET(listener,&reads);
-        struct timeval tick={1,0};
-        int ready=select(listener+1,&reads,NULL,NULL,&tick);
+        struct pollfd pfd;
+        pfd.fd = listener;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int ready = poll(&pfd, 1, 1000);
         if (ready==0) {
             if(g_cfg.wireless) {
                 struct si_media_target target;
