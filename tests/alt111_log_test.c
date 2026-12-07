@@ -43,7 +43,8 @@ static uint64_t now_test_ms(void) {
 static char big[2 * 1024 * 1024];
 
 int main(int argc, char **argv) {
-    char logp[512], oldp[512], fifo[512];
+    char logp[512], oldp[512], fifo[512], last_line[32];
+    const int total = (int)(U2_LOG_QUEUE_CAP * 2u) + 64;
     int i, fd;
     uint64_t t0;
     size_t n, got = 0;
@@ -78,21 +79,23 @@ int main(int argc, char **argv) {
     assert(n < 128 && strstr(big, "after rotation") && !strstr(big, "xxxx"));
 
     /* With the writer running, a log target that blocks every open() (a FIFO with no
-     * reader) must not block the caller: 300 lines return at once, the oldest beyond
-     * the queue are dropped and counted. */
+     * reader) must not block the caller: queueing more than 2 * U2_LOG_QUEUE_CAP lines
+     * returns at once so that even if the writer drains an entire queue into its first
+     * batch before blocking in open(), the oldest lines are dropped and counted. */
+    snprintf(last_line, sizeof(last_line), "queued line %03d\n", total - 1);
     assert(mkfifo(fifo, 0644) == 0);
     g_log_path = fifo;
     u2_log_start_writer();
     assert(g_u2_log_writer_pid == getpid());
     t0 = now_test_ms();
-    for (i = 0; i < 300; i++) logf_u2("queued line %03d", i);
+    for (i = 0; i < total; i++) logf_u2("queued line %03d", i);
     assert(now_test_ms() - t0 < 1000);
 
     fd = open(fifo, O_RDONLY | O_NONBLOCK);
     assert(fd >= 0);
     t0 = now_test_ms();
     big[0] = 0;
-    while (now_test_ms() - t0 < 5000 && !strstr(big, "queued line 299\n")) {
+    while (now_test_ms() - t0 < 5000 && !strstr(big, last_line)) {
         ssize_t r = read(fd, big + got, sizeof(big) - 1 - got);
         if (r > 0) {
             got += (size_t)r;
@@ -102,7 +105,7 @@ int main(int argc, char **argv) {
         usleep(2000);   /* EOF between batches (the writer closes after each) or EAGAIN */
     }
     close(fd);
-    assert(strstr(big, "queued line 299\n"));
+    assert(strstr(big, last_line));
     assert(strstr(big, "log queue full: ") && strstr(big, " lines dropped\n"));
     {   /* survivors arrive in order */
         int last = -1;
@@ -113,7 +116,7 @@ int main(int argc, char **argv) {
             last = v;
             p += 12;
         }
-        assert(last == 299);
+        assert(last == total - 1);
     }
     unlink(fifo);
     unlink(logp);
