@@ -161,11 +161,20 @@ fn main() -> std::io::Result<()> {
         QnxBus::from_env().map_err(std::io::Error::other)?,
         SharedCertCache::default(),
     );
+    #[cfg(unix)]
+    let aa_si_client = receiver_control.gal_client();
     let receiver = ReceiverWorker::new(receiver_control);
     wireless_daemon::settings_client::start(receiver.policy_sender());
-    let _aa_bridge = match wireless_daemon::aa_wireless::AaTcpBridge::start(
+    #[cfg(unix)]
+    let aa_bridge_res = wireless_daemon::aa_wireless::AaTcpBridge::start_with_si(
         wireless_daemon::aa_wireless::shared_last_peer(),
-    ) {
+        aa_si_client,
+    );
+    #[cfg(not(unix))]
+    let aa_bridge_res = wireless_daemon::aa_wireless::AaTcpBridge::start(
+        wireless_daemon::aa_wireless::shared_last_peer(),
+    );
+    let _aa_bridge = match aa_bridge_res {
         Ok(b) => Some(b),
         Err(error) => {
             eprintln!("[aa-wireless] TCP bridge unavailable (continuing with CarPlay only): {error}");
