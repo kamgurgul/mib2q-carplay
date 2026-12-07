@@ -59,6 +59,23 @@ for sh in $shells; do
     run "$sh" || fail "$sh" "wrapper failed (off)"
     grep -q "^preload=$" "$T/out" && grep -q "^hook=$" "$T/out" || fail "$sh" "hook preloaded although switched off"
 
+    # Wireless Android Auto: preload libaa_cluster_hook.so even when aa_cluster.off is set
+    # (for the USBDI-over-TCP shim), keeping AA_CLUSTER_HOOK unset when cluster display is off.
+    rm -f "$T/out" "$T/mon"
+    ( cd /
+      OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \
+      OWNER_FILE=$T/s/owner AA_OFF_MARKER=$T/s/aa_cluster.off LD_PRELOAD= \
+      AA_WIRELESS_MODE=1 "$sh" "$SRC" -x arg2 ) || fail "$sh" "wireless wrapper failed (cluster off)"
+    grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" || fail "$sh" "wireless AA did not preload shim when cluster off"
+    grep -q "^hook=$" "$T/out" || fail "$sh" "AA_CLUSTER_HOOK set although cluster off in wireless mode"
+    rm -f "$T/s/aa_cluster.off" "$T/out" "$T/mon"
+    ( cd /
+      OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \
+      OWNER_FILE=$T/s/owner AA_OFF_MARKER=$T/s/aa_cluster.off LD_PRELOAD= \
+      AA_WIRELESS_MODE=1 "$sh" "$SRC" -x arg2 ) || fail "$sh" "wireless wrapper failed (cluster on)"
+    grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" || fail "$sh" "wireless AA did not preload hook when cluster on"
+    grep -q "^hook=1$" "$T/out" || fail "$sh" "AA_CLUSTER_HOOK missing in wireless mode with cluster on"
+
     setup; rm "$T/s/hooks/libaa_cluster_hook.so"
     run "$sh" || fail "$sh" "wrapper failed (no hook)"
     grep -q "^preload=$" "$T/out" || fail "$sh" "preload without the hook installed"

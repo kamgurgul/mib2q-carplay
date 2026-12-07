@@ -64,9 +64,14 @@ public final class CarPlaySettingsUi {
         "aa_daynight",
         "pause",
         "hwdec",
-        "fps"
+        "fps",
+        "wireless",
+        "wifi_internet",
+        "console_keys",
+        "wireless_aa"
     };
-    /* text offsets: title=0, label/hint pairs=1..30, choice labels=31..43. */
+    /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
+     * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
     private static final String[] TEXT_KEYS = {
         "title",
         "map",
@@ -111,7 +116,16 @@ public final class CarPlaySettingsUi {
         "on",
         "phone",
         "fps30",
-        "fps60"
+        "fps60",
+        /* 1.6 wireless CarPlay: appended so every older offset stays put. */
+        "wireless",
+        "wireless.hint",
+        "wifi_internet",
+        "wifi_internet.hint",
+        "console_keys",
+        "console_keys.hint",
+        "wireless_aa",
+        "wireless_aa.hint"
     };
     private static final int[][] CHOICES = {
         null,
@@ -128,7 +142,11 @@ public final class CarPlaySettingsUi {
         null,
         null,
         null,
-        {42, 43}
+        {42, 43},
+        null,
+        null,
+        null,
+        null
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];
@@ -139,6 +157,50 @@ public final class CarPlaySettingsUi {
     }
 
     private CarPlaySettingsUi() {}
+
+    /** TEXT_KEYS index of a setting's label; its hint follows it. */
+    static int labelOffset(int key) {
+        for (int i = 1; i < TEXT_KEYS.length; i++) if (TEXT_KEYS[i].equals(LABELS[key])) return i;
+        throw new IllegalStateException("no label text for " + LABELS[key]);
+    }
+
+    /* ---- Wireless CarPlay (luka-dev MHI2Q-2026-12-06): the names upstream's
+     * CarPlayBtProfileGuard and TransportDevicePolicy call; state lives in WirelessSettings. */
+    public static boolean isWirelessCarPlayEnabled() {
+        return WirelessSettings.isWirelessEnabled();
+    }
+
+    public static boolean isWirelessAaEnabled() {
+        return WirelessSettings.isWirelessAaEnabled();
+    }
+
+    /** USB CarPlay is not a setting in this fork: wired CarPlay (and the HW301 dongle) stay on. */
+    public static boolean isUsbCarPlayEnabled() {
+        return true;
+    }
+
+    public static boolean isWifiInternetEnabled() {
+        return WirelessSettings.isWifiInternetEnabled();
+    }
+
+    public static void setHfpCallActive(boolean active) {
+        WirelessSettings.setHfpCallActive(active);
+    }
+
+    public static void setPowerStandby(boolean standby) {
+        WirelessSettings.setPowerStandby(standby);
+    }
+
+    public static boolean isPowerStandby() {
+        return WirelessSettings.isPowerStandby();
+    }
+
+    private static volatile boolean consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
+
+    /** "Console Keys Open CarPlay" (ConsoleKeyCarPlay): cached in memory, updated on setting change. */
+    public static boolean isConsoleKeysEnabled() {
+        return consoleKeysEnabled;
+    }
 
     public static ConnectivityModelBank newBank() {
         return new Bank();
@@ -154,6 +216,7 @@ public final class CarPlaySettingsUi {
                 if (models[i] != null && pending[i] < 0) models[i].setValue(settings.get(i));
             }
         }
+        consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
     }
 
     /** Coalesce rapid choices; filesystem/mount/sync work never blocks the HMI thread. */
@@ -207,6 +270,12 @@ public final class CarPlaySettingsUi {
                 if (CarPlaySettings.changesMapUrl(key)) settings.requestMapRefresh();
                 if (key == CarPlaySettings.GUIDANCE) CarPlayApp.onRouteGuidanceSettingsChanged();
                 if (key == CarPlaySettings.PREVIEW) com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
+                if (WirelessSettings.isWirelessKey(key)) WirelessSettings.onSettingsChanged();
+                if (key == CarPlaySettings.CONSOLE_KEYS) {
+                    consoleKeysEnabled = (value != 0);
+                    if (value != 0) com.luka.carplay.input.ConsoleKeyCarPlay.install(CarPlayApp.framework());
+                    else com.luka.carplay.input.ConsoleKeyCarPlay.uninstall(CarPlayApp.framework());
+                }
                 Runtime.getRuntime()
                         .exec(new String[] {"/bin/sh", "-c", "unset LD_PRELOAD; PATH=/proc/boot:/bin:/usr/bin; sync"})
                         .waitFor();
@@ -491,8 +560,12 @@ public final class CarPlaySettingsUi {
                 infoline.getInfolineRenderer().setAutoWrap(StringUtility.WRAP_MODE_STANDARD);
             }
 
+            boolean wireless = WirelessSettings.installed();
+            int position = 0;
             for (int key = 0; key < CarPlaySettings.COUNT; key++) {
-                int label = TEXT_TITLE + 1 + key * 2;
+                /* The wireless rows only on a unit the installer gave wireless CarPlay. */
+                if (WirelessSettings.isWirelessKey(key) && !wireless) continue;
+                int label = TEXT_TITLE + labelOffset(key);
                 int model = MODEL_FIRST + key;
                 MenuItemController item;
                 if (CHOICES[key] == null) {
@@ -503,7 +576,7 @@ public final class CarPlaySettingsUi {
                     item = createComboItem(terminal, model, label, texts, label + 1, 2509910 + key);
                 }
                 registerScreenView(screen, model, item);
-                menu.addWithPosition(item, key);
+                menu.addWithPosition(item, position++);
             }
         }
 

@@ -11,6 +11,11 @@
 | [chopinwong01/mhi2-android-auto-video-vc](https://github.com/chopinwong01/mhi2-android-auto-video-vc) | receiver protocol injection the Android Auto hook adapts | GPL-3.0 |
 | [FFmpeg](https://ffmpeg.org) 6.1.5 | statically linked H.264 decoder in `altscreen_render` | LGPL-2.1-or-later, see `licenses/FFmpeg-COPYING.LGPLv2.1` |
 | [stb_image](https://github.com/nothings/stb) | cover-art decoding in `libcarplay_hook.so` | public domain / MIT |
+| [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi) wireless CarPlay (MHI2Q-2026-12-06) | `wireless/` (Rust `wireless-daemon`, btstack graft, SI adapter and launcher, receiver bridge, owner helpers), `hook/wireless/` (except `pairing_oss.c` / `pairing_crypto.c`), `deploy/binpatch/` patchers and the Wi-Fi payload (`deploy/wifi/runtime/`, built from `wireless/driver_re/`) | GPL-3.0-or-later |
+| `iap2-link`, `iap2-csm` from LIVI by f-io | `wireless/daemon/vendor/`, built into `wireless-daemon` | GPL-3.0-or-later |
+| [json-rust](https://github.com/maciejhirsz/json-rust) 0.12.4 | `wireless/daemon/vendor/json`, built into `wireless-daemon` | MIT / Apache-2.0, see `licenses/json-rust-LICENSE-MIT` |
+| [Monocypher](https://monocypher.org) 4.0.3 | `hook/wireless/monocypher/`: X25519, Ed25519, SHA-512, ChaCha20-Poly1305 for wireless pairing in `libcarplay_hook.so` | BSD-2-Clause / CC0-1.0, see `licenses/Monocypher-LICENCE.md` |
+| [Opus](https://opus-codec.org) 1.5.2 | wireless CarPlay voice codec, statically linked into `libcarplay_hook.so` (built by `scripts/build_hook.sh` from the xiph.org release) | BSD-3-Clause, see `licenses/Opus-COPYING.txt` |
 | Audi / e.solutions HMI classes | modified `de.audi.*` and `de.esolutions.*` classes inside `carplay_hook.jar` | **proprietary**, derived from the vehicle's own firmware; not covered by the GPL; provided for use on your own vehicle only |
 
 ## FFmpeg (LGPL)

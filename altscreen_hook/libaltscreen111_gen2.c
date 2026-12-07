@@ -18,6 +18,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "alt111.h"
+/* Wireless CarPlay frame format (shared with libcarplay_hook.so's wireless module). */
+#include "../hook/wireless/paired_screen_crypto.h"
 
 #ifndef MAP_ANON
 #define MAP_ANON MAP_ANONYMOUS
@@ -364,6 +366,30 @@ static int g_alt_thread_started;
 static aes_ctr_storage_t g_alt_aes;
 static int g_alt_aes_valid;
 
+/*
+ * Wireless CarPlay (dio_owner_exec sets CARPLAY_DIO_OWNER_MODE=wireless; see
+ * docs/wireless/README.md). The session is HomeKit-paired: there is no MFi-SAP
+ * AES key to capture, and every stream-111 VIDEO_FRAME is a ChaCha20-Poly1305
+ * record (128-byte header as AAD, 64-bit frame counter as nonce, tag after the
+ * body; hook/wireless/paired_screen_crypto.h). libcarplay_hook.so derives the
+ * per-stream key at SETUP ("DataStream-Salt<streamConnectionID>"), this hook
+ * claims it once per listener and opens each frame with the hook's AEAD. A frame
+ * that fails authentication ends the stream: no fallback to another cipher.
+ */
+typedef int (*fn_wireless_alt_available_t)(void);
+typedef int (*fn_wireless_alt_claim_t)(void *session, uint64_t connection_id, uint8_t key[32]);
+typedef void (*fn_wireless_alt_release_t)(void *session, uint64_t connection_id);
+static pthread_once_t g_wireless_alt_once = PTHREAD_ONCE_INIT;
+static fn_wireless_alt_available_t g_wireless_alt_available;
+static fn_wireless_alt_claim_t g_wireless_alt_claim;
+static fn_wireless_alt_release_t g_wireless_alt_release;
+static cp_screen_open_fn g_wireless_alt_open;
+static pthread_mutex_t g_alt_stop_lock = PTHREAD_MUTEX_INITIALIZER;
+static const char *g_wireless_alt_off_marker = "/mnt/app/root/carplay_wireless_alt.off";
+static uint8_t g_alt_paired_key[32];
+static cp_screen_crypto g_alt_paired;
+static int g_alt_paired_valid;
+
 static int g_tee_listen = -1;
 static int g_tee_client = -1;
 static uint64_t g_tee_consumer_generation;
@@ -389,6 +415,8 @@ static int g_width_mm = ALT111_DEFAULT_WIDTH_MM;
 static int g_height_mm = (ALT111_DEFAULT_WIDTH_MM * ALT111_DEFAULT_HEIGHT) / ALT111_DEFAULT_WIDTH;
 static int g_fps = 30;
 static const char *g_fps_override_path = "/mnt/app/root/mibr-carplay111-fps";
+/* Cap over Wi-Fi only (5..60); see wireless_max_fps(). */
+static const char *g_wireless_fps_path = "/mnt/app/root/mibr-carplay111-wireless-fps";
 static const char *g_physical_override_path = "/mnt/app/root/mibr-carplay111-physical";
 static int g_auto_show = 0;
 /* 0 = leave /info byte-for-byte stock (no AltScreen advertisement). Diagnostic
@@ -978,6 +1006,29 @@ static void env_s(const char *name, char *dst, size_t cap, const char *defv) {
     snprintf(dst, cap, "%s", s);
 }
 
+/* carplay_startup.sh runs a wireless dio_manager generation with this mode. */
+static int alt_wireless(void) {
+    const char *mode = getenv("CARPLAY_DIO_OWNER_MODE");
+    return mode && !strcmp(mode, "wireless");
+}
+
+static void wireless_alt_resolve(void) {
+    g_wireless_alt_available = (fn_wireless_alt_available_t)dlsym(RTLD_DEFAULT, "carplay_wireless_alt_available");
+    g_wireless_alt_claim = (fn_wireless_alt_claim_t)dlsym(RTLD_DEFAULT, "carplay_wireless_alt_claim");
+    g_wireless_alt_release = (fn_wireless_alt_release_t)dlsym(RTLD_DEFAULT, "carplay_wireless_alt_release");
+    g_wireless_alt_open = (cp_screen_open_fn)dlsym(RTLD_DEFAULT, "carplay_wireless_alt_open");
+}
+
+/*
+ * Over Wi-Fi offer the cluster display only when libcarplay_hook.so admits
+ * stream 111 at SETUP: it refuses the whole SETUP otherwise (CP_WIRELESS_ALT=0,
+ * an older hook), and the phone would restart the session.
+ */
+static int wireless_alt_ready(void) {
+    pthread_once(&g_wireless_alt_once, wireless_alt_resolve);
+    return g_wireless_alt_available && g_wireless_alt_claim && g_wireless_alt_open && g_wireless_alt_available() == 1;
+}
+
 static CFStringRef s_cf(const char *s);
 
 /*
@@ -998,6 +1049,23 @@ static int read_trimmed_value(const char *path, char *out, size_t cap) {
     while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ' || out[n - 1] == '\t'))
         out[--n] = '\0';
     return n > 0 ? 0 : -1;
+}
+
+/*
+ * The 2.4 GHz access point carries the main screen, audio and the cluster at
+ * once; upstream measured 20-32 Mbps and caps the cluster at 24 fps over Wi-Fi.
+ * g_wireless_fps_path (persistent; wireless_autoconf rewrites the env file) or
+ * ALTSCREEN_WIRELESS_MAX_FPS moves the cap, 5..60.
+ */
+static int wireless_max_fps(void) {
+    char b[16];
+    int v;
+    if (read_trimmed_value(g_wireless_fps_path, b, sizeof(b)) == 0) {
+        v = atoi(b);
+        if (v >= 5 && v <= 60) return v;
+    }
+    v = env_i("ALTSCREEN_WIRELESS_MAX_FPS", 24);
+    return (v >= 5 && v <= 60) ? v : 24;
 }
 
 static const char *g_safearea_small_config_path = "/mnt/app/root/mibr-carplay111-safearea-small.conf";
@@ -1476,8 +1544,9 @@ static CFMutableDictionaryRef clone_without_111(CFDictionaryRef request) {
 #ifdef ALT111_TARGET_MHI2Q
 /* Stock dio_manager's inbound TCP ports on carplay0 (RTSP, events, stream 110). */
 static const int g_stock_ports[] = {5000, 5001, 6030};
-/* PF-permitted ports stock was never seen using, tried in order if one won't bind. */
-static const int g_alt_port_fallbacks[] = {7100, 6200, 6100, 5010, 7001, 7000};
+/* PF-permitted ports stock was never seen using, tried in order if one won't bind.
+ * Video-queued ports on wlan_if (7100, 6100, 7001, 7000) precede control-queued ones. */
+static const int g_alt_port_fallbacks[] = {7100, 6100, 7001, 7000, 6200, 5010};
 #endif
 
 static int stock_port_reserved(int port) {
@@ -1608,25 +1677,32 @@ static int advertise_enabled(void) {
     if (!g_advertise) return 0;
     if (g_sender_noadvertise) return 0;
     if (access(g_advertise_off_marker, F_OK) == 0) return 0;
+    if (alt_wireless()) {
+        if (access(g_wireless_alt_off_marker, F_OK) == 0) return 0;
+        if (!wireless_alt_ready()) return 0;
+    }
     return 1;
 }
 
 static int current_advertised_fps(void) {
     char b[16];
-    int fd, v;
+    int fd, v, fps = g_fps;
     ssize_t n;
 
     fd = open(g_fps_override_path, O_RDONLY);
-    if (fd < 0) return g_fps;
-    n = read(fd, b, sizeof(b) - 1);
-    close(fd);
-    if (n <= 0) return g_fps;
-    b[n] = '\0';
-    v = atoi(b);
-    /* 5..60, like chefranov's /mnt/app/altscreen_fps. Above 30 is at own risk:
-     * some MHI2Q builds crash at 60 (yuedizhibo V3.5Fix2 went back to 30). */
-    if (v >= 5 && v <= 60) return v;
-    return g_fps;
+    if (fd >= 0) {
+        n = read(fd, b, sizeof(b) - 1);
+        close(fd);
+        if (n > 0) {
+            b[n] = '\0';
+            v = atoi(b);
+            /* 5..60, like chefranov's /mnt/app/altscreen_fps. Above 30 is at own risk:
+             * some MHI2Q builds crash at 60 (yuedizhibo V3.5Fix2 went back to 30). */
+            if (v >= 5 && v <= 60) fps = v;
+        }
+    }
+    if (alt_wireless() && fps > wireless_max_fps()) fps = wireless_max_fps();
+    return fps;
 }
 
 /* Physical size from /mnt/app/root/mibr-carplay111-physical: "w h" in mm, or
@@ -1818,6 +1894,13 @@ static int bind_listener_ipv4(int preferred, int *out_port, int loopback, int al
     fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (fd < 0) return -1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    if (!loopback && alt_wireless()) {
+        int rcv = 524288;
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv)) != 0) {
+            rcv = 262144;
+            (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv));
+        }
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
@@ -1852,6 +1935,16 @@ static int bind_listener_stream111(int preferred, int *out_port, int allow_ephem
 #ifdef IPV6_V6ONLY
         (void)setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
 #endif
+        if (alt_wireless()) {
+            /* Before listen(), so the SYN-ACK offers window scaling: the Wi-Fi link
+             * has a high bandwidth-delay product (wireless/receiver_bridge does the
+             * same for stock 6030/6031). */
+            int rcv = 524288;
+            if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv)) != 0) {
+                rcv = 262144;
+                (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv));
+            }
+        }
         memset(&sa6, 0, sizeof(sa6));
         sa6.sin6_family = AF_INET6;
         sa6.sin6_port = htons((uint16_t)preferred);
@@ -2416,6 +2509,20 @@ static int start_capture_server(void) {
     return 0;
 }
 
+/* Drop the stream-111 cipher state (stock AES-CTR or the wireless paired key).
+ * Caller holds g_lock; the worker that used it has exited or is exiting. */
+static void alt_crypto_clear_locked(void) {
+    volatile uint8_t *key = g_alt_paired_key;
+    size_t i;
+    if (g_alt_aes_valid) {
+        g_aes_ctr_final(&g_alt_aes);
+        g_alt_aes_valid = 0;
+    }
+    for (i = 0; i < sizeof(g_alt_paired_key); ++i) key[i] = 0;
+    memset(&g_alt_paired, 0, sizeof(g_alt_paired));
+    g_alt_paired_valid = 0;
+}
+
 /*
  * Stop and join the previous stream-111 worker before its global AES/session
  * state can be reused. The worker owns the accepted client fd; stop only
@@ -2427,6 +2534,7 @@ static void stop_alt_receiver(void) {
     pthread_t t;
     int do_join = 0;
 
+    pthread_mutex_lock(&g_alt_stop_lock);
     pthread_mutex_lock(&g_lock);
     if (g_alt_client >= 0) (void)shutdown(g_alt_client, SHUT_RDWR);
     if (g_alt_listen >= 0) {
@@ -2449,11 +2557,9 @@ static void stop_alt_receiver(void) {
         close(g_alt_client);
         g_alt_client = -1;
     }
-    if (g_alt_aes_valid) {
-        g_aes_ctr_final(&g_alt_aes);
-        g_alt_aes_valid = 0;
-    }
+    alt_crypto_clear_locked();
     pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_alt_stop_lock);
     gen2_video_end_current();
 }
 
@@ -2562,22 +2668,29 @@ static void *alt_receiver_thread(void *arg) {
             }
             if (n < 0 && errno != EINTR) {
                 logf_u2("MHI2Q stream111: poll failed: %s", strerror(errno));
-                return NULL;
+                goto fail_before_accept;
             }
-            if (n == 0 && (++waited == 10u || waited % 60u == 0u))
-                logf_u2("MHI2Q stream111: no iPhone connection on port %d after %us. "
-                        "SETUP was answered, so the port is almost certainly not in the PF "
-                        "allowlist for carplay0 (pfctl -sr): 5000:5001 5010 6000:6001 6030 "
-                        "6100 6200 7000:7001 7100 (5000 5001 6030 are stock). Set a permitted "
-                        "port with 'echo 6200 > /mnt/app/mibr-carplay111.port' and reconnect.",
-                        g_alt_port, waited);
+            if (n == 0 && (++waited == 10u || waited % 60u == 0u)) {
+                if (alt_wireless())
+                    logf_u2("MHI2Q stream111: no iPhone connection on port %d after %us (wireless). "
+                            "The install mod's wlan_if rules permit 6030:6031 6100 7000:7001 7100 "
+                            "(pfctl -sr); check that they are loaded.",
+                            g_alt_port, waited);
+                else
+                    logf_u2("MHI2Q stream111: no iPhone connection on port %d after %us. "
+                            "SETUP was answered, so the port is almost certainly not in the PF "
+                            "allowlist for carplay0 (pfctl -sr): 5000:5001 5010 6000:6001 6030 "
+                            "6100 6200 7000:7001 7100 (5000 5001 6030 are stock). Set a permitted "
+                            "port with 'echo 6200 > /mnt/app/mibr-carplay111.port' and reconnect.",
+                            g_alt_port, waited);
+            }
         }
     }
 #endif
     c = accept(listen_fd, NULL, NULL);
     if (c < 0) {
         logf_u2("AltScreen accept failed: %s", strerror(errno));
-        return NULL;
+        goto fail_before_accept;
     }
     pthread_mutex_lock(&g_lock);
     g_alt_client = c;
@@ -2635,8 +2748,25 @@ static void *alt_receiver_thread(void *arg) {
             }
             break;
         case K_SCREEN_VIDEO_FRAME:
+            if (g_alt_paired_valid && (!body || !h.bodySize)) {
+                logf_u2("wireless stream111: empty VIDEO_FRAME rejected; closing");
+                free(body);
+                goto done;
+            }
             if (body && h.bodySize) {
-                if (!g_alt_aes_valid || g_aes_ctr_update(&g_alt_aes, body, h.bodySize, body) != K_NO_ERR) {
+                if (g_alt_paired_valid) {
+                    /* Header is the AAD; the record shrinks by its 16-byte tag. */
+                    uint32_t plain = h.bodySize;
+                    int rc = cp_screen_open(&g_alt_paired, g_alt_paired_key, (const uint8_t *)&h, body, &plain,
+                                            g_wireless_alt_open);
+                    if (rc != 0) {
+                        logf_u2("wireless stream111: frame %llu failed authentication rc=%d body=%u; closing",
+                                (unsigned long long)g_alt_paired.nonce, rc, (unsigned)h.bodySize);
+                        free(body);
+                        goto done;
+                    }
+                    h.bodySize = plain;
+                } else if (!g_alt_aes_valid || g_aes_ctr_update(&g_alt_aes, body, h.bodySize, body) != K_NO_ERR) {
                     logf_u2("AES-CTR decrypt failed");
                     free(body);
                     goto done;
@@ -2690,48 +2820,77 @@ done:
         close(g_alt_listen);
         g_alt_listen = -1;
     }
-    if (g_alt_aes_valid) {
-        g_aes_ctr_final(&g_alt_aes);
-        g_alt_aes_valid = 0;
+    alt_crypto_clear_locked();
+    pthread_mutex_unlock(&g_lock);
+    gen2_video_end_current();
+    return NULL;
+fail_before_accept:
+    pthread_mutex_lock(&g_lock);
+    if (g_alt_listen == listen_fd) {
+        close(g_alt_listen);
+        g_alt_listen = -1;
     }
+    alt_crypto_clear_locked();
     pthread_mutex_unlock(&g_lock);
     gen2_video_end_current();
     return NULL;
 }
 
-static int start_alt_receiver(uint64_t connection_id, int pinned_port) {
-    uint8_t key[16], iv[16];
+static int start_alt_receiver(AirPlayReceiverSessionRef session, uint64_t connection_id, int pinned_port) {
+    uint8_t key[16], iv[16], paired_key[32];
     int actual = 0;
+    int paired = alt_wireless();
     int allow_ephemeral = pinned_port > 0 ? 0 : env_i("ALTSCREEN111_ALLOW_EPHEMERAL", ALT111_DEFAULT_ALLOW_EPHEMERAL);
 
     /* Complete previous worker teardown before reusing global session state. */
     stop_alt_receiver();
     clear_video_observer();
 
+    if (paired) {
+        /* Wireless: libcarplay_hook.so hands this stream's key out once (outside
+         * g_lock, it takes its own media lock). A failure below is not retried
+         * with the same key; the phone sets the stream up again. No dongle path. */
+        int rc =
+            (pinned_port > 0 || !wireless_alt_ready()) ? -1 : g_wireless_alt_claim(session, connection_id, paired_key);
+        if (rc != 0) {
+            memset(paired_key, 0, sizeof(paired_key));
+            logf_u2("wireless stream111: no paired key for conn=%llu rc=%d; cannot start stream111",
+                    (unsigned long long)connection_id, rc);
+            return -1;
+        }
+    }
+
     /* Start the core generation before taking g_lock: gen2_video_begin_current()
      * deliberately closes/reset the local consumer and therefore takes g_lock. */
     gen2_video_begin_current();
 
     pthread_mutex_lock(&g_lock);
-    if (!g_master_valid) {
-        pthread_mutex_unlock(&g_lock);
-        gen2_video_end_current();
-        logf_u2("no captured session AES key; cannot start stream111");
-        return -1;
-    }
+    if (paired) {
+        memcpy(g_alt_paired_key, paired_key, sizeof(g_alt_paired_key));
+        memset(paired_key, 0, sizeof(paired_key));
+        memset(&g_alt_paired, 0, sizeof(g_alt_paired));
+        g_alt_paired_valid = 1;
+    } else {
+        if (!g_master_valid) {
+            pthread_mutex_unlock(&g_lock);
+            gen2_video_end_current();
+            logf_u2("no captured session AES key; cannot start stream111");
+            return -1;
+        }
 
-    g_derive_screen(g_master_key, 16, connection_id, key, iv);
-    memset(&g_alt_aes, 0, sizeof(g_alt_aes));
-    if (g_aes_ctr_init(&g_alt_aes, key, iv) != K_NO_ERR) {
+        g_derive_screen(g_master_key, 16, connection_id, key, iv);
+        memset(&g_alt_aes, 0, sizeof(g_alt_aes));
+        if (g_aes_ctr_init(&g_alt_aes, key, iv) != K_NO_ERR) {
+            memset(key, 0, sizeof(key));
+            memset(iv, 0, sizeof(iv));
+            pthread_mutex_unlock(&g_lock);
+            gen2_video_end_current();
+            return -1;
+        }
         memset(key, 0, sizeof(key));
         memset(iv, 0, sizeof(iv));
-        pthread_mutex_unlock(&g_lock);
-        gen2_video_end_current();
-        return -1;
+        g_alt_aes_valid = 1;
     }
-    memset(key, 0, sizeof(key));
-    memset(iv, 0, sizeof(iv));
-    g_alt_aes_valid = 1;
 
     /* iPhone-facing listener: reachable from CarPlay link, not loopback.
      * pinned_port > 0 is the dongle path: bind only the port it dials.
@@ -2759,8 +2918,7 @@ static int start_alt_receiver(uint64_t connection_id, int pinned_port) {
     }
     if (g_alt_listen < 0) {
         int bind_err = errno;
-        g_aes_ctr_final(&g_alt_aes);
-        g_alt_aes_valid = 0;
+        alt_crypto_clear_locked();
         pthread_mutex_unlock(&g_lock);
         gen2_video_end_current();
         if (pinned_port > 0) {
@@ -2783,8 +2941,7 @@ static int start_alt_receiver(uint64_t connection_id, int pinned_port) {
     if (pthread_create(&g_alt_thread, NULL, alt_receiver_thread, (void *)(intptr_t)g_alt_listen) != 0) {
         close(g_alt_listen);
         g_alt_listen = -1;
-        g_aes_ctr_final(&g_alt_aes);
-        g_alt_aes_valid = 0;
+        alt_crypto_clear_locked();
         pthread_mutex_unlock(&g_lock);
         gen2_video_end_current();
         return -1;
@@ -2792,8 +2949,9 @@ static int start_alt_receiver(uint64_t connection_id, int pinned_port) {
     g_alt_thread_started = 1;
     pthread_mutex_unlock(&g_lock);
     publish_state("listening");
-    logf_u2("stream111 receiver ready: conn=%llu dataPort=%d transport=%s", (unsigned long long)connection_id,
-            g_alt_port, g_alt_listener_ipv6 ? "IPv6-dualstack" : "IPv4");
+    logf_u2("stream111 receiver ready: conn=%llu dataPort=%d transport=%s crypto=%s", (unsigned long long)connection_id,
+            g_alt_port, g_alt_listener_ipv6 ? "IPv6-dualstack" : "IPv4",
+            paired ? "paired-chacha20poly1305" : "aes-ctr");
     return g_alt_port;
 }
 
@@ -3329,8 +3487,12 @@ CFDictionaryRef AirPlayCopyServerInfo(AirPlayReceiverSessionRef session, CFArray
     if (!g_enabled || !base) return base;
     log_stock_enabled_features(base);
     if (!advertise_enabled()) {
-        logf_u2("GEN2 /info advertisement disabled (ALTSCREEN111_ADVERTISE=0 or %s); returning stock",
-                g_advertise_off_marker);
+        if (alt_wireless() && !wireless_alt_ready())
+            logf_u2("GEN2 /info advertisement disabled: wireless session and libcarplay_hook.so does not admit "
+                    "stream 111 (CP_WIRELESS_ALT=0 or a hook without carplay_wireless_alt_*); returning stock");
+        else
+            logf_u2("GEN2 /info advertisement disabled (ALTSCREEN111_ADVERTISE=0 or %s); returning stock",
+                    g_advertise_off_marker);
         return base;
     }
 
@@ -4671,11 +4833,11 @@ static OSStatus mibr_session_setup(AirPlayReceiverSessionRef s, CFDictionaryRef 
         /* Legacy listed senders do not negotiate 111. Preserve their fixed-port
          * listener and stream-110-derived AES context. Updated proxies request
          * 111 explicitly and use the normal path below. */
-        if (g_sender_noadvertise) {
+        if (g_sender_noadvertise && !alt_wireless()) {
             uint64_t main_cid = stream_cid_of_type(request, 110);
             if (main_cid && !(g_alt_thread_started && g_dongle_alt_cid == main_cid)) {
                 int pinned = dongle_listen_port();
-                int dport = pinned > 0 ? start_alt_receiver(main_cid, pinned) : -1;
+                int dport = pinned > 0 ? start_alt_receiver(s, main_cid, pinned) : -1;
                 if (dport > 0) {
                     logf_u2("dongle sender: stream111 listener cid=%llu port=%d aes=1 (110 key, response unchanged)",
                             (unsigned long long)main_cid, dport);
@@ -4701,7 +4863,7 @@ static OSStatus mibr_session_setup(AirPlayReceiverSessionRef s, CFDictionaryRef 
         logf_u2("stream111 SETUP fail-soft: missing streamConnectionID");
         publish_state("setup_failed");
     } else {
-        port = start_alt_receiver(cid, 0);
+        port = start_alt_receiver(s, cid, 0);
         if (port > 0 && stockResp) {
             append_alt_setup_response((CFMutableDictionaryRef)stockResp, altDesc, port);
             gen2_control_projection_on();
@@ -4715,6 +4877,7 @@ static OSStatus mibr_session_setup(AirPlayReceiverSessionRef s, CFDictionaryRef 
                     (unsigned long long)cid, port);
         } else {
             if (port > 0) stop_alt_receiver();
+            if (alt_wireless() && g_wireless_alt_release) g_wireless_alt_release(s, cid);
             clear_video_observer();
             logf_u2("stream111 SETUP fail-soft: receiver/key setup failed cid=%llu", (unsigned long long)cid);
             publish_state("setup_failed");
@@ -4774,7 +4937,18 @@ static void mibr_session_teardown(AirPlayReceiverSessionRef s, CFDictionaryRef r
      * fail and the diagnostic log will tell us; do not hide that by rebuilding
      * 111 or by adding timing workarounds here.
      */
+    /*
+     * Match airplay_seams.c:seam_teardown_is_full(): NULL request, missing
+     * streams array, or an empty streams array all mean whole-session teardown.
+     */
     int full_session = (request == NULL);
+    if (!full_session) {
+        CFStringRef kstreams = s_cf("streams");
+        CFTypeRef arr = kstreams ? (CFTypeRef)p_CFDictionaryGetValue(request, kstreams) : NULL;
+        if (kstreams) p_CFRelease(kstreams);
+        if (!arr || p_CFGetTypeID(arr) != p_CFArrayGetTypeID() || p_CFArrayGetCount((CFArrayRef)arr) == 0)
+            full_session = 1;
+    }
 
     logf_u2("GEN2 TEARDOWN entry request=%s reason=%d alt=%d main110=%d otherStreams=%d private111_decoupled=1",
             request ? "dict" : "NULL", (int)reason, has_alt, has_main, other);

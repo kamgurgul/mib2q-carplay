@@ -99,7 +99,29 @@ public final class CarPlaySettingsTest {
 
         String[] langs = {"en", "de", "ru", "uk", "es", "fr", "it", "nl", "pl", "pt", "cs", "tr", "zh", "zh_HK"};
         Properties english = load("en");
-        check(english.size() == 44, "all UI text keys present");
+        check(english.size() == 52, "all UI text keys present");
+        /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
+        check(
+                s.get(CarPlaySettings.WIRELESS) == 1
+                        && s.get(CarPlaySettings.WIRELESS_AA) == 1
+                        && s.get(CarPlaySettings.WIFI_INTERNET) == 0,
+                "wireless defaults");
+        s.set(CarPlaySettings.WIRELESS, 0);
+        s.set(CarPlaySettings.WIRELESS_AA, 0);
+        s.set(CarPlaySettings.WIFI_INTERNET, 1);
+        check(
+                new File(root, "root/carplay_wireless.off").exists()
+                        && new File(root, "root/aa_wireless.off").exists()
+                        && new File(root, "root/carplay_wifi_internet").exists(),
+                "wireless marker files");
+        s.set(CarPlaySettings.WIRELESS, 1);
+        s.set(CarPlaySettings.WIRELESS_AA, 1);
+        s.set(CarPlaySettings.WIFI_INTERNET, 0);
+        check(
+                !new File(root, "root/carplay_wireless.off").exists()
+                        && !new File(root, "root/aa_wireless.off").exists()
+                        && !new File(root, "root/carplay_wifi_internet").exists(),
+                "wireless defaults remove the markers");
         for (int i = 0; i < langs.length; i++) {
             Properties p = load(langs[i]);
             check(p.keySet().equals(english.keySet()), "complete " + langs[i]);

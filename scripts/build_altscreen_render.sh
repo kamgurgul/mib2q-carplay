@@ -32,9 +32,13 @@ fi
 
 echo "=== altscreen_render QNX build (Docker $IMG) ==="
 
-docker run --rm --platform=linux/amd64 \
+# Docker Desktop on Windows (Git Bash): Windows path for -v, no MSYS rewriting of container
+# arguments; elsewhere both are no-ops.
+DOCKER_SRC="$PROJECT_DIR"
+command -v cygpath >/dev/null 2>&1 && DOCKER_SRC="$(cygpath -m "$PROJECT_DIR")"
+MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 \
   -e FFMPEG_VERSION="$FFMPEG_VERSION" -e FFMPEG_SHA256="$FFMPEG_SHA256" -e FFMPEG_NEON="$FFMPEG_NEON" \
-  -v "$PROJECT_DIR":/src "$IMG" bash -c '
+  -v "$DOCKER_SRC":/src "$IMG" bash -c '
   set -e
   export PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
   export QNX_HOST=/opt/qnx650/host/linux/x86 QNX_TARGET=/opt/qnx650/target/qnx6

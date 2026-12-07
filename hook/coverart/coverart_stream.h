@@ -52,6 +52,10 @@ typedef struct {
  * a type (10+ bytes). Size-only 0 means unknown length; typed artwork size 0
  * returns a malloc-owned non-NULL pointer with length 0 (clear current art). */
 void coverart_stream_feed(coverart_stream_t *s, const uint8_t *bytes, size_t len, uint8_t **image, size_t *image_len);
+/* One ordered file-transfer payload (file ID, opcode, data) from a link engine that already
+ * checked sequencing and the negotiated session: wireless CarPlay, where the daemon owns the
+ * iAP2 link. Same file parser, limits and result as coverart_stream_feed (luka-dev upstream). */
+void coverart_stream_file(coverart_stream_t *s, const uint8_t *payload, size_t len, uint8_t **image, size_t *image_len);
 /* Identify resets transfers and sequencing but keeps negotiated session IDs. */
 void coverart_stream_reset(coverart_stream_t *s);
 void coverart_stream_dispose(coverart_stream_t *s);

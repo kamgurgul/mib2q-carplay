@@ -12,6 +12,14 @@
 Makefile        text eol=lf
 *.md            text eol=lf
 .clang-format*  text eol=lf
+# Wireless CarPlay stack (Rust daemon, graft/Wi-Fi assembly and linker scripts):
+# built in Linux containers, so keep them LF like the C sources.
+*.rs            text eol=lf
+*.toml          text eol=lf
+*.lock          text eol=lf
+*.S             text eol=lf
+*.ld            text eol=lf
+*.cpp           text eol=lf
 
 # M.I.B. custom-script entry points (no extension implied here, but they are .sh).
 mods/install_MoreIncredibleBash/mod/*.sh      text eol=lf
@@ -31,3 +39,6 @@ mods/altscreen_off_MoreIncredibleBash/mod/*.sh  text eol=lf
 *.jpeg   binary
 *.gif    binary
 *.jar    binary
+# Vendored crates: byte-identical to upstream (test vectors are read verbatim).
+wireless/daemon/vendor/**  text eol=lf
+wireless/daemon/vendor/**/*.png  binary

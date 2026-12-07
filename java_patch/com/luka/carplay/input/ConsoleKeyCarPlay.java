@@ -1,0 +1,203 @@
+/*
+ * ConsoleKeyCarPlay - a tap on a console hard key jumps to CarPlay while it is connected.
+ * From luka-dev/mib2q-carplay-rgi MHI2Q-2026-12-06 (PR #109 by @hxsseeb, a99371a, 2cd8119).
+ *
+ * NAV/MAP (button model 116) opens navigation, TEL (118) the phone, and MEDIA (114) and
+ * RADIO (119) the Now Playing screen, through a DSICarplay requestUI2 URL and the stock
+ * SWITCH_TO_TERMINAL_MODE flip that CarPlayDisclaimerSkip already uses for the cluster dial.
+ * The phone handles the URL (iOS DashBoard -[DBDashboard _handleSessionURL:]):
+ *   maps:         the app that is navigating, else the default navigation app
+ *   nowplaying:   the Now Playing screen of the active audio player
+ *   mobilephone:  the in-call screen during a call, else Phone
+ * Upstream sends media: for MEDIA and rewrites it in its media_nav_hook to the playing app's
+ * own URL (its library); this fork has no such hook module, so MEDIA opens Now Playing.
+ * The HMI fires keyTyped on press (and never keyLongTyped for these keys), so the tap is
+ * diverted there; keyPressed / keyReleased still reach stock.  Outside a CarPlay session the
+ * wrapper passes everything to the stock listener, so the keys behave as standard.  The
+ * feature is gated by the "Console Keys Open CarPlay" setting (default on).
+ * Java 1.4 / Foundation 1.1.
+ */
+package com.luka.carplay.input;
+
+import com.luka.carplay.connectivity.CarPlaySettingsUi;
+import com.luka.carplay.core.CarPlayApp;
+import com.luka.carplay.framework.Log;
+import com.luka.carplay.telephony.CarPlayDisclaimerSkip;
+
+import de.audi.atip.base.IFrameworkAccess;
+import de.audi.atip.hmi.model.ButtonListener;
+import de.audi.atip.hmi.model.ButtonModel;
+import de.audi.atip.hmi.model.RgiButtonAccess;
+
+public final class ConsoleKeyCarPlay {
+
+    private static final String TAG = "ConsoleKey";
+
+    // DSICarplay UI ids: PHONE 2, NAVIGATION 3, MEDIA_NOWPLAYING 5.
+    private static final int UI_PHONE = 2, UI_NAVIGATION = 3, UI_MEDIA_NOWPLAYING = 5;
+    private static final String URL_PHONE = "mobilephone:", URL_NAVIGATION = "maps:", URL_NOWPLAYING = "nowplaying:";
+
+    private static final int[] MODEL = {116, 114, 118, 119}; // NAV, MEDIA, TEL, RADIO
+    private static final int[] SCREEN = {UI_NAVIGATION, UI_MEDIA_NOWPLAYING, UI_PHONE, UI_MEDIA_NOWPLAYING};
+    private static final String[] URL = {URL_NAVIGATION, URL_NOWPLAYING, URL_PHONE, URL_NOWPLAYING};
+
+    /** Supplied by CarplayDSILifecycleController; forwards to DSICarplay.requestUI. */
+    public interface UiRequester {
+        void open(int ui);
+    }
+
+    private static volatile UiRequester requester;
+
+    /**
+     * Preferred over UiRequester: forwards the URL to DSICarplay.requestUI2 and can hold it until CarPlay owns the
+     * screen.
+     */
+    public interface UrlRequester {
+        void open(String url);
+    }
+
+    /** Reports whether CarPlay currently owns the main screen (skips redundant mode switch). */
+    public interface ScreenOwnerCheck {
+        boolean isScreenOwnedByDevice();
+    }
+
+    private static volatile UrlRequester urlRequester;
+    private static volatile ScreenOwnerCheck screenOwnerCheck;
+
+    private static final Object LOCK = new Object();
+    private static final Wrapper[] installed = new Wrapper[MODEL.length];
+
+    private ConsoleKeyCarPlay() {}
+
+    public static void setUiRequester(UiRequester r) {
+        requester = r;
+    }
+
+    public static void setUrlRequester(UrlRequester r) {
+        urlRequester = r;
+    }
+
+    public static void setScreenOwnerCheck(ScreenOwnerCheck c) {
+        screenOwnerCheck = c;
+    }
+
+    private static int indexOf(int model) {
+        for (int i = 0; i < MODEL.length; i++) if (MODEL[i] == model) return i;
+        return -1;
+    }
+
+    /** The requestUI URL a console key sends, or null for a key this class does not handle. */
+    public static String urlFor(int model) {
+        int i = indexOf(model);
+        return i < 0 ? null : URL[i];
+    }
+
+    /** The DSICarplay UI id for the same screen, or 0 (UI_UNKNOWN). */
+    public static int uiFor(int model) {
+        int i = indexOf(model);
+        return i < 0 ? 0 : SCREEN[i];
+    }
+
+    /** Asks the phone for the screen of a console key; false when nothing could be sent. */
+    public static boolean requestScreen(int model) {
+        int i = indexOf(model);
+        if (i < 0) return false;
+        UrlRequester u = urlRequester;
+        if (u != null) {
+            u.open(URL[i]);
+            return true;
+        }
+        UiRequester r = requester;
+        if (r != null) {
+            r.open(SCREEN[i]);
+            return true;
+        }
+        return false;
+    }
+
+    public static void install(IFrameworkAccess fw) {
+        if (fw == null) return;
+        int wrapped = 0;
+        synchronized (LOCK) {
+            for (int i = 0; i < MODEL.length; i++) {
+                try {
+                    Object model = fw.getHMIService().getModel(MODEL[i]);
+                    if (!(model instanceof ButtonModel)) continue;
+                    ButtonModel bm = (ButtonModel) model;
+                    ButtonListener stock = RgiButtonAccess.getListener(bm);
+                    if (stock instanceof Wrapper) {
+                        installed[i] = (Wrapper) stock;
+                        wrapped++;
+                        continue;
+                    }
+                    Wrapper w = new Wrapper(stock, MODEL[i], fw);
+                    bm.setButtonListener(w);
+                    installed[i] = w;
+                    wrapped++;
+                } catch (Throwable t) {
+                    Log.w(TAG, "wrap " + MODEL[i] + " failed: " + t);
+                }
+            }
+        }
+        Log.i(TAG, "installed " + wrapped + "/" + MODEL.length + " button wrappers");
+    }
+
+    public static void uninstall(IFrameworkAccess fw) {
+        if (fw == null) return;
+        synchronized (LOCK) {
+            for (int i = 0; i < MODEL.length; i++) {
+                Wrapper w = installed[i];
+                installed[i] = null;
+                if (w == null) continue;
+                try {
+                    Object model = fw.getHMIService().getModel(MODEL[i]);
+                    if (model instanceof ButtonModel && RgiButtonAccess.getListener((ButtonModel) model) == w) {
+                        ((ButtonModel) model).setButtonListener(w.stock);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "unwrap " + MODEL[i] + " failed: " + t);
+                }
+            }
+        }
+    }
+
+    static final class Wrapper implements ButtonListener {
+        final ButtonListener stock;
+        final int model;
+        final IFrameworkAccess fw;
+
+        Wrapper(ButtonListener stock, int model, IFrameworkAccess fw) {
+            this.stock = stock;
+            this.model = model;
+            this.fw = fw;
+        }
+
+        public void keyPressed(int id, int key, int terminal) {
+            if (stock != null) stock.keyPressed(id, key, terminal);
+        }
+
+        public void keyReleased(int id, int key, int terminal) {
+            if (stock != null) stock.keyReleased(id, key, terminal);
+        }
+
+        public void keyLongTyped(int id, int key, int terminal) {
+            if (stock != null) stock.keyLongTyped(id, key, terminal);
+        }
+
+        public void keyTyped(int id, int key, int terminal) {
+            try {
+                if (terminal == 0 && CarPlayApp.isActive() && CarPlaySettingsUi.isConsoleKeysEnabled()) {
+                    requestScreen(model);
+                    ScreenOwnerCheck chk = screenOwnerCheck;
+                    if (chk == null || !chk.isScreenOwnedByDevice()) {
+                        CarPlayDisclaimerSkip.press(fw, "console key");
+                    }
+                    return;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "key divert failed: " + t);
+            }
+            if (stock != null) stock.keyTyped(id, key, terminal);
+        }
+    }
+}

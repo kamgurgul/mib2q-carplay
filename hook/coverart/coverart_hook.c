@@ -790,6 +790,28 @@ static void coverart_on_transport_recv(const uint8_t* data, unsigned int len) {
     coverart_callback_leave();
 }
 
+/* Wireless CarPlay (module def's on_file_transfer, luka-dev MHI2Q-2026-12-06): a wireless
+ * dio_manager has no Cinemo link to tap. The wireless daemon owns iAP2 and hands over each
+ * ordered file-transfer payload (file ID, opcode, data); same parser, worker and clear as the
+ * wired seam. */
+static void coverart_wireless_file(const uint8_t* data, size_t length) {
+    uint8_t* image = NULL;
+    size_t size = 0;
+    if (!data || !length || length > 65535 || !coverart_callback_enter()) return;
+    pthread_mutex_lock(&recv_mutex);
+    coverart_stream_file(&g_recv_stream, data, length, &image, &size);
+    if (image && size == 0) {
+        /* Invalidate an old JPEG already decoding before enqueueing the clear. */
+        ++recv_generation;
+        pthread_mutex_lock(&worker_mutex);
+        worker_generation = recv_generation;
+        pthread_mutex_unlock(&worker_mutex);
+    }
+    if (image) enqueue_image_async(image, size, recv_generation);
+    pthread_mutex_unlock(&recv_mutex);
+    coverart_callback_leave();
+}
+
 /* Session-boundary reset (module def's on_transport_recv_reset).  Framework
  * calls this on a new Identify so a JPEG left half-reassembled by a prior
  * session's disconnect can't concatenate into the next.  dio_manager is spawned per
@@ -845,7 +867,8 @@ const hook_module_def_t coverart_module_def = {.name = "coverart",
                                                .on_init = coverart_runtime_init,
                                                .on_shutdown = coverart_runtime_shutdown,
                                                .on_transport_recv = coverart_on_transport_recv,
-                                               .on_transport_recv_reset = coverart_reset_recv_stream};
+                                               .on_transport_recv_reset = coverart_reset_recv_stream,
+                                               .on_file_transfer = coverart_wireless_file};
 
 static void coverart_runtime_shutdown(void) {
     pthread_t thread_to_join;

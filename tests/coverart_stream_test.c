@@ -297,6 +297,33 @@ static void bounds_and_noise(void) {
     reset();
 }
 
+/* Wireless CarPlay: the daemon owns the link and hands over ordered file-transfer payloads. */
+static void wireless_payloads(void) {
+    uint8_t payload[400];
+    payload[0] = 7;
+    payload[1] = 0x80;
+    memcpy(payload + 2, jpg, 300);
+    coverart_stream_file(&stream, payload, 302, &image, &image_len);
+    assert(!image);
+    payload[1] = 0x40;
+    memcpy(payload + 2, jpg + 300, 300);
+    coverart_stream_file(&stream, payload, 302, &image, &image_len);
+    expect(jpg, sizeof(jpg));
+    /* Typed zero-size Setup clears the art: a non-NULL image of length 0. */
+    memset(payload, 0, 12);
+    payload[0] = 7;
+    payload[1] = 4;
+    write_be16(payload + 10, 2);
+    coverart_stream_file(&stream, payload, 12, &image, &image_len);
+    assert(image && image_len == 0);
+    free(image);
+    image = NULL;
+    /* A payload without an opcode delivers nothing. */
+    coverart_stream_file(&stream, payload, 1, &image, &image_len);
+    assert(!image);
+    reset();
+}
+
 int main(void) {
     memset(jpg, 0x11, sizeof(jpg));
     jpg[0] = 255;
@@ -315,7 +342,8 @@ int main(void) {
     size_only_setup();
     negotiated_sessions();
     bounds_and_noise();
-    puts("coverart_stream_test: fragmentation, batch, file IDs, completion, checksum, reorder/wrap, reset and bounds "
-         "PASS");
+    wireless_payloads();
+    puts("coverart_stream_test: fragmentation, batch, file IDs, completion, checksum, reorder/wrap, reset, bounds "
+         "and wireless payloads PASS");
     return 0;
 }

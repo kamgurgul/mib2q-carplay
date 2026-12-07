@@ -29,7 +29,8 @@ public final class LaneGuidanceE2ETest {
     /** Stock BAP boundary: capture lane guidance and current-maneuver distance. */
     public static final class HUD extends AppConnectorNavi {
         boolean showing, barOn;
-        int writes, distance;
+        int writes, distance, turnMain;
+        String turnStreet;
 
         HUD() {
             super(null);
@@ -49,7 +50,9 @@ public final class LaneGuidanceE2ETest {
             barOn = c;
         }
 
-        public void updateCurrentPositionInfo(String v) {}
+        public void updateCurrentPositionInfo(String v) {
+            turnStreet = v;
+        }
 
         public void updateTurnToInfo(String a, String b) {}
 
@@ -57,7 +60,9 @@ public final class LaneGuidanceE2ETest {
 
         public void updateTimeToDestination(int a, int b, long c) {}
 
-        public void updateManeuverDescriptor(CombiBAPNaviManeuverDescriptor[] d) {}
+        public void updateManeuverDescriptor(CombiBAPNaviManeuverDescriptor[] d) {
+            turnMain = (d != null && d.length > 0 && d[0] != null) ? d[0].mainElement : 0;
+        }
 
         public void updateDestinationInfo(CombiBAPDestinationInfo d) {}
 
@@ -68,7 +73,7 @@ public final class LaneGuidanceE2ETest {
 
     public static final class Renderer extends RendererServer {
         LaneGuidanceSnapshot lanes;
-        int writes, progressMode;
+        int writes, progressMode, lastIcon;
 
         public boolean sendVisibleArea(int x, int y, int w, int h) {
             return true;
@@ -91,6 +96,7 @@ public final class LaneGuidanceE2ETest {
                 boolean refresh,
                 boolean snap,
                 int progress) {
+            lastIcon = icon;
             progressMode = mode;
             return true;
         }
@@ -213,6 +219,29 @@ public final class LaneGuidanceE2ETest {
                 check(s.distManeuverM == meters, at + ": expected " + meters + ", got " + s.distManeuverM);
                 check((hud.distance > 0) == visible && hud.barOn == visible, at + ": HUD distance/progress");
                 check((renderer.progressMode != 0) == visible, at + ": renderer progress");
+                checks++;
+                continue;
+            }
+            if (p[0].equals("M")) {
+                boolean expectTurn = p[1].equals("1");
+                String road = p[2];
+                String at =
+                        "maneuver after frame "
+                                + (frames - 1)
+                                + " (icon="
+                                + renderer.lastIcon
+                                + " hudMain="
+                                + hud.turnMain
+                                + " street="
+                                + hud.turnStreet
+                                + ")";
+                if (expectTurn) {
+                    check(renderer.lastIcon == RendererMapper.ICON_TURN, at + ": expected ICON_TURN");
+                    check(hud.turnMain == ManeuverMapper.TURN, at + ": expected HUD TURN");
+                    check(
+                            hud.turnStreet != null && hud.turnStreet.indexOf(road) >= 0,
+                            at + ": expected street containing " + road);
+                }
                 checks++;
                 continue;
             }

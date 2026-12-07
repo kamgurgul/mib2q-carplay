@@ -71,6 +71,7 @@
 
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -292,9 +293,15 @@ int aa_dpi(void) {
 }
 
 /* 30 unless the shared frame-rate file says 60 (read at phone connect). The cockpit captures
- * the map at 30 fps either way; 60 doubles the decoder's work. */
+ * the map at 30 fps either way; 60 doubles the decoder's work. Over 2.4 GHz wireless Android
+ * Auto, cap at 30 fps to protect Wi-Fi bandwidth for main-screen + cluster H.264 streams. */
 int aa_fps(void) {
     int v = 0, f = 30;
+    const char *wl = getenv("AA_WIRELESS_MODE");
+    if (wl && wl[0] == '1' && wl[1] == '\0') {
+        aa_log("uiconfig.fps 30 (wireless)");
+        return 30;
+    }
     FILE *file = fopen(AA_FILE_FPS, "r");
     if (file) {
         if (fscanf(file, "%d", &v) == 1 && v == 60) f = 60;

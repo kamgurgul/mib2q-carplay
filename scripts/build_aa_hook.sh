@@ -28,14 +28,18 @@ fi
 
 echo "=== Android Auto Hook Build (Docker $IMG) ==="
 
-docker run --rm --platform=linux/amd64 -v "$PROJECT_DIR":/src "$IMG" bash -c '
+# Docker Desktop on Windows (Git Bash): Windows path for -v, no MSYS rewriting of container
+# arguments; elsewhere both are no-ops.
+DOCKER_SRC="$PROJECT_DIR"
+command -v cygpath >/dev/null 2>&1 && DOCKER_SRC="$(cygpath -m "$PROJECT_DIR")"
+MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src "$IMG" bash -c '
   set -e
   export PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
   export QNX_HOST=/opt/qnx650/host/linux/x86 QNX_TARGET=/opt/qnx650/target/qnx6
   CC=arm-unknown-nto-qnx6.5.0eabi-gcc
   NM=arm-unknown-nto-qnx6.5.0eabi-nm
   cd /src/aa_hook
-  SRCS="aa_hook.c aa_tee.c aa_navxlate.c aa_trip.c aa_uiconfig.c aa_yield.c aa_focus.c"
+  SRCS="aa_hook.c aa_tee.c aa_navxlate.c aa_trip.c aa_uiconfig.c aa_yield.c aa_focus.c aa_wireless.c"
   # Link in the container, copy only the final ELF to the mount (see README, Windows notes).
   $CC -shared -fPIC -O2 -g -std=gnu99 -Wall -Wextra -Werror -fvisibility=hidden \
       $SRCS -Wl,-soname,'"$SONAME"' -Wl,--version-script=/src/aa_hook/aa_hook.exports.map \

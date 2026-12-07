@@ -167,6 +167,15 @@ static void file_payload(coverart_stream_t *s, uint8_t session, const uint8_t *p
     }
 }
 
+void coverart_stream_file(coverart_stream_t *s, const uint8_t *p, size_t len, uint8_t **image, size_t *image_len) {
+    *image = NULL;
+    *image_len = 0;
+    if (!p) return;
+    /* The link engine that hands these over owns the one negotiated file-transfer session. */
+    s->session_kind[2] = 2;
+    file_payload(s, 2, p, len, image, image_len);
+}
+
 static void ordered_packet(coverart_stream_t *s, const uint8_t *p, size_t len, uint8_t **image, size_t *image_len) {
     file_payload(s, p[7], p + LINK_HEADER, len - LINK_HEADER - 1, image, image_len);
     s->next_seq = (uint8_t)(p[5] + 1u);

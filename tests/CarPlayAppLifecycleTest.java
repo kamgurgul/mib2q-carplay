@@ -35,6 +35,20 @@ public final class CarPlayAppLifecycleTest {
         throw new AssertionError("lifecycle did not settle");
     }
 
+    /* The guard is told on its own thread. */
+    private static void awaitGuard(int activated, int deactivated) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        int a, d;
+        do {
+            a = com.luka.carplay.connectivity.CarPlayBtProfileGuard.activated();
+            d = com.luka.carplay.connectivity.CarPlayBtProfileGuard.deactivated();
+            if (a == activated && d == deactivated) return;
+            Thread.sleep(5);
+        } while (System.currentTimeMillis() < deadline);
+        throw new AssertionError(
+                "bt guard activated=" + a + " deactivated=" + d + ", expected " + activated + "/" + deactivated);
+    }
+
     private static Thread rebindThread() {
         for (Thread t : Thread.getAllStackTraces().keySet())
             if (t.isAlive() && t.getName().equals("carplay-rgd-rebind")) return t;
@@ -165,6 +179,39 @@ public final class CarPlayAppLifecycleTest {
                     !CarPlayApp.isSessionActive() && CarPlayApp.sessionOwner() == CarPlayApp.OWNER_NONE,
                     "Android Auto session not ended");
             check(com.luka.carplay.pdc.PdcSmallStageGuard.disconnects == 1, "OPS cleanup for Android Auto");
+        } else if (scenario.equals("wireless")) {
+            /* The Bluetooth guard hears a wireless session exactly at ACTIVE and at its end. */
+            Object phone = "phone-a";
+            CarPlayApp.onActivate(context, phone, "bt:aa", true, false); /* ACTIVATING */
+            settled();
+            check(!CarPlayApp.isWirelessEstablished(), "established before ACTIVE");
+            CarPlayApp.onActivate(context, phone, "bt:aa", true, true); /* ACTIVE */
+            awaitGuard(1, 0);
+            check("bt:aa".equals(CarPlayApp.activeWirelessDeviceAddress()), "wireless address");
+            /* ACTIVATING repeated for the ACTIVE device does not un-establish it. */
+            CarPlayApp.onActivate(context, phone, "bt:aa", true, false);
+            check(CarPlayApp.isWirelessEstablished(), "repeated ACTIVATING ended the established session");
+            /* The session ends: the guard gives the profiles back. */
+            CarPlayApp.onDeactivate();
+            awaitGuard(1, 1);
+            check(CarPlayApp.activeWirelessDeviceAddress() == null, "address after the end");
+            /* A wired session never reaches the guard. */
+            CarPlayApp.onActivate(context, "usb-b", "0123", false, true);
+            settled();
+            CarPlayApp.onDeactivate();
+            Thread.sleep(200);
+            awaitGuard(1, 1);
+            /* Android Auto replaces an established wireless session; the late CarPlay
+             * disconnect is filtered out, so the hand-over itself must tell the guard. */
+            CarPlayApp.onActivate(context, phone, "bt:aa", true, true);
+            awaitGuard(2, 1);
+            CarPlayApp.onActivateAndroidAuto(new IContext() {});
+            awaitGuard(2, 2);
+            check(!CarPlayApp.isWirelessEstablished(), "wireless state survived the hand-over");
+            CarPlayApp.onDeactivate();
+            CarPlayApp.onDeactivateAndroidAuto();
+            Thread.sleep(200);
+            awaitGuard(2, 2);
         } else if (scenario.equals("bounce")) {
             CarPlayApp.onActivate(context);
             settled();

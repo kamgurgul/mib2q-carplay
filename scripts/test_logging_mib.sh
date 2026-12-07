@@ -13,7 +13,7 @@ for sh in $shells; do
     cp -R "$ROOT/mods/logging_MoreIncredibleBash/mod" "$T/card/"
     echo h > "$T/src/carplay_hook.log"; echo a > "$T/src/maneuver_render.log"; echo s > "$T/src/shmem_obj"
     # HMI crash evidence (#62): j9 cores and the HMI's ErrorDumpDir, capped at 1 MB per file.
-    echo j > "$T/core/j9.core.gz"; echo o > "$T/core/btstack.core.gz"
+    echo j > "$T/core/j9.core.gz"; echo b > "$T/core/btstack.core.gz"; echo o > "$T/core/radio_tuner.core.gz"
     echo e > "$T/errdump/hmi_error_1.txt"
     dd if=/dev/zero of="$T/errdump/big.dump" bs=4096 count=300 2>/dev/null
     export CP_CORE_DIR=$T/core CP_ERRDUMP_DIR=$T/errdump
@@ -22,7 +22,7 @@ for sh in $shells; do
     L=$T/card/carplay_logs
     [ -f "$L/001/tmp/carplay_hook.log" ] && [ -f "$L/002/tmp/maneuver_render.log" ] || fail "$sh" "logs not copied"
     [ ! -e "$L/001/tmp/shmem_obj" ] || fail "$sh" "shared-memory object copied"
-    [ -f "$L/001/core/j9.core.gz" ] && [ ! -e "$L/001/core/btstack.core.gz" ] || fail "$sh" "j9 core not copied (or a foreign core was)"
+    [ -f "$L/001/core/j9.core.gz" ] && [ -f "$L/001/core/btstack.core.gz" ] && [ ! -e "$L/001/core/radio_tuner.core.gz" ] || fail "$sh" "j9/btstack core not copied (or a foreign core was)"
     [ -f "$L/001/errdump/hmi_error_1.txt" ] && grep -q hmi_error_1 "$L/001/errdump_ls.txt" || fail "$sh" "HMI error dump not copied"
     [ "$(wc -c < "$L/001/errdump/big.dump" | tr -d ' ')" = 1048576 ] || fail "$sh" "error dump not capped at 1 MB"
     [ -e "$T/src/carplay_verbose" ] || fail "$sh" "no verbose marker"

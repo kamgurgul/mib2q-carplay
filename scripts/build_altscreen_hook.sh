@@ -30,7 +30,11 @@ fi
 
 echo "=== AltScreen Hook Build (Docker $IMG) ==="
 
-docker run --rm --platform=linux/amd64 -v "$PROJECT_DIR":/src "$IMG" bash -c '
+# Docker Desktop on Windows (Git Bash): Windows path for -v, no MSYS rewriting of container
+# arguments; elsewhere both are no-ops.
+DOCKER_SRC="$PROJECT_DIR"
+command -v cygpath >/dev/null 2>&1 && DOCKER_SRC="$(cygpath -m "$PROJECT_DIR")"
+MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src "$IMG" bash -c '
   set -e
   export PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
   export QNX_HOST=/opt/qnx650/host/linux/x86 QNX_TARGET=/opt/qnx650/target/qnx6

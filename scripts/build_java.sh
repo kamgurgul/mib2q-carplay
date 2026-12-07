@@ -35,9 +35,15 @@ BUILD_ID=$(printf '%s' "$BUILD_ID_RAW" | tr -cd 'A-Za-z0-9._-')
 
 echo "=== CarPlay Java Patch Build (Docker $IMG) ==="
 
-docker run --rm \
-  -v "$PROJECT_DIR":/src \
-  -v "$STOCK_DIR":/stock:ro \
+# Docker Desktop on Windows (Git Bash) needs Windows paths for -v and no MSYS path rewriting
+# of the container-side arguments; elsewhere both are no-ops.
+DOCKER_SRC="$PROJECT_DIR"; DOCKER_STOCK="$STOCK_DIR"
+if command -v cygpath >/dev/null 2>&1; then
+    DOCKER_SRC="$(cygpath -m "$PROJECT_DIR")"; DOCKER_STOCK="$(cygpath -m "$STOCK_DIR")"
+fi
+MSYS_NO_PATHCONV=1 docker run --rm \
+  -v "$DOCKER_SRC":/src \
+  -v "$DOCKER_STOCK":/stock:ro \
   -e BUILD_ID="$BUILD_ID" \
   -e STOCK_JAR_NAME="$STOCK_JAR_NAME" \
   "$IMG" bash -c '

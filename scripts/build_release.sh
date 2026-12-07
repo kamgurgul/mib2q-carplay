@@ -56,6 +56,18 @@ mkdir -p "$OUT/SD-CARD/mod/install" "$OUT/SD-CARD/mod/menu" "$OUT/SD-CARD/carpla
 # SD card: release payload
 for f in $RELEASE_FILES; do cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"; done
 echo "$VERSION" > "$OUT/SD-CARD/carplay/VERSION"
+# Wireless CarPlay stage (scripts/build_all.sh WIRELESS=1): checked file by file on the unit.
+if [ -f "$STAGED/wireless/manifest.json" ]; then
+    cp -R "$STAGED/wireless" "$OUT/SD-CARD/carplay/"
+    for f in wireless_install.py btstack_patcher.py si_wireless_patcher.py wifi_runtime.py; do
+        [ -s "$STAGED/$f" ] || { echo "ERROR: $STAGED/$f missing - run without NO_BUILD=1"; exit 1; }
+        cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"
+    done
+    mkdir -p "$OUT/SD-CARD/carplay/wifi"
+    cp -R "$STAGED/wifi/runtime" "$OUT/SD-CARD/carplay/wifi/"
+    chmod 755 "$OUT/SD-CARD/carplay/wireless/si_startup" "$OUT/SD-CARD/carplay/wireless/si/"* \
+        "$OUT/SD-CARD/carplay/wireless/hooks/"*
+fi
 
 # SD card: one-run setup + the two installers it calls
 cp "$PROJECT_DIR/deploy/release/setup_custom.sh" "$OUT/SD-CARD/mod/custom.sh"
@@ -86,6 +98,10 @@ cp "$PROJECT_DIR/LICENSE" "$OUT/LICENSE"
 echo "$VERSION" > "$OUT/VERSION"
 curl -fsSL "$FFMPEG_LICENSE_URL" -o "$OUT/licenses/FFmpeg-COPYING.LGPLv2.1" \
     || { echo "ERROR: could not fetch the FFmpeg LGPL text ($FFMPEG_LICENSE_URL)"; exit 1; }
+# Wireless CarPlay: Opus (built into libcarplay_hook.so), Monocypher (pairing), json-rust (daemon).
+[ -s "$PROJECT_DIR/build/opus-LICENSE.txt" ] && cp "$PROJECT_DIR/build/opus-LICENSE.txt" "$OUT/licenses/Opus-COPYING.txt"
+cp "$PROJECT_DIR/hook/wireless/monocypher/LICENCE.md" "$OUT/licenses/Monocypher-LICENCE.md"
+cp "$PROJECT_DIR/wireless/daemon/vendor/json/LICENSE-MIT" "$OUT/licenses/json-rust-LICENSE-MIT"
 
 find "$OUT" -name '*.sh' -exec chmod 755 {} +
 chmod 755 "$OUT/SD-CARD/carplay/maneuver_render" "$OUT/SD-CARD/carplay/altscreen_render" "$OUT/SD-CARD/carplay/nav_boost"

@@ -75,6 +75,13 @@ public final class CarPlayApp {
     private static int lifecycleGeneration;
     private static int lifecycleAppliedGeneration;
     private static IContext desiredContext;
+    private static Object desiredDeviceId;
+    /* Serialized BT-guard dispatcher so rapid activate/deactivate edges never reorder. */
+    private static final Object btGuardLock = new Object();
+    private static Thread btGuardThread;
+    private static int btGuardQueuedGen;
+    private static int btGuardHandledGen;
+    private static boolean btGuardWantActive;
     /* Looked up by name so inserting a module ahead of RgdModule cannot retarget
      * the navigation-service rebind onto AltScreen. */
     private static final int RGD_MODULE_INDEX = indexOf("rgd");
@@ -133,6 +140,129 @@ public final class CarPlayApp {
         return active ? owner : OWNER_NONE;
     }
 
+    /* ---- Wireless CarPlay (luka-dev MHI2Q-2026-12-06) -------------------------------------
+     * TerminalModeBapCombi reports which transport the CarPlay device uses. Only a wireless
+     * session that reached ACTIVE counts as established: CarPlayBtProfileGuard then takes the
+     * phone's stock Bluetooth profiles away (CarPlay carries audio and calls), and gives them
+     * back when the session ends. A wired session never touches Bluetooth. */
+    private static volatile boolean activeWireless = false;
+    private static volatile boolean activeEstablished = false;
+    private static volatile String activeWirelessAddress = null;
+    /* TMDevice unique id of the CarPlay device of this session (null: wired without one). */
+    private static volatile Object activeDeviceId = null;
+
+    /** True only while a wireless CarPlay session is ACTIVE. */
+    public static boolean isWirelessEstablished() {
+        return isActive() && activeWireless && activeEstablished;
+    }
+
+    /** Device address (raw bt: or SI uniqueId) of the established wireless session, or null. */
+    public static String activeWirelessDeviceAddress() {
+        return isWirelessEstablished() ? activeWirelessAddress : null;
+    }
+
+    /**
+     * CarPlay device ACTIVATING (established=false) or ACTIVE (established=true), with its transport. Repeats for the
+     * same device and state are cheap: only a change of session/wireless/peer state reaches the guard.
+     */
+    public static void onActivate(
+            Object context, Object deviceId, String deviceAddress, boolean wireless, boolean established) {
+        if (!(context instanceof IContext)) {
+            Log.e(TAG, "context is not IContext: " + context);
+            return;
+        }
+        Log.refreshLevel();
+        boolean notify = false;
+        boolean notifyActivated = false;
+        synchronized (lock) {
+            boolean wasEstablished = active && owner == OWNER_CARPLAY && activeWireless && activeEstablished;
+            String wasAddr = wasEstablished ? activeWirelessAddress : null;
+            /* ACTIVATING repeated for the device that is already ACTIVE keeps it established, as
+             * upstream: the guard would otherwise hand the Bluetooth profiles back mid-session. */
+            boolean sameSession =
+                    active && owner == OWNER_CARPLAY && deviceId != null && deviceId.equals(activeDeviceId);
+            activeWireless = wireless;
+            activeWirelessAddress = wireless ? deviceAddress : null;
+            activeEstablished = established || (sameSession && activeEstablished);
+            activeDeviceId = deviceId;
+            publishActivateLocked((IContext) context, OWNER_CARPLAY, deviceId);
+            boolean nowEstablished = active && owner == OWNER_CARPLAY && activeWireless && activeEstablished;
+            String nowAddr = nowEstablished ? activeWirelessAddress : null;
+            boolean peerChanged =
+                    wasEstablished && nowEstablished && (wasAddr == null ? nowAddr != null : !wasAddr.equals(nowAddr));
+            if (wasEstablished != nowEstablished || peerChanged) {
+                notify = true;
+                notifyActivated = nowEstablished;
+            }
+        }
+        if (notify) notifyBtGuard(notifyActivated);
+    }
+
+    /* Caller holds lock. Clears wireless flags and returns true if an established wireless session ended. */
+    private static boolean clearWirelessLocked() {
+        boolean was = activeWireless && activeEstablished;
+        activeWireless = false;
+        activeEstablished = false;
+        activeWirelessAddress = null;
+        activeDeviceId = null;
+        return was;
+    }
+
+    /* Serialized single-worker DSI notification off the TerminalMode callback thread. */
+    private static void notifyBtGuard(boolean activated) {
+        synchronized (btGuardLock) {
+            btGuardWantActive = activated;
+            btGuardQueuedGen++;
+            if (btGuardThread == null || !btGuardThread.isAlive()) {
+                Thread t =
+                        new Thread(
+                                new Runnable() {
+                                    public void run() {
+                                        btGuardLoop();
+                                    }
+                                },
+                                "carplay-btguard");
+                t.setDaemon(true);
+                btGuardThread = t;
+                try {
+                    t.start();
+                } catch (Throwable x) {
+                    btGuardThread = null;
+                    Log.w(TAG, "bt guard worker start: " + x);
+                }
+            }
+            btGuardLock.notifyAll();
+        }
+    }
+
+    private static void btGuardLoop() {
+        while (true) {
+            int gen;
+            boolean want;
+            synchronized (btGuardLock) {
+                while (btGuardHandledGen == btGuardQueuedGen) {
+                    try {
+                        btGuardLock.wait();
+                    } catch (InterruptedException e) {
+                        /* persistent daemon worker */
+                    }
+                }
+                gen = btGuardQueuedGen;
+                want = btGuardWantActive;
+            }
+            try {
+                if (want) com.luka.carplay.connectivity.CarPlayBtProfileGuard.onCarPlayActivated();
+                else com.luka.carplay.connectivity.CarPlayBtProfileGuard.onCarPlayDeactivated();
+            } catch (Throwable x) {
+                Log.w(TAG, "bt guard: " + x);
+            } finally {
+                synchronized (btGuardLock) {
+                    if (btGuardHandledGen < gen) btGuardHandledGen = gen;
+                }
+            }
+        }
+    }
+
     /**
      * Bring the transport up ALWAYS-ON, independent of any CarPlay session. Called from the patched
      * TerminalModeBapCombi.init() (component start / boot), so the C hook can connect once and stay connected —
@@ -148,67 +278,104 @@ public final class CarPlayApp {
             }
         }
         Log.i(TAG, "transport up (bus always-on) build=" + BUILD_ID);
+        /* Wireless CarPlay: settings push server and Bluetooth guard, when installed. */
+        try {
+            com.luka.carplay.connectivity.WirelessSettings.boot(framework());
+        } catch (Throwable t) {
+            Log.w(TAG, "wireless settings: " + t);
+        }
     }
 
     public static void onActivate(Object context) {
-        publishActivate(context, OWNER_CARPLAY);
-    }
-
-    /**
-     * Android Auto device ACTIVATING/ACTIVE (AaBridge). A newer session of either kind replaces the current one: the
-     * worker restarts the modules for the new owner.
-     */
-    public static void onActivateAndroidAuto(Object context) {
-        publishActivate(context, OWNER_ANDROID_AUTO);
-    }
-
-    private static void publishActivate(Object context, int newOwner) {
         if (!(context instanceof IContext)) {
             Log.e(TAG, "context is not IContext: " + context);
             return;
         }
         Log.refreshLevel();
+        boolean wasWireless;
         synchronized (lock) {
-            ensureLifecycleWorkerLocked();
-            /* ACTIVATING may be repeated for the same TMDevice.  Publishing the
-             * same desired edge twice must not restart modules that are already
-             * converging on the worker/retry path. */
-            if (active && desiredContext == context && owner == newOwner) return;
-            active = true; /* visible to stock HMI immediately */
-            owner = newOwner;
-            desiredContext = (IContext) context;
-            serviceChangeGeneration++;
-            lifecycleGeneration++;
-            lock.notifyAll();
+            wasWireless = clearWirelessLocked();
+            publishActivateLocked((IContext) context, OWNER_CARPLAY, null);
         }
+        if (wasWireless) notifyBtGuard(false);
+    }
+
+    /**
+     * Android Auto device ACTIVATING/ACTIVE (AaBridge). A newer session of either kind replaces the current one: the
+     * worker restarts the modules for the new owner. Also notifies CarPlayBtProfileGuard so the BT beacon turns off and
+     * any previous Wireless CarPlay peer's BT profiles are restored without touching Android Auto's BT link.
+     */
+    public static void onActivateAndroidAuto(Object context) {
+        if (!(context instanceof IContext)) {
+            Log.e(TAG, "context is not IContext: " + context);
+            return;
+        }
+        Log.refreshLevel();
+        boolean wasWireless;
+        synchronized (lock) {
+            wasWireless = clearWirelessLocked();
+            publishActivateLocked((IContext) context, OWNER_ANDROID_AUTO, null);
+        }
+        if (wasWireless) notifyBtGuard(false);
+    }
+
+    private static boolean sameDevice(Object a, Object b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    private static void publishActivateLocked(IContext context, int newOwner, Object deviceId) {
+        ensureLifecycleWorkerLocked();
+        /* ACTIVATING may be repeated for the same TMDevice.  Publishing the
+         * same desired edge twice must not restart modules that are already
+         * converging on the worker/retry path.  A different CarPlay deviceId
+         * (Phone A -> Phone B) must restart cleanly. */
+        if (active && desiredContext == context && owner == newOwner && sameDevice(desiredDeviceId, deviceId)) return;
+        active = true; /* visible to stock HMI immediately */
+        owner = newOwner;
+        desiredContext = context;
+        desiredDeviceId = deviceId;
+        serviceChangeGeneration++;
+        lifecycleGeneration++;
+        lock.notifyAll();
     }
 
     /**
      * ownerFilter: only end a session of that owner (OWNER_ANY = whichever is active), so a late disconnect of the
      * previous phone cannot end the next phone's session.
      */
-    private static int publishDeactivate(int ownerFilter) {
+    private static int publishDeactivate(int ownerFilter, boolean clearWirelessOnEnd) {
+        boolean wasWireless = false;
+        int gen;
         synchronized (lock) {
             ensureLifecycleWorkerLocked();
-            if (!active && desiredContext == null) return lifecycleGeneration;
-            if (active && (owner & ownerFilter) == 0) return lifecycleGeneration;
-            active = false; /* release stock HMI immediately */
-            owner = OWNER_NONE;
-            desiredContext = null;
-            serviceChangeGeneration++;
-            lifecycleGeneration++;
-            lock.notifyAll();
-            return lifecycleGeneration;
+            if (!active && desiredContext == null) {
+                if (clearWirelessOnEnd) wasWireless = clearWirelessLocked();
+                gen = lifecycleGeneration;
+            } else if (active && (owner & ownerFilter) == 0) {
+                gen = lifecycleGeneration;
+            } else {
+                active = false; /* release stock HMI immediately */
+                owner = OWNER_NONE;
+                desiredContext = null;
+                desiredDeviceId = null;
+                if (clearWirelessOnEnd) wasWireless = clearWirelessLocked();
+                serviceChangeGeneration++;
+                lifecycleGeneration++;
+                lock.notifyAll();
+                gen = lifecycleGeneration;
+            }
         }
+        if (wasWireless) notifyBtGuard(false);
+        return gen;
     }
 
     public static void onDeactivate() {
-        publishDeactivate(OWNER_CARPLAY);
+        publishDeactivate(OWNER_CARPLAY, true);
     }
 
     /** Android Auto device gone (AaBridge). */
     public static void onDeactivateAndroidAuto() {
-        publishDeactivate(OWNER_ANDROID_AUTO);
+        publishDeactivate(OWNER_ANDROID_AUTO, false);
     }
 
     /**
@@ -216,7 +383,7 @@ public final class CarPlayApp {
      * TerminalMode closes its OSGi trackers; the bound prevents a broken module from hanging HMI shutdown.
      */
     public static void onDeactivateAndWait() {
-        int generation = publishDeactivate(OWNER_ANY);
+        int generation = publishDeactivate(OWNER_ANY, true);
         long deadline = System.currentTimeMillis() + 3000L;
         synchronized (lock) {
             while (lifecycleAppliedGeneration != generation && lifecycleGeneration == generation) {

@@ -6,6 +6,32 @@
 DIODIR=${DIODIR:-/mnt/app/eso/bin/apps}
 H=${H:-/mnt/app/root/hooks}
 WLOG=${WLOG:-/tmp/carplay_wrapper.log}
+
+# Wireless CarPlay without a dongle (luka-dev MHI2Q-2026-12-06). The installer puts
+# dio_owner_exec here only when the unit's own btstack, smartphone_integrator and AirPlay
+# receiver passed the wireless checks; without it this script stays the wired wrapper.
+# The patched SI starts this child for USB and for Wi-Fi alike; CARPLAY_DIO_OWNER_MODE
+# says which.  dio_owner_exec serialises the two owners (its locks stay held across both
+# execs) and publishes the generation itself.
+WIRELESS_INSTALLED=
+if [ -x "$H/dio_owner_exec" ]; then
+    WIRELESS_INSTALLED=1
+    # Native owner publication needs a filesystem with rename (qnx4 /ramdisk/var/run).
+    if [ -d /ramdisk/var/run ] && [ -w /ramdisk/var/run ]; then
+        export OWNER_FILE=${OWNER_FILE:-/ramdisk/var/run/.carplay_dio_generation}
+    else
+        export OWNER_FILE=${OWNER_FILE:-/mnt/persist/.carplay_dio_generation}
+    fi
+    export CP_AIRPLAY_PORT=5000
+    export CARPLAY_REQUIRE_BRIDGE_QUIESCE=1
+    # Claim dio ownership before publishing the generation or forking its monitor.
+    if [ "${CARPLAY_DIO_OWNER_CLAIMED:-0}" != 1 ]; then
+        export CARPLAY_DIO_PUBLISH_OWNER=1
+        OWNER_MODE=${CARPLAY_DIO_OWNER_MODE:-wired}
+        case "$OWNER_MODE" in wired|wireless) ;; *) exit 78 ;; esac
+        exec "$H/dio_owner_exec" "$OWNER_MODE" "$H/carplay_startup.sh" "$@"
+    fi
+fi
 OWNER_FILE=${OWNER_FILE:-/tmp/carplay_supervisor.owner}
 DIO_PID=$$
 MONITOR_PID=
@@ -37,13 +63,12 @@ trap 'startup_fail' 1 2 15
 cd "$DIODIR" 2>/dev/null || startup_fail
 
 # Never expose a partially-written owner file to an older monitor.
-OWNER_STAGE=${OWNER_FILE}.${DIO_PID}
-echo "$DIO_PID" > "$OWNER_STAGE" || startup_fail
-mv "$OWNER_STAGE" "$OWNER_FILE" || startup_fail
-echo "===== CarPlay generation pid=$DIO_PID ppid=${PPID:-unknown} =====" >> "$WLOG"
-
-LD_PRELOAD= "$H/carplay_monitor.sh" "$DIO_PID" </dev/null >>"$WLOG" 2>&1 &
-MONITOR_PID=$!
+if [ "${CARPLAY_DIO_GENERATION_PUBLISHED:-0}" != 1 ]; then
+    OWNER_STAGE=${OWNER_FILE}.${DIO_PID}
+    echo "$DIO_PID" > "$OWNER_STAGE" || startup_fail
+    mv "$OWNER_STAGE" "$OWNER_FILE" || startup_fail
+fi
+echo "===== CarPlay generation pid=$DIO_PID ppid=${PPID:-unknown} mode=${CARPLAY_DIO_OWNER_MODE:-wired} =====" >> "$WLOG"
 
 # Only dio_manager receives the hook. The monitor and the renderer explicitly
 # clear LD_PRELOAD.
@@ -68,16 +93,54 @@ export IAP2_PHONE_BATTERY=on
 
 #
 # AltScreen (optional): if the CarPlay cluster-VIDEO hook is installed, preload
-# it ALONGSIDE the RGI hook. The RGI hook interposes iAP2/Cinemo (route
-# guidance, cover art); the AltScreen hook interposes AirPlay session/stream 111
-# (cluster video). Disjoint symbol sets, so load order is not sensitive. Absent
-# file => plain RGI behaviour, unchanged.
-CP_PRELOAD="$H/libcarplay_hook.so"
-if [ -r "$H/libaltscreen111_mhi2q.so" ]; then
-    CP_PRELOAD="$CP_PRELOAD:$H/libaltscreen111_mhi2q.so"
-    echo "[startup] altscreen hook present; dual LD_PRELOAD" >> "$WLOG"
+# it AFTER libcarplay_hook.so. Both hooks interpose AirPlayCopyServerInfo and
+# AirPlayReceiverSession{Setup,Control,TearDown}, so libcarplay_hook.so must
+# precede libaltscreen111_mhi2q.so in LD_PRELOAD (especially over Wi-Fi where
+# the wireless module prepares stream-111 keys first). Absent file => plain RGI.
+# Validate wireless env and hook BEFORE spawning carplay_monitor.sh so a failed
+# preflight never starts background monitors/renderers unnecessarily.
+if [ "${CARPLAY_DIO_OWNER_MODE:-}" = wireless ]; then
+    # Per-unit access point, Bluetooth and receiver identity (wireless_autoconf).
+    CP_ENV=${CP_ENV_FILE:-${CP_CONFIG:-/mnt/persist/carplay/wireless_carplay.env}}
+    [ -r "$CP_ENV" ] || CP_ENV=$H/wireless_carplay.env
+    [ -r "$CP_ENV" ] || startup_fail
+    . "$CP_ENV" || startup_fail
+    export CARPLAY_DIO_OWNER_MODE=wireless
+    if [ -n "${CP_SI_EPOCH:-}" ]; then
+        export CP_MDNS_MANAGED=1
+        export CP_MDNS_BINARY=${CP_MDNS_BINARY:-/mnt/app/armle/usr/sbin/mdnsd}
+    fi
+    WIRELESS_HOOK=${CP_WIRELESS_HOOK:-$H/libcarplay_hook.so}
+    [ -r "$WIRELESS_HOOK" ] || startup_fail
+    # Cockpit map over Wi-Fi: the AltScreen hook takes stream 111's paired key from the
+    # wireless module (carplay_wireless_alt_*), so it goes after the hook here too.
+    # The marker (wireless_autoconf rewrites the env file) or CP_WIRELESS_ALT=0 leaves it
+    # out; the wireless module then refuses stream 111 as well.
+    [ -e "${CP_WIRELESS_ALT_OFF:-/mnt/app/root/carplay_wireless_alt.off}" ] && export CP_WIRELESS_ALT=0
+    CP_PRELOAD="$WIRELESS_HOOK"
+    if [ "${CP_WIRELESS_ALT:-1}" != 0 ] && [ -r "$H/libaltscreen111_mhi2q.so" ]; then
+        CP_PRELOAD="$CP_PRELOAD:$H/libaltscreen111_mhi2q.so"
+        echo "[startup] wireless session: altscreen hook present; dual LD_PRELOAD" >> "$WLOG"
+    else
+        echo "[startup] wireless session: hook only (no AltScreen over Wi-Fi)" >> "$WLOG"
+    fi
+else
+    CP_PRELOAD="$H/libcarplay_hook.so"
+    if [ -r "$H/libaltscreen111_mhi2q.so" ]; then
+        CP_PRELOAD="$CP_PRELOAD:$H/libaltscreen111_mhi2q.so"
+        echo "[startup] altscreen hook present; dual LD_PRELOAD" >> "$WLOG"
+    fi
+fi
+
+# A wireless dio_manager outside SI (no CP_SI_EPOCH) is a bare receiver: no renderers.
+if [ "${CARPLAY_DIO_OWNER_MODE:-}" != wireless ] || [ -n "${CP_SI_EPOCH:-}" ]; then
+    LD_PRELOAD= "$H/carplay_monitor.sh" "$DIO_PID" </dev/null >>"$WLOG" 2>&1 &
+    MONITOR_PID=$!
 fi
 export LD_PRELOAD="$CP_PRELOAD"
+
+# Wireless installs: resolve dio_manager's libairplay.so from the installed app image.
+[ -n "$WIRELESS_INSTALLED" ] && export LD_LIBRARY_PATH=/mnt/app/eso/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 echo "[startup] exec dio_manager pid=$DIO_PID monitor=$MONITOR_PID" >> "$WLOG"
 exec "$DIODIR/dio_manager" "$@"

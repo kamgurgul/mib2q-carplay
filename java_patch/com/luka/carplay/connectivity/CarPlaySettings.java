@@ -17,7 +17,14 @@ public final class CarPlaySettings {
     public static final int AA_MAP = 10, AA_DAYNIGHT = 11, PAUSE_HIDDEN = 12;
     /* Cluster video decoder and the cluster stream's frame rate, both phone types. */
     public static final int HW_DECODER = 13, FPS = 14;
-    public static final int COUNT = 15;
+    /* Wireless CarPlay without a dongle (luka-dev MHI2Q-2026-12-06): the wireless-daemon gets
+     * both over 127.0.0.1:19811 (WirelessSettings). */
+    public static final int WIRELESS = 15, WIFI_INTERNET = 16;
+    /* NAV/MEDIA/TEL/RADIO open CarPlay (luka-dev PR #109), on by default. */
+    public static final int CONSOLE_KEYS = 17;
+    /* Wireless Android Auto without a dongle (BT RFCOMM + Wi-Fi AP + TCP 5277), on by default. */
+    public static final int WIRELESS_AA = 18;
+    public static final int COUNT = 19;
     /* Frame rates offered: 30 (default, no file) or 60, the two Android Auto knows; the CarPlay
      * hook takes the same file. The cockpit itself captures the map at 30 fps. */
     private static final int[] FPS_VALUES = {30, 60};
@@ -39,9 +46,13 @@ public final class CarPlaySettings {
         "root/aa_cluster.daynight",
         "root/cluster_video.pause_hidden",
         "root/altscreen_render.hwdecode.off",
-        "root/mibr-carplay111-fps"
+        "root/mibr-carplay111-fps",
+        "root/carplay_wireless.off",
+        "root/carplay_wifi_internet",
+        "root/carplay_console_keys.off",
+        "root/aa_wireless.off"
     };
-    private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+    private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1};
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
 
@@ -73,11 +84,17 @@ public final class CarPlaySettings {
 
     /** Marker files: the file's presence alone is the setting. Off markers mean 0 when present. */
     private static boolean offMarker(int key) {
-        return key == MAP || key == GUIDANCE || key == PREVIEW || key == AA_MAP;
+        return key == MAP
+                || key == GUIDANCE
+                || key == PREVIEW
+                || key == AA_MAP
+                || key == WIRELESS
+                || key == CONSOLE_KEYS
+                || key == WIRELESS_AA;
     }
 
     private static boolean onMarker(int key) {
-        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN;
+        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
     }
 
     /** Settings that change the CarPlay cluster URL (the hook re-sends showUI for them). */

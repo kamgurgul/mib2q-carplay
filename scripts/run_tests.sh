@@ -53,6 +53,16 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror \
     hook/framework/iap2_protocol.c -lpthread -lz -lm -o "$OUT/coverart_pipeline"
 "$OUT/coverart_pipeline"
 
+printf '%-32s ' wireless_pairing_test
+# hook/wireless/pairing_oss.c in a host shared library, driven by an independent Python client.
+# Under SANITIZE=1 the library is instrumented, so the interpreter needs the runtimes first.
+if [ "${SANITIZE:-0}" != 0 ] && [ "$(uname)" = Linux ]; then
+    LD_PRELOAD="$(command cc -print-file-name=libasan.so):$(command cc -print-file-name=libubsan.so)" \
+        ASAN_OPTIONS="$ASAN_OPTIONS:detect_leaks=0" python3 -I tests/test_wireless_pairing.py
+else
+    SANITIZE= python3 -I tests/test_wireless_pairing.py
+fi
+
 printf '%-32s ' rgd_lane_cache_test
 python3 -I tests/test_rgd_lane_cache.py
 
@@ -124,11 +134,17 @@ sh scripts/test_gem_menu.sh
 printf '%-32s ' supervisor_lifecycle_test
 sh scripts/test_supervisor_lifecycle.sh
 
+printf '%-32s ' startup_wireless_test
+sh scripts/test_startup_wireless.sh
+
 printf '%-32s ' install_listing_test
 sh scripts/test_install_listing.sh
 
 printf '%-32s ' install_payload_test
 sh scripts/test_install_payload.sh
+
+printf '%-32s ' install_wireless_test
+sh scripts/test_install_wireless.sh
 
 printf '%-32s ' altscreen_view_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ialtscreen_render \
@@ -210,6 +226,29 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
     altscreen_hook/src/alt111_resync.c -lpthread -ldl -o "$OUT/alt111_log"
 "$OUT/alt111_log" "$OUT/alt111_log.d"
 
+printf '%-32s ' alt111_wireless_test
+# Cockpit map over wireless CarPlay: paired stream-111 key claim and ChaCha20-Poly1305 frames.
+# -rdynamic: the receiver finds the stand-in hook exports via dlsym(RTLD_DEFAULT).
+mkdir -p "$OUT/alt111_wireless.d"
+cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
+    -Ialtscreen_hook/include tests/alt111_wireless_test.c altscreen_hook/src/alt111_profile.c \
+    altscreen_hook/src/alt111_control.c altscreen_hook/src/alt111_video.c \
+    altscreen_hook/src/alt111_resync.c hook/wireless/pairing_crypto.c hook/wireless/monocypher/monocypher.c \
+    hook/wireless/monocypher/monocypher-ed25519.c -lpthread -ldl -o "$OUT/alt111_wireless"
+"$OUT/alt111_wireless" "$OUT/alt111_wireless.d" 2>/dev/null
+
+printf '%-32s ' wireless_media_contract_test
+# Upstream's hook/wireless/media.c contract (verbatim), with the stream-111 admission the
+# cockpit map uses over Wi-Fi (-DCARPLAY_WIRELESS_ALT=1, as build_hook.sh builds it).
+# Section GC drops media.c paths the fixtures do not provide.
+cc -DCARPLAY_WIRELESS_ALT=1 -D_GNU_SOURCE -O1 -g -pthread -DENABLE_LOGGING=0 -ffunction-sections -fdata-sections \
+    tests/wireless_media_contract_main.c tests/wireless_media_contract_test.c \
+    hook/wireless/mainhigh_control.c hook/wireless/iap_channel.c "$DEAD_STRIP" -ldl \
+    -o "$OUT/wireless_media_contract"
+# Not piped: a pipeline would report tail's status and hide a failed assertion.
+"$OUT/wireless_media_contract" > "$OUT/wireless_media_contract.log"
+tail -1 "$OUT/wireless_media_contract.log"
+
 printf '%-32s ' alt111_control_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ialtscreen_hook/include \
     tests/alt111_control_test.c altscreen_hook/src/alt111_control.c \
@@ -231,7 +270,7 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
 
 printf '%-32s ' aa_uiconfig_test
 # -rdynamic: the hook finds the fake queueOutgoing via dlsym(RTLD_DEFAULT) (Linux needs the export).
-cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
+cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
     "-DAA_VIEW_PATH=\"$OUT/aa_view\"" "-DAA_FILE_INSETS=\"$OUT/aa_insets\"" "-DAA_FILE_DPI=\"$OUT/aa_dpi\"" \
     "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" \
     tests/aa_uiconfig_test.c -ldl -o "$OUT/aa_uiconfig"
@@ -354,6 +393,26 @@ echo "Android Auto tee port $hook_port: hook and renderer agree"
 
 printf '%-32s ' aa_startup_test
 sh scripts/test_aa_startup.sh
+
+printf '%-32s ' aa_wireless_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread -D_GNU_SOURCE -Iaa_hook \
+    tests/aa_wireless_test.c aa_hook/aa_wireless.c -lpthread -ldl -o "$OUT/aa_wireless"
+"$OUT/aa_wireless"
+
+printf '%-32s ' si_controller_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function -Iwireless/si \
+    wireless/si/test_si_controller.c wireless/si/si_wire.c wireless/si/si_policy.c \
+    wireless/si/si_controller.c wireless/si/si_envv.c -lpthread -o "$OUT/si_controller"
+"$OUT/si_controller"
+
+printf '%-32s ' si_envv_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -Iwireless/si \
+    wireless/si/test_envv_native.c wireless/si/si_envv.c -o "$OUT/si_envv"
+"$OUT/si_envv"
+
+printf '%-32s ' binpatch_py_check
+python3 -m py_compile deploy/binpatch/btstack_patcher.py deploy/binpatch/si_wireless_patcher.py deploy/binpatch/wifi_runtime.py
+echo "binpatch py_compile: PASS"
 
 printf '%-32s ' rgi_persistence_contract
 # RouteManager stores DSIResponseContainer.isRgActive() at standby: phone RGI must use

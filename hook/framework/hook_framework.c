@@ -18,6 +18,66 @@
 
 DEFINE_LOG_MODULE(HOOK);
 
+#if HOOK_WIRELESS
+/* Wireless CarPlay (luka-dev MHI2Q-2026-12-06): no Cinemo iAP2 link exists in a wireless
+ * dio_manager.  The Rust wireless-daemon owns iAP2 and hands the semantic messages to
+ * mhi2q_wireless_iap2_receive() below; frames the modules inject wait in this queue until
+ * the daemon collects them with mhi2q_wireless_iap2_outgoing(). */
+#include "../wireless/iap2_semantic.h"
+#define SEMANTIC_QUEUE_CAP 64u
+static pthread_mutex_t semantic_rx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t semantic_tx = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    uint8_t bytes[512];
+    size_t length;
+} semantic_queue[SEMANTIC_QUEUE_CAP];
+static unsigned semantic_head, semantic_count;
+static int semantic_active;
+static unsigned semantic_location;
+static uint16_t semantic_msgid(const uint8_t* frame, size_t size) {
+    return (frame && size >= 6) ? (uint16_t)(((uint16_t)frame[4] << 8) | frame[5]) : 0;
+}
+static hook_result_t semantic_send(const uint8_t* frame, size_t size) {
+    pthread_mutex_lock(&semantic_tx);
+    if (!semantic_active || !frame || !size || size > 512) {
+        pthread_mutex_unlock(&semantic_tx);
+        return HOOK_ERR_IO;
+    }
+    if (semantic_count == SEMANTIC_QUEUE_CAP) {
+        /* Never let periodic GPS/NMEA (0xFFFB) starve telephony or RGI commands:
+         * drop incoming GPS when full, or evict the oldest queued 0xFFFB for control frames. */
+        unsigned evicted = SEMANTIC_QUEUE_CAP;
+        if (semantic_msgid(frame, size) == 0xfffbu) {
+            pthread_mutex_unlock(&semantic_tx);
+            return HOOK_ERR_IO;
+        }
+        for (unsigned k = 0; k < semantic_count; ++k) {
+            unsigned idx = (semantic_head + k) % SEMANTIC_QUEUE_CAP;
+            if (semantic_msgid(semantic_queue[idx].bytes, semantic_queue[idx].length) == 0xfffbu) {
+                evicted = k;
+                break;
+            }
+        }
+        if (evicted == SEMANTIC_QUEUE_CAP) {
+            pthread_mutex_unlock(&semantic_tx);
+            return HOOK_ERR_IO;
+        }
+        for (unsigned k = evicted; k + 1 < semantic_count; ++k) {
+            unsigned dst = (semantic_head + k) % SEMANTIC_QUEUE_CAP;
+            unsigned src = (semantic_head + k + 1) % SEMANTIC_QUEUE_CAP;
+            semantic_queue[dst] = semantic_queue[src];
+        }
+        --semantic_count;
+    }
+    unsigned i = (semantic_head + semantic_count) % SEMANTIC_QUEUE_CAP;
+    memcpy(semantic_queue[i].bytes, frame, size);
+    semantic_queue[i].length = size;
+    ++semantic_count;
+    pthread_mutex_unlock(&semantic_tx);
+    return HOOK_OK;
+}
+#endif
+
 #define MAX_MODULES             16
 #define INJECT_QUEUE_CAPACITY   8
 #define INJECT_FRAME_CAPACITY   512
@@ -613,6 +673,17 @@ void hook_framework_shutdown(void) {
     memset(&g_fw.ctx.inject, 0, sizeof(g_fw.ctx.inject));
     pthread_mutex_unlock(&g_fw.lock);
 
+#if HOOK_WIRELESS
+    /* Fence in-flight wireless semantic / NMEA callbacks before tearing down modules. */
+    pthread_mutex_lock(&semantic_rx);
+    pthread_mutex_lock(&semantic_tx);
+    semantic_active = 0;
+    semantic_head = semantic_count = 0;
+    semantic_location = 0;
+    pthread_mutex_unlock(&semantic_tx);
+    pthread_mutex_unlock(&semantic_rx);
+#endif
+
     notify_state(HOOK_EVENT_SHUTDOWN, NULL);
     STATE_TRACE("HOOK_SHUTDOWN", "pid=%d", (int)getpid());
 
@@ -727,6 +798,9 @@ hook_result_t hook_inject_frame(const uint8_t* frame, size_t frame_len) {
         read_be16(frame + 2) != frame_len)
         return HOOK_ERR_PARAM;
     if (!g_fw.initialized || g_fw.shutting_down) return HOOK_ERR_INIT;
+#if HOOK_WIRELESS
+    if (cp_dio_owner_is_wireless()) return semantic_send(frame, frame_len);
+#endif
 
     resolve_functions();
     if (!g_fw.real_iap_send_iap2 || !g_fw.real_iap_addref || !g_fw.real_iap_release) return HOOK_ERR_INIT;
@@ -1048,6 +1122,174 @@ HOOK_EXPORT int _ZN12NmeTransport4RecvER8NmeArrayIhE(void* self, void* out_array
  * dio_manager's dlopen/link, before dio has initialised itself.  Every hooked Cinemo/NME
  * boundary lazily calls hook_framework_init() on its first invocation, so all hook-owned
  * work starts on the first real iAP2 call. */
+
+/* Upstream logs the carplay0 (USB NCM) carrier from the AirPlay seams; not ported. */
+void hook_note_ncm_carrier(const char* stage) {
+    (void)stage;
+}
+
+#if HOOK_WIRELESS
+/* Wireless iAP2, from luka-dev MHI2Q-2026-12-06 (hook/framework/hook_framework.c).
+ * The receiver bridge (wireless/receiver_bridge, built into this library) calls these on
+ * behalf of the wireless-daemon: Identification starts a semantic session that runs the
+ * modules' Identify preparation, then the messages they subscribe to arrive here, and what
+ * they inject leaves through the outgoing queue.  Inert unless the owner mode is wireless. */
+HOOK_EXPORT int mhi2q_wireless_iap2_receive(unsigned kind, const uint8_t* data, size_t size) {
+    int result = -1;
+    if (!cp_dio_owner_is_wireless() || !getenv("CP_SI_EPOCH") || !data || !size || size > 8191 ||
+        (kind == CP_IAP2_BEGIN && size > 4096) || kind > CP_IAP2_FILE)
+        return -1;
+    if (hook_framework_init() != HOOK_OK || g_fw.shutting_down) return 0;
+    pthread_mutex_lock(&semantic_rx);
+    if (g_fw.shutting_down) {
+        pthread_mutex_unlock(&semantic_rx);
+        return 0;
+    }
+    if (kind == CP_IAP2_BEGIN) {
+        iap2_tlv_t component, id;
+        int already;
+        uint8_t identify[8192];
+        size_t used = size;
+        if (!iap2_validate_frame(data, size) || read_be16(data + 2) != size || read_be16(data + 4) != 0x1d01 ||
+            !iap2_find_tlv(data + 6, size - 6, 30, &component) ||
+            !iap2_find_tlv(component.value, component.value_len, 0, &id) || id.value_len != 2 ||
+            read_be16(id.value) != 16)
+            goto done;
+        pthread_mutex_lock(&semantic_tx);
+        already = semantic_active;
+        pthread_mutex_unlock(&semantic_tx);
+        if (already) {
+            uint8_t request[144];
+            size_t length;
+            notify_transport_recv_reset();
+            pthread_mutex_lock(&semantic_tx);
+            semantic_head = semantic_count = 0;
+            pthread_mutex_unlock(&semantic_tx);
+            notify_state(HOOK_EVENT_RESYNC, NULL);
+            length = iap2_build_now_playing_start(request, sizeof(request));
+            if (length) (void)hook_inject_message(0x5000, request, length);
+            result = 1;
+            goto done;
+        }
+        handle_state_messages(IAP2_MSG_IDENTIFY_START);
+        semantic_location = 0;
+        /* Run the same module preparation as wired Encode on bounded owned storage. The
+         * daemon's Identification already advertised these capabilities; this initializes
+         * their parsers/subscriptions. */
+        memcpy(identify, data, size);
+        for (int i = 0; i < g_fw.module_count; ++i) {
+            hook_module_t* mod = &g_fw.modules[i];
+            if (mod->active && mod->def.on_identify)
+                used = mod->def.on_identify(&g_fw.ctx, identify, used, sizeof(identify));
+            if (used > sizeof(identify)) goto done;
+        }
+        pthread_mutex_lock(&semantic_tx);
+        semantic_active = 1;
+        semantic_head = semantic_count = 0;
+        pthread_mutex_unlock(&semantic_tx);
+        handle_state_messages(IAP2_MSG_IDENTIFY_ACCEPTED);
+        handle_state_messages(IAP2_MSG_AUTH_SUCCESS);
+        /* Route subscription must not depend on an incidental GPS packet. */
+        notify_transport_send(IAP2_MSG_LOCATION_INFO);
+        result = 1;
+    } else if (semantic_active && kind == CP_IAP2_CONTROL) {
+        iap2_frame_t frame;
+        if (!iap2_validate_frame(data, size) || read_be16(data + 2) != size || !iap2_find_frame(data, size, &frame))
+            goto done;
+        switch (frame.msgid) {
+        case 0x5001:
+        case 0x5201:
+        case 0x5202:
+        case 0x5204:
+        case 0xa100:
+        case 0xa102:
+        case 0xfffa:
+        case 0xfffc:
+        case 0x4155:
+        case 0x4158:
+        case 0x4171:
+        case 0xae01: break;
+        default: goto done;
+        }
+        if (frame.msgid == 0xfffc) semantic_location = 0;
+        if (frame.msgid == 0xfffa) {
+            unsigned requested = 0;
+            size_t off = 6;
+            while (off < size) {
+                iap2_tlv_t t;
+                if (!iap2_parse_tlv(data + off, size - off, &t)) goto done;
+                if (t.id == 1) requested |= 1;
+                if (t.id == 2) requested |= 2;
+                off += t.len;
+            }
+            semantic_location = requested;
+        }
+        (void)dispatch_message(&frame, MSG_DIR_INCOMING, data, size);
+        result = 1;
+    } else if (semantic_active && kind == CP_IAP2_FILE) {
+        for (int i = 0; i < g_fw.module_count; ++i) {
+            hook_module_t* mod = &g_fw.modules[i];
+            if (mod->active && mod->def.on_file_transfer) mod->def.on_file_transfer(data, size);
+        }
+        result = 1;
+    }
+done:
+    pthread_mutex_unlock(&semantic_rx);
+    return result;
+}
+
+HOOK_EXPORT int mhi2q_wireless_iap2_outgoing(uint8_t* data, size_t capacity) {
+    int result = 0;
+    if (!data || capacity < 512 || !cp_dio_owner_is_wireless()) return -1;
+    pthread_mutex_lock(&semantic_tx);
+    if (semantic_active && semantic_count) {
+        size_t size = semantic_queue[semantic_head].length;
+        memcpy(data, semantic_queue[semantic_head].bytes, size);
+        semantic_head = (semantic_head + 1) % SEMANTIC_QUEUE_CAP;
+        --semantic_count;
+        result = (int)size;
+    }
+    pthread_mutex_unlock(&semantic_tx);
+    return result;
+}
+
+HOOK_EXPORT int mhi2q_wireless_iap2_nmea(const char* sentence, size_t length) {
+    unsigned checksum = 0, expected = 0, type;
+    int result = 0;
+    if (!sentence || length < 10 || length > 160 || sentence[0] != '$' || !cp_dio_owner_is_wireless()) return -1;
+    while (length && (sentence[length - 1] == '\r' || sentence[length - 1] == '\n')) --length;
+    if (length < 10 || sentence[length - 3] != '*') return -1;
+    for (size_t i = 1; i < length - 3; ++i) {
+        if ((unsigned char)sentence[i] < 32 || (unsigned char)sentence[i] > 126) return -1;
+        checksum ^= (unsigned char)sentence[i];
+    }
+    for (size_t i = length - 2; i < length; ++i) {
+        unsigned c = (unsigned char)sentence[i];
+        unsigned v = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 16;
+        if (v > 15) return -1;
+        expected = expected * 16 + v;
+    }
+    if (checksum != expected) return -1;
+    type = !memcmp(sentence + 3, "GGA,", 4) ? 1 : !memcmp(sentence + 3, "RMC,", 4) ? 2 : 0;
+    pthread_mutex_lock(&semantic_rx);
+    if (g_fw.shutting_down) {
+        pthread_mutex_unlock(&semantic_rx);
+        return 0;
+    }
+    if (semantic_active && (semantic_location & type)) {
+        uint8_t payload[168];
+        char text[161];
+        size_t size;
+        memcpy(text, sentence, length);
+        text[length] = 0;
+        size = iap2_build_tlv_str(payload, sizeof(payload), 0, text);
+        result = size && hook_inject_message(0xfffb, payload, size) == HOOK_OK ? 1 : 0;
+    }
+    pthread_mutex_unlock(&semantic_rx);
+    return result;
+}
+#endif
+
 __attribute__((destructor)) static void hook_lib_fini(void) {
     hook_framework_shutdown();
 }

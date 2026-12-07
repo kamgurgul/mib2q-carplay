@@ -41,9 +41,28 @@ typedef struct {
     int result;
 } hook_setup_ctx_t;
 
+/* AirPlayReceiverSessionControl (luka-dev upstream; used by the wireless module). */
+typedef struct {
+    void* session;
+    uint32_t flags;
+    const void* command;
+    const void* qualifier;
+    const void* params;
+    void** response_out;
+    int result;
+    int handled;
+    char command_text[96];
+    uint64_t feedback_epoch;
+    uint32_t trace_sequence;
+    int feedback_query;
+    int feedback_nonmedia;
+    int tracing;
+} hook_control_ctx_t;
+
 typedef void (*hook_setup_callback_t)(hook_setup_ctx_t* setup);
 typedef void (*hook_server_info_callback_t)(void* session, void* info);
 typedef void (*hook_teardown_callback_t)(void* session, void* request, int reason);
+typedef void (*hook_control_callback_t)(hook_control_ctx_t* control);
 
 typedef struct {
     /* AirPlayReceiverSessionSetup: before stock, after stock, and after every
@@ -58,7 +77,26 @@ typedef struct {
      * Full teardown (NULL or absent/empty streams) is normalized to request=NULL;
      * a non-NULL request always has a nonempty, selective stream list. */
     hook_teardown_callback_t on_teardown;
+    /* After stock has stopped/joined its stream workers. */
+    hook_teardown_callback_t on_teardown_final;
+    /* AirPlayReceiverSessionControl: before stock (allowing a module to claim
+     * commands stock 210 does not implement) and after stock. */
+    hook_control_callback_t on_control;
+    hook_control_callback_t on_control_response;
 } hook_airplay_seams_t;
+
+/* The stock 210 HTTP adapter (framework/http210_seams.c) owns the binary ABI; modules own
+ * protocol state.  read/write callbacks return 1 when handled and put an OSStatus in result.
+ * Only the wireless module uses them (pairing and the encrypted control channel). */
+typedef struct {
+    int (*on_open)(void* connection);
+    void (*on_close)(void* connection);
+    void (*on_close_final)(void* connection);
+    int (*on_request)(void* connection, void* message, int* result);
+    int (*on_read)(int fd, void* message, int* result);
+    int (*on_write)(int fd, struct iovec** vectors, int* count, int* result);
+    int (*on_write_done)(int fd, int result);
+} hook_http_seams_t;
 
 /* State Events */
 #define HOOK_EVENT_INIT           1
@@ -68,6 +106,8 @@ typedef struct {
 #define HOOK_EVENT_IDENTIFY_OK    6
 #define HOOK_EVENT_IDENTIFY_END   7
 #define HOOK_EVENT_AUTH_DONE      8
+/* Wireless: the daemon restarted the iAP2 session without a new Identify (upstream). */
+#define HOOK_EVENT_RESYNC         9
 
 /* Hook Module Definition.
  *
@@ -95,8 +135,13 @@ typedef struct {
      * a new Identify so partial reassembly cannot cross sessions. */
     hook_transport_recv_sink_t on_transport_recv;
     hook_transport_recv_reset_t on_transport_recv_reset;
+    /* Wireless: a negotiated, ordered iAP2 file payload (cover art); the daemon validates
+     * the link. */
+    void (*on_file_transfer)(const uint8_t*, size_t);
 
     hook_airplay_seams_t airplay;
+
+    hook_http_seams_t http;
 
     void* user_data;
 } hook_module_def_t;
@@ -197,5 +242,7 @@ uint8_t* hook_identify_grow(hook_context_t* ctx, size_t len, size_t new_len, siz
 bool hook_is_ready(void);
 bool hook_is_active(void);
 uint16_t hook_get_component_id(void);
+/* NCM carrier diagnostics from the AirPlay seams (upstream); a no-op in this fork. */
+void hook_note_ncm_carrier(const char* stage);
 
 #endif /* CARPLAY_HOOK_FRAMEWORK_H */

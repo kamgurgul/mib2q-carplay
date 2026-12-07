@@ -32,6 +32,19 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 The base install needs no settings. Plug in the phone and the cluster features follow
 CarPlay or Android Auto automatically.
 
+- **Wireless CarPlay without a dongle (from 1.6, car test pending).** Ported from luka-dev's
+  MHI2Q-2026-12-06 release: pair the iPhone once over Bluetooth and CarPlay connects over the
+  MMI's own Wi-Fi hotspot from then on. The installer patches the unit's own Bluetooth stack,
+  `smartphone_integrator` and Wi-Fi driver, and skips wireless cleanly on firmware it does not
+  recognise. USB and wireless adapters keep working (wired takes priority). Over Wi-Fi the
+  cockpit gets the same map video (this project's AltScreen hook and renderer, at most 24 fps)
+  plus turn arrows, lanes, HUD and cover art. Pairing is this project's own open-source
+  implementation. See
+  [`docs/wireless/README.md`](docs/wireless/README.md).
+- **Console keys open CarPlay (from 1.6).** While CarPlay is connected, NAV/MAP opens the
+  navigating app, TEL the phone, and MEDIA and RADIO Now Playing (luka-dev PR #109 by
+  @hxsseeb). *Console Keys Open CarPlay* in the MMI CarPlay settings, on by default.
+
 - **Turn-by-turn on the cluster.** A 3D maneuver arrow is drawn over the stock cluster
   map, with lane arrows, distance to the turn, arrival time and remaining distance.
   This needs a navigation app that sends CarPlay route guidance: Apple Maps and Google
@@ -151,12 +164,14 @@ battery level and charging state to the cockpit's phone tab (car-tested). Other 
 | --- | --- |
 | Docker with `linux/amd64` support (Docker Desktop on macOS/Windows) | every artifact cross-compiles in a container; no host QNX SDP or JDK is needed to build |
 | The `qnx65-armv7-toolchain` image (step 1) | GCC 8.5 for QNX 6.5 ARMv7, used by the native builds |
+| Its `:8.5-rust` variant (step 1) | the wireless CarPlay daemon (Rust); only for wireless builds |
 | Network access on the first build | the image fetches GCC/binutils sources; the AltScreen renderer fetches FFmpeg 6.1.5; `eclipse-temurin:8` is pulled for Java |
 | Your unit's `lsd.jxe`, converted to a jar (step 2) | the Java patch compiles against the stock HMI classes |
 | ~3 GB disk | toolchain image, Java image, `stock/` |
 
-On Windows, run everything from **WSL** in a Linux path (`~/…`), not `/mnt/c`, and
-not from Git Bash.
+On Windows, run everything from **WSL** in a Linux path (`~/…`), not `/mnt/c`. The build
+scripts (`build_all.sh` and the `build_*.sh` it runs) also work from Git Bash with Docker
+Desktop since 1.6; the test scripts still expect a Linux host.
 
 **On the car:** an MHI2Q unit with M.I.B. (More Incredible Bash) on an SD card, or a
 root shell over SSH/Telnet.
@@ -177,6 +192,16 @@ The image's QNX SDP contains about 150 symlinks. A checkout where they became pl
 text files (`core.symlinks=false`, a Windows clone, a zip or a copied folder) fails
 late, in `ar`, while linking libgcc. Clone it fresh if that happens. The first build
 takes 30–60 minutes, longer on Apple Silicon under emulation.
+
+For wireless CarPlay, also build the Rust variant (a nightly Rust with a QNX std port):
+
+```sh
+docker build --platform=linux/amd64 --target with-rust --build-arg BASE=base-8.5 \
+    -t qnx65-armv7-toolchain:8.5-rust .
+```
+
+On Windows clone the toolchain with `git -c core.autocrlf=false clone …`: its Rust port
+scripts fail with CRLF line endings.
 
 ### 2. Stock HMI jar → `stock/`
 
@@ -204,9 +229,10 @@ including the optional test JDK, is in [`stock/README.md`](stock/README.md).
 From the repository root:
 
 ```sh
-./scripts/build_all.sh                  # base + AltScreen + Android Auto map
+./scripts/build_all.sh                  # base + AltScreen + Android Auto map + wireless CarPlay
 ALTSCREEN=0 ./scripts/build_all.sh      # no cluster video renderer / CarPlay video hook
 ANDROID_AUTO=0 ./scripts/build_all.sh   # no gal launcher / Android Auto cluster hook
+WIRELESS=0 ./scripts/build_all.sh       # no wireless CarPlay stage (no Rust image needed)
 ```
 
 This runs every build below in order, then replaces
@@ -234,6 +260,8 @@ bash scripts/build_altscreen_render.sh  # → build/altscreen_render
 ./scripts/build_altscreen_hook.sh       # → build/libaltscreen111_mhi2q.so
 # optional: Android Auto map video on the cluster (also needs altscreen_render)
 ./scripts/build_aa_hook.sh              # → build/libaa_cluster_hook.so
+# optional: wireless CarPlay without a dongle (docs/wireless/README.md)
+./scripts/build_wireless.sh             # → build/wireless/ (daemon, SI adapter, graft, helpers)
 ```
 
 | Artifact | Runs as | Needed for |
@@ -244,6 +272,7 @@ bash scripts/build_altscreen_render.sh  # → build/altscreen_render
 | `altscreen_render` | cluster video process | AltScreen only |
 | `libaltscreen111_mhi2q.so` | second `LD_PRELOAD` in `dio_manager` | AltScreen only |
 | `libaa_cluster_hook.so` + `aa_startup.sh` | `LD_PRELOAD` in `gal` / its SI launcher | Android Auto map video only |
+| `carplay/wireless/` (+ the four `*.py` patchers, `wifi/runtime/`) | patched into btstack / SI / the Wi-Fi driver on the unit, daemon from `rc.local` | wireless CarPlay only |
 
 Optional switches:
 

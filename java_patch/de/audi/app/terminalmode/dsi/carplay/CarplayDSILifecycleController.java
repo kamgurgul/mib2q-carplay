@@ -52,6 +52,8 @@ import org.dsi.ifc.carplay.ServiceConfiguration;
 import org.dsi.ifc.carplay.TelephonyState;
 import org.dsi.ifc.carplay.TouchEvent;
 import com.luka.carplay.input.TouchpadController;
+import com.luka.carplay.input.ConsoleKeyCarPlay;
+import com.luka.carplay.connectivity.CarPlaySettingsUi;
 import com.luka.carplay.core.SteeringWheelInputModule;
 import org.dsi.ifc.carplay.TrackData;
 import org.dsi.ifc.global.ResourceLocator;
@@ -177,6 +179,10 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
          * connect cycles. */
         TouchpadController.getInstance().setTouchSink(null);
         GatedPhoneService.setCommands(null);
+        try { ConsoleKeyCarPlay.uninstall(this.fw); } catch (Throwable t) { }
+        ConsoleKeyCarPlay.setUiRequester(null);
+        ConsoleKeyCarPlay.setUrlRequester(null);
+        ConsoleKeyCarPlay.setScreenOwnerCheck(null);
         this.dsiCarPlayListener.resetPlaybackState();
         super.deinit();
         this.carPlayDsiController.deinit();
@@ -293,6 +299,10 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 .getRequestedNightMode();
             serviceconfiguration.physicalDisplayHeight = this.this$0.configuration.getCarPlayPhysicalDisplayHeight();
             serviceconfiguration.physicalDisplayWidth = this.this$0.configuration.getCarPlayPhysicalDisplayWidth();
+            /* Console keys: the HMI button models exist by now even if they did not at init. */
+            try {
+                if (CarPlaySettingsUi.isConsoleKeysEnabled()) ConsoleKeyCarPlay.install(this.this$0.fw);
+            } catch (Throwable t) { }
             serviceconfiguration.inputFeatures = b0;
             if (3 == this.this$0.configuration.getDSICarPlayScreenResolution()) {
                 serviceconfiguration.xResolution = this.this$0.configuration.getWindowResolutionX();
@@ -1106,6 +1116,35 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                     } catch (Throwable t) { /* never break the DSI flow */ }
                 }
             });
+            /* Console keys open CarPlay (luka-dev MHI2Q-2026-12-06, PR #109): bridge requestUI
+             * to the DSI proxy, then wrap the stock button listeners when the setting is on.
+             * Removed in deinit(). */
+            ConsoleKeyCarPlay.setUiRequester(new ConsoleKeyCarPlay.UiRequester() {
+                public void open(int ui) {
+                    try { if (outer.dsiCarplaySafe != null) outer.dsiCarplaySafe.requestUI(ui); }
+                    catch (Throwable t) { /* never break the DSI flow */ }
+                }
+            });
+            /* Preferred path: send the URL itself.  While the MMI is not showing CarPlay the
+             * URL is also parked, so the stock requestUI(0) of the mode switch and the screen
+             * hand-over repeat it instead of overriding it (same mechanism as the VC dial). */
+            ConsoleKeyCarPlay.setUrlRequester(new ConsoleKeyCarPlay.UrlRequester() {
+                public void open(String url) {
+                    try {
+                        if (outer.dsiCarplaySafe == null) return;
+                        if (!outer.dsiCarPlayListener.isScreenOwnedByDevice()) {
+                            outer.dsiCarPlayListener.setPendingTelUrl(url);
+                        }
+                        outer.dsiCarplaySafe.requestUI2(url);
+                    } catch (Throwable t) { /* never break the DSI flow */ }
+                }
+            });
+            ConsoleKeyCarPlay.setScreenOwnerCheck(new ConsoleKeyCarPlay.ScreenOwnerCheck() {
+                public boolean isScreenOwnedByDevice() {
+                    return outer.dsiCarPlayListener != null && outer.dsiCarPlayListener.isScreenOwnedByDevice();
+                }
+            });
+            try { if (CarPlaySettingsUi.isConsoleKeysEnabled()) ConsoleKeyCarPlay.install(outer.fw); } catch (Throwable t) { }
         }
 
         public void updateKey(Key key, KeyState keystate) {

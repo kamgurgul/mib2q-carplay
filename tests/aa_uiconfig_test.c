@@ -427,6 +427,15 @@ int main(void) {
     }
     unlink(AA_VIEW_PATH);
 
+    /* Wireless AA caps cluster FPS to 30 even when AA_FILE_FPS requests 60. */
+    put(AA_FILE_FPS, "60\n");
+    unsetenv("AA_WIRELESS_MODE");
+    assert(aa_fps() == 60);
+    setenv("AA_WIRELESS_MODE", "1", 1);
+    assert(aa_fps() == 30);
+    unsetenv("AA_WIRELESS_MODE");
+    unlink(AA_FILE_FPS);
+
     printf(
         "aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect "
         "UiConfig, view record with layout geometry (Q7, #53), density, frame rate, insets file, day/night theme, no "

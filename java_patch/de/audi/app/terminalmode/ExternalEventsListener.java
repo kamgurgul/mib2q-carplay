@@ -197,20 +197,24 @@ public class ExternalEventsListener
                         "<- [%1.updateTelState]",
                         LOGCLASS
                     );
+                    boolean callActive = telState.getCallActive();
+                    /* Wireless CarPlay: an HFP call protects the Bluetooth link (wireless-daemon, SI). */
+                    try { com.luka.carplay.connectivity.WirelessSettings.setHfpCallActive(callActive); }
+                    catch (Throwable t) { /* never break stock tel state */ }
                     ExternalEventsListener.this.context
                         .getCommandListHelper()
                         .create()
                         .addSingle(
                             new PhoneStateUpdate(
                                 ExternalEventsListener.this.context,
-                                telState.getCallActive(),
+                                callActive,
                                 ExternalEventsListener.this.stateHandler
                             )
                         )
                         .execute("ExternalEventsListener.updateTelState");
                     ExternalEventsListener.this.smartphoneProperties
                         .getPropertyMUHFPPhonecallActive()
-                        .accept(new Boolean(telState.getCallActive()));
+                        .accept(new Boolean(callActive));
                 }
             },
             new Hashtable(0)
@@ -231,6 +235,8 @@ public class ExternalEventsListener
         }
         this.lastActionProxyCall.accept(null);
         this.logger.log(1000000, "[%1.deinit]", LOGCLASS);
+        try { com.luka.carplay.connectivity.WirelessSettings.setHfpCallActive(false); }
+        catch (Throwable t) { /* never break deinit */ }
         PdcSmallStageGuard.reset();
         this.context.removeActionProxyListener(this);
         this.eventBus.unregisterListener(this);

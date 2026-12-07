@@ -286,6 +286,327 @@ commit_configs() {
     fi
 }
 
+# ==== Wireless CarPlay without a dongle (luka-dev MHI2Q-2026-12-06) =======================
+# Optional stage, run only after the wired install above has gone live: a release that
+# carries carplay/wireless/ (manifest.json) patches THIS unit's own btstack (Bluetooth
+# graft), smartphone_integrator (an SI-owned wireless child, started by a small launcher),
+# Wi-Fi driver (receive latency) and pf profiles (the access point's CarPlay ports), and
+# adds the wireless daemon with an rc.local autostart.  Every patcher checks the unit's own
+# binary first and skips cleanly (exit 4) on a layout it does not know: wired CarPlay stays.
+# The patchers run under M.I.B.'s MicroPython.  Uninstall restores every *.carplay-stock.
+BT_BIN=/mnt/app/eso/bin/apps/btstack
+SI_BIN=/mnt/app/eso/bin/apps/smartphone_integrator
+AIRPLAY_LIB=/mnt/app/eso/lib/libairplay.so
+WIFI_SO=/mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so
+WIFI_STACK=/sbin/io-pkt-v6-hc
+SI_WIRELESS_DIR=/mnt/app/root/si-wireless
+RC_LOCAL=/mnt/app/root/rc.local
+BOOT_SH=/mnt/system/etc/boot/boot.sh
+WIRELESS_DIR=/mnt/persist/carplay
+WIRELESS_PAIRING_DIR=$WIRELESS_DIR/pairing
+WIRELESS_ENV=$WIRELESS_DIR/wireless_carplay.env
+WIRELESS_HOOKS="wireless-daemon dio_owner_exec wireless_runtime mdns_probe wireless_autoconf
+carplay_install_prep wireless_si_runtime.sh pf_reload_wireless.sh rc_local_manage.sh"
+PROFILES="pf.conf pf.ecm0.conf pf.mlan0.conf pf.ppp0.conf"
+WIRELESS_ACTIVE=0
+
+find_mp() {   # M.I.B.'s micropython (apps/sbin/beta on the SD, or one M.I.B. tools installed)
+    mp=${CARPLAY_MICROPYTHON:-}
+    [ -n "$mp" ] && return 0
+    # $D/.. is the card for the plain mod (<card>/mod/custom.sh); the release setup runs
+    # <card>/mod/install/custom.sh with the release in <card>/carplay, so $RES/.. is the card there.
+    for c in "$D/../apps/sbin/beta/micropython" "$RES/../apps/sbin/beta/micropython" \
+             "$RES/../../apps/sbin/beta/micropython" /fs/sda0/apps/sbin/beta/micropython \
+             /fs/sdb0/apps/sbin/beta/micropython /fs/usb0_0/apps/sbin/beta/micropython \
+             "$(command -v micropython 2>/dev/null)"; do
+        [ -n "$c" ] && [ -f "$c" ] && { mp=$c; return 0; }
+    done
+    return 1
+}
+
+install_one() {
+    src=$1; dst=$2; mode=$3; dir=${dst%/*}
+    mkdir -p "$dir" || { echo "FAILED mkdir $dir"; return 1; }
+    tmp=$dst.carplay-new.$$
+    cp -p "$src" "$tmp" && chmod "$mode" "$tmp" && mv -f "$tmp" "$dst" ||
+        { rm -f "$tmp"; echo "FAILED install $dst"; return 1; }
+}
+
+wifi_runtime_action() {   # check|install: the Wi-Fi driver receive-latency payload
+    [ -f "$WIFI_SO" ] || { echo "  WARN no $WIFI_SO; Wi-Fi payload skipped"; return 0; }
+    [ -f "$RES/wifi_runtime.py" ] || { echo "  FAILED missing Wi-Fi helper"; return 1; }
+    "$mp" -X heapsize=16M "$RES/wifi_runtime.py" "$1" "$RES/wifi/runtime" "$WIFI_SO" "$WIFI_STACK"; rc=$?
+    case $rc in 0|3|4) return 0 ;; *) echo "  FAILED Wi-Fi driver $1; file preserved"; return 1 ;; esac
+}
+
+# Insert the access point's CarPlay rules before "# WLAN to WLAN traffic" in every pf
+# profile (wireless/firewall/build_offline.py); refresh an older copy of the block.
+patch_pf_wireless() {
+    seen=0
+    for profile in $PROFILES; do
+        src=/mnt/system/etc/$profile
+        [ -f "$src" ] || continue
+        seen=$((seen+1))
+        need_wlan=0; need_wlan_q=0
+        if ! grep -q 'Wireless CarPlay on the local access point' "$src" &&
+           grep -q '^# WLAN to WLAN traffic$' "$src" &&
+           grep -q '^block in quick on \$wlan_if from any to (\$wlan_if)$' "$src"; then
+            need_wlan=1
+        elif grep -q 'Wireless CarPlay on the local access point' "$src" &&
+             grep -q '^# WLAN to WLAN traffic$' "$src" &&
+             { ! grep -q 'port { 5277, 6030:6031, 6100, 7000:7001, 7100 } keep state allow-opts queue(video_out, video_ack)' "$src" ||
+               ! grep -q '^pass out quick on \$wlan_if inet proto udp from any to 224\.0\.0\.251 port 5353 allow-opts queue(control_out, control_ack)$' "$src"; }; then
+            need_wlan_q=1
+        fi
+        if [ "$need_wlan" = 0 ] && [ "$need_wlan_q" = 0 ]; then
+            echo "  pf $profile: wireless rules up to date (or no WLAN anchor)"
+            continue
+        fi
+        tmp=$src.carplay-new.$$; : > "$tmp"; wlan_hits=0; skip_wlan=0
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [ "$need_wlan_q" = 1 ]; then
+                if [ "$skip_wlan" = 0 ]; then
+                    case $line in '# Wireless CarPlay on the local access point'*) skip_wlan=1; continue ;; esac
+                elif [ "$line" = '# WLAN to WLAN traffic' ]; then
+                    skip_wlan=0
+                else
+                    continue
+                fi
+            fi
+            if [ "$line" = '# WLAN to WLAN traffic' ]; then
+                wlan_hits=$((wlan_hits+1))
+                cat <<'PFWLAN' >> "$tmp"
+# Wireless CarPlay on the local access point (adapted from MH2p PF)
+pass in quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353 allow-opts queue(control_out, control_ack)
+pass in quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353 allow-opts queue(control_out, control_ack)
+pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5000:5001, 5010, 6000:6001, 6032, 6200 } keep state allow-opts queue(control_out, control_ack)
+pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5277, 6030:6031, 6100, 7000:7001, 7100 } keep state allow-opts queue(video_out, video_ack)
+pass in quick on $wlan_if proto udp from any to ($wlan_if) port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts queue(audio_out, audio_ack)
+pass out quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353 allow-opts queue(control_out, control_ack)
+pass out quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353 allow-opts queue(control_out, control_ack)
+pass out quick on $wlan_if proto tcp from ($wlan_if) to any port { 5000:5001, 5010, 6000:6001, 6032, 6200, 7000:7001 } keep state allow-opts queue(control_out, control_ack)
+
+PFWLAN
+            fi
+            printf '%s\n' "$line" >> "$tmp"
+        done < "$src"
+        if [ "$wlan_hits" != 1 ]; then
+            echo "  WARN pf $profile: WLAN anchor hits=$wlan_hits (expected 1); left as-is"; rm -f "$tmp"; continue
+        fi
+        if [ "$need_wlan" = 1 ]; then
+            backup_fresh "$src" "$src.carplay-stock" || { rm -f "$tmp"; continue; }
+        else
+            backup_once "$src" "$src.carplay-stock" || { rm -f "$tmp"; continue; }
+        fi
+        chmod 644 "$tmp"; mv -f "$tmp" "$src" && echo "  pf $profile: wireless CarPlay rules added"
+    done
+    [ "$seen" -gt 0 ] || echo "  WARN no pf profiles found"
+}
+
+uninstall_wireless() {
+    keep_persist=${1:-0}
+    slay -f wireless-daemon 2>/dev/null || true
+    rcm=
+    for c in /mnt/app/root/hooks/rc_local_manage.sh "$RES/wireless/hooks/rc_local_manage.sh"; do
+        [ -f "$c" ] && { rcm=$c; break; }
+    done
+    if [ -n "$rcm" ]; then
+        if [ -f "$BOOT_SH" ]; then
+            /bin/sh "$rcm" rollback "$RC_LOCAL" "$BOOT_SH" || echo "  WARN rc.local/boot.sh rollback failed"
+        else
+            /bin/sh "$rcm" rollback "$RC_LOCAL" || echo "  WARN rc.local rollback failed"
+        fi
+    fi
+    [ -e "$BT_BIN.carplay-stock" ] && mv -f "$BT_BIN.carplay-stock" "$BT_BIN" && echo "  restored $BT_BIN"
+    for f in $WIRELESS_HOOKS; do
+        [ -e "/mnt/app/root/hooks/$f" ] && rm -f "/mnt/app/root/hooks/$f"
+    done
+    rm -rf "$SI_WIRELESS_DIR" /mnt/app/root/si-wireless-stage2
+    [ "$keep_persist" = 1 ] || rm -rf "$WIRELESS_DIR"
+    rm -f "$WIFI_SO.carplay-install-lock" \
+          /mnt/persist/.carplay_dio_generation /mnt/persist/.carplay_dio_owner.lock \
+          /mnt/persist/.carplay_dio_wired_priority.lock /mnt/persist/.carplay_mdns_runtime.lock \
+          /mnt/persist/.carplay_si_adapter.lock \
+          /ramdisk/var/run/.carplay_dio_generation /ramdisk/var/run/.carplay_dio_owner.lock \
+          /ramdisk/var/run/.carplay_dio_wired_priority.lock /ramdisk/var/run/.carplay_mdns_runtime.lock \
+          /ramdisk/var/run/.carplay_si_adapter.lock \
+          /tmp/carplay_wifi_control.pending /tmp/carplay_si_control.sock \
+          /tmp/carplay_bdaddr /tmp/carplay_mdns_managed \
+          /tmp/carplay_si.pid /tmp/carplay_si_startup.log
+}
+
+# A failed wireless stage: put the stock SI back FIRST (its launcher would point into the
+# directory removed below), then remove the rest. Wired CarPlay keeps working.
+# Argument: 1 = preserve /mnt/persist/carplay (failed upgrade over existing wireless install).
+rollback_wireless() {
+    keep_persist=${1:-0}
+    if [ -e "$SI_BIN.carplay-stock" ]; then
+        cp -p "$SI_BIN.carplay-stock" "$SI_BIN.carplay-new.$$" && mv -f "$SI_BIN.carplay-new.$$" "$SI_BIN" || {
+            rm -f "$SI_BIN.carplay-new.$$"
+            echo "  ERROR could not restore $SI_BIN; wireless files left in place"
+            return 1
+        }
+        rm -f "$SI_BIN.carplay-stock"
+        echo "  restored $SI_BIN"
+    fi
+    uninstall_wireless "$keep_persist"
+    [ -e "$WIFI_SO.carplay-stock" ] && mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO" && echo "  restored $WIFI_SO"
+    for profile in $PROFILES; do
+        s=/mnt/system/etc/$profile
+        [ -e "$s.carplay-stock" ] && mv -f "$s.carplay-stock" "$s"
+    done
+    return 0
+}
+
+# 0 = installed or cleanly skipped (WIRELESS_ACTIVE says which), 1 = failed (caller rolls back
+# only when WIRELESS_MUTATED=1, so read-only preflight failures leave an existing install intact).
+patch_wireless() {
+    WIRELESS_ACTIVE=0
+    WIRELESS_MUTATED=0
+    WDIR=$RES/wireless
+    [ -d "$WDIR" ] && [ -f "$WDIR/manifest.json" ] || return 0
+    find_mp || { echo "  WARN no M.I.B. micropython - wireless CarPlay skipped (wired stays active)"; return 0; }
+    for helper in wireless_install.py btstack_patcher.py si_wireless_patcher.py wifi_runtime.py; do
+        [ -f "$RES/$helper" ] || { echo "FAILED missing $helper"; return 1; }
+    done
+    "$mp" -X heapsize=16M "$RES/wireless_install.py" verify-stage "$WDIR" ||
+        { echo "FAILED wireless payload verification (card copied incompletely?)"; return 1; }
+    "$mp" -X heapsize=8M "$RES/wireless_install.py" check-airplay "$AIRPLAY_LIB"; rc=$?
+    case $rc in
+        0) ;;
+        4) echo "  WARN wireless CarPlay skipped (AirPlay receiver not supported, see above) - wired CarPlay active"; return 0 ;;
+        *) echo "FAILED wireless libairplay compatibility check"; return 1 ;;
+    esac
+    "$mp" -X heapsize=32M "$RES/btstack_patcher.py" check "$WDIR" "$BT_BIN"; rc=$?
+    case $rc in
+        0|3) ;;
+        4) echo "  WARN wireless CarPlay skipped (btstack layout unsupported) - wired CarPlay active"; return 0 ;;
+        *) echo "FAILED wireless btstack compatibility check"; return 1 ;;
+    esac
+    "$mp" -X heapsize=32M "$RES/si_wireless_patcher.py" check "$SI_BIN"; rc=$?
+    case $rc in
+        0|3) ;;
+        4) echo "  WARN wireless CarPlay skipped (smartphone_integrator layout unsupported) - wired CarPlay active"; return 0 ;;
+        *) echo "FAILED wireless SI compatibility check"; return 1 ;;
+    esac
+    if [ -f "$BOOT_SH" ]; then
+        /bin/sh "$WDIR/hooks/rc_local_manage.sh" preflight "$RC_LOCAL" "$BOOT_SH" ||
+            { echo "  WARN wireless CarPlay skipped ($BOOT_SH lacks the startup.sh anchor) - wired CarPlay active"; return 0; }
+    fi
+    wifi_runtime_action check || return 1
+    WIRELESS_MUTATED=1
+    wifi_runtime_action install || return 1
+    backup_once "$BT_BIN" "$BT_BIN.carplay-stock" || return 1
+    backup_once "$SI_BIN" "$SI_BIN.carplay-stock" || return 1
+    mkdir -p "$SI_WIRELESS_DIR" || { echo "FAILED mkdir $SI_WIRELESS_DIR"; return 1; }
+    rm -f "$BT_BIN.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new"
+    # Stage ALL wireless binaries, helpers, pairing dir, and autostart BEFORE replacing live
+    # btstack or SI_BIN so a mid-step failure can never expose a launcher with missing targets.
+    "$mp" -X heapsize=32M "$RES/btstack_patcher.py" patch "$WDIR" "$BT_BIN.carplay-stock" "$BT_BIN.carplay-new" ||
+        { rm -f "$BT_BIN.carplay-new"; echo "FAILED on-device btstack graft"; return 1; }
+    chmod 755 "$BT_BIN.carplay-new" || { rm -f "$BT_BIN.carplay-new"; echo "FAILED chmod $BT_BIN.carplay-new"; return 1; }
+    "$mp" -X heapsize=32M "$RES/si_wireless_patcher.py" patch "$SI_BIN.carplay-stock" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new" ||
+        { rm -f "$BT_BIN.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new"; echo "FAILED on-device wireless SI patch"; return 1; }
+    chmod 755 "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new" &&
+        mv -f "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator" ||
+        { rm -f "$BT_BIN.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new"; echo "FAILED stage wireless SI"; return 1; }
+    install_one "$WDIR/si/libsi_adapter.so" "$SI_WIRELESS_DIR/libsi_adapter.so" 755 || { rm -f "$BT_BIN.carplay-new"; return 1; }
+    for name in $WIRELESS_HOOKS; do
+        install_one "$WDIR/hooks/$name" "/mnt/app/root/hooks/$name" 755 || { rm -f "$BT_BIN.carplay-new"; return 1; }
+    done
+    mkdir -p "$WIRELESS_PAIRING_DIR" && chmod 700 "$WIRELESS_DIR" "$WIRELESS_PAIRING_DIR" ||
+        { rm -f "$BT_BIN.carplay-new"; echo "FAILED prepare $WIRELESS_PAIRING_DIR"; return 1; }
+    if [ -f "$BOOT_SH" ]; then
+        /bin/sh "$WDIR/hooks/rc_local_manage.sh" install "$RC_LOCAL" "$BOOT_SH" ||
+            { rm -f "$BT_BIN.carplay-new"; echo "FAILED wireless autostart install ($RC_LOCAL / $BOOT_SH)"; return 1; }
+    else
+        /bin/sh "$WDIR/hooks/rc_local_manage.sh" install "$RC_LOCAL" ||
+            { rm -f "$BT_BIN.carplay-new"; echo "FAILED wireless autostart install ($RC_LOCAL)"; return 1; }
+    fi
+    # Final activation: live btstack + SI launcher only once every staged dependency is in place.
+    mv -f "$BT_BIN.carplay-new" "$BT_BIN" || { rm -f "$BT_BIN.carplay-new"; echo "FAILED activate $BT_BIN"; return 1; }
+    install_one "$WDIR/si_startup" "$SI_BIN" 755 || { echo "FAILED activate wireless SI launcher"; return 1; }
+    rm -rf /mnt/app/root/si-wireless-stage2
+    WIRELESS_ACTIVE=1
+    echo "  Wireless CarPlay installed (btstack + SI + Wi-Fi + daemon + rc.local autostart)"
+}
+
+wipe_wireless_pairings() {
+    slay -f wireless-daemon 2>/dev/null || true
+    rm -f "$WIRELESS_DIR/wireless_policy.conf" "$WIRELESS_DIR/wireless_policy.conf.tmp" \
+          "$WIRELESS_DIR/wireless_peer_names.conf" "$WIRELESS_DIR/wireless_peer_names.tmp" \
+          "$WIRELESS_DIR/peer_names" "$WIRELESS_DIR/peer_names.tmp" \
+          "$WIRELESS_DIR/last_connected" \
+          "$WIRELESS_DIR/reset_bt_once" "$WIRELESS_DIR/reset_tm_once"
+    # Wipe pairing keys and AirPlay keychains while preserving wireless_carplay.env / wifi_internet.
+    rm -rf "$WIRELESS_DIR/pairing" "$WIRELESS_DIR/keychains"
+    mkdir -p "$WIRELESS_DIR/pairing" && chmod 700 "$WIRELESS_DIR/pairing" || { echo "  ERROR recreate pairing dir"; return 1; }
+    rm -f /tmp/carplay_manual_peer /tmp/carplay_bt_fallback /tmp/carplay_rfcomm_active \
+          /tmp/carplay_bt_wake /tmp/carplay_bt_probe
+}
+
+run_install_prep() {   # carplay_install_prep: DSI calls (Wi-Fi AP, Bluetooth list, persistence flush)
+    PREP_BIN=
+    [ "$(uname -s 2>/dev/null)" = QNX ] || return 1
+    for c in /mnt/app/root/hooks/carplay_install_prep "$RES/wireless/hooks/carplay_install_prep"; do
+        [ -x "$c" ] && { PREP_BIN=$c; break; }
+    done
+    [ -n "$PREP_BIN" ] || return 1
+    LD_LIBRARY_PATH=/mnt/app/eso/lib:/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/usr/lib \
+        IPL_CONFIG_DIR=/mnt/system/etc/eso/production \
+        "$PREP_BIN" "$@"
+}
+
+clear_stock_carplay_persistence() {
+    # Empty stock TerminalMode StreamableStorageContainer (namespace=1008, key=1) and the stock
+    # smartphone_integrator uniqueIDs blob (1303:10), as upstream: the phones offer CarPlay again.
+    dpw=/mnt/app/eso/bin/dumb_persistence_writer
+    [ -x "$dpw" ] || dpw=/eso/bin/dumb_persistence_writer
+    [ -x "$dpw" ] || { echo "  WARN dumb_persistence_writer not found; stock CarPlay device list kept"; return 1; }
+    ok=0
+    LD_LIBRARY_PATH=/mnt/app/eso/lib:/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/usr/lib \
+        IPL_CONFIG_DIR=/mnt/system/etc/eso/production \
+        "$dpw" --flush -t blob 1008 1 000000005842f6d90000000100000000 || ok=1
+    LD_LIBRARY_PATH=/mnt/app/eso/lib:/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/usr/lib \
+        IPL_CONFIG_DIR=/mnt/system/etc/eso/production \
+        "$dpw" --version-tag smartphone_integration_v0.1 --flush -t blob 1303 10 00 || ok=1
+    return $ok
+}
+
+# The first wireless install clears the phone pairings, as upstream does: an iPhone paired
+# before the Bluetooth graft has no CarPlay record of this unit and is not offered wireless
+# CarPlay until it pairs again.  A file named keep_pairings next to custom.sh or in the
+# carplay/ folder skips this; reset_pairings forces it on a later install.
+prepare_wireless_and_flush() {
+    if [ "$1" = 1 ]; then
+        mkdir -p "$WIRELESS_PAIRING_DIR" && chmod 700 "$WIRELESS_DIR" "$WIRELESS_PAIRING_DIR"
+        wipe_wireless_pairings
+        if clear_stock_carplay_persistence; then echo "  cleared the stock CarPlay device list"
+        else echo "  WARN stock CarPlay device list not fully cleared"; fi
+        if run_install_prep --timeout 5000 --reset-bt 1; then
+            echo "  cleared the Bluetooth paired device list (pair the iPhone again)"
+        else
+            echo "  WARN could not clear Bluetooth devices automatically (delete the MMI from the iPhone and pair again)"
+        fi
+    fi
+    if run_install_prep --timeout 5000 --enable-wifi 1; then
+        echo "  enabled the MMI Wi-Fi hotspot (access point)"
+        w_i=0
+        while [ ! -r /tmp/uaputl.cfg ] && [ "$w_i" -lt 8 ]; do sleep 1; w_i=$((w_i + 1)); done
+    else
+        echo "  WARN could not enable the Wi-Fi hotspot; switch it on in the MMI"
+    fi
+    run_install_prep --timeout 8000 --flush-db 1 && echo "  flushed the persistence database"
+    if [ -x /mnt/app/root/hooks/wireless_autoconf ] && [ -r /tmp/uaputl.cfg ] && \
+       [ -r /mnt/persist/var/fw/persistence.sqlite ] && [ "$(uname -s 2>/dev/null)" = QNX ]; then
+        LD_LIBRARY_PATH=/mnt/app/eso/lib:/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/usr/lib \
+            /mnt/app/root/hooks/wireless_autoconf \
+            --db /mnt/persist/var/fw/persistence.sqlite --uaputl-cfg /tmp/uaputl.cfg \
+            --install-cache --output "$WIRELESS_ENV" && echo "  cached the access point settings"
+    fi
+    return 0
+}
+
 echo "custom.sh: CarPlay $ACTION"
 echo "Remounting app and system read-write..."
 mount -uw /mnt/app    2>/dev/null || true
@@ -357,7 +678,44 @@ install)
         [ -e "$m" ] && rm -f "$m" && echo "  removed $m (1.5 setting, no longer read)"
     done
     sync
-    if [ -n "$AA_WARN" ]; then
+    # 4. Wireless CarPlay (optional; wired CarPlay above is already complete).
+    WIRELESS_WARN=
+    if [ -f "$RES/wireless/manifest.json" ]; then
+        echo "Wireless CarPlay:"
+        FRESH_WIRELESS=0
+        [ -e "$BT_BIN.carplay-stock" ] || FRESH_WIRELESS=1
+        if ! patch_wireless; then
+            WIRELESS_WARN=1
+            if [ "$WIRELESS_MUTATED" = 1 ]; then
+                echo "  wireless CarPlay NOT installed; undoing its partial changes"
+                KEEP_PERSIST=0
+                [ "$FRESH_WIRELESS" = 0 ] && KEEP_PERSIST=1
+                rollback_wireless "$KEEP_PERSIST" || true
+            else
+                echo "  wireless CarPlay preflight FAILED; existing unit files left untouched"
+            fi
+            WIRELESS_ACTIVE=0
+        fi
+        if [ "$WIRELESS_ACTIVE" = 1 ]; then
+            patch_pf_wireless
+            WANT_RESET=$FRESH_WIRELESS
+            for m in "$D/keep_pairings" "$D/keep_pairings.txt" "$RES/keep_pairings" "$RES/keep_pairings.txt"; do
+                [ -e "$m" ] && WANT_RESET=0
+            done
+            for m in "$D/reset_pairings" "$D/reset_pairings.txt" "$RES/reset_pairings" "$RES/reset_pairings.txt"; do
+                [ -e "$m" ] && WANT_RESET=1
+            done
+            prepare_wireless_and_flush "$WANT_RESET"
+            sync
+            echo "  waiting ${CARPLAY_SAVE_WAIT:-20}s for the file system and persistence to commit..."
+            sleep "${CARPLAY_SAVE_WAIT:-20}"   # host tests set 0
+            [ "$WANT_RESET" = 1 ] && { wipe_wireless_pairings || true; }
+            sync; sync
+        fi
+    fi
+    if [ -n "$WIRELESS_WARN" ]; then
+        echo "DONE (install), wired CarPlay only: wireless CarPlay FAILED (see above). Reboot the HU to load."
+    elif [ -n "$AA_WARN" ]; then
         echo "DONE (install), but no Android Auto cluster map (WARN above). Reboot the HU to load."
     else
         echo "DONE (install). Reboot the HU to load."
@@ -368,6 +726,20 @@ uninstall)
         rm -f "$dest"
     done < "$LIST"
     rm -f "$LIST"
+    # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.
+    if [ -e "$SI_BIN.carplay-stock" ]; then
+        mv -f "$SI_BIN.carplay-stock" "$SI_BIN" && echo "  restored $SI_BIN"
+    fi
+    if [ -e "$SI_BIN.carplay-stock" ]; then
+        echo "  ERROR could not restore $SI_BIN; keeping $SI_WIRELESS_DIR intact"
+    else
+        uninstall_wireless
+    fi
+    [ -e "$WIFI_SO.carplay-stock" ] && mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO" && echo "  restored $WIFI_SO"
+    for profile in $PROFILES; do
+        s=/mnt/system/etc/$profile
+        [ -e "$s.carplay-stock" ] && mv -f "$s.carplay-stock" "$s"
+    done
     # restore in-place patched configs
     [ -e "$CFG.carplay-stock" ] && mv -f "$CFG.carplay-stock" "$CFG"
     [ -e "$DIO.carplay-stock" ] && mv -f "$DIO.carplay-stock" "$DIO"

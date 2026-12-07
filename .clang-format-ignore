@@ -1,3 +1,25 @@
 # Not ours: keep byte-identical to upstream (clang-format 18+ skips these).
 hook/coverart/stb_image.h
 toolchain/qnx65-abi/include/screen/screen.h
+# Wireless CarPlay from luka-dev/mib2q-carplay-rgi MHI2Q-2026-12-06, verbatim (re-synced from
+# upstream, not reformatted). Our own files beside them (hook/wireless/pairing_oss.c,
+# pairing_crypto.[ch]) are formatted.
+wireless/**
+hook/wireless/advertisement.*
+hook/wireless/audio_*
+hook/wireless/dio_bridge_*
+hook/wireless/iap2_semantic.h
+hook/wireless/iap_channel.*
+hook/wireless/mainhigh_control.*
+hook/wireless/media.*
+hook/wireless/pairing.h
+hook/wireless/paired_screen_crypto.h
+hook/wireless/peer_health.h
+hook/wireless/stock210_*
+hook/wireless/wireless_hook.*
+hook/wireless/monocypher/**
+hook/audio/**
+hook/framework/airplay_seams.c
+hook/framework/http210_seams.*
+hook/framework/ap_status.h
+tests/wireless_media_contract_test.c

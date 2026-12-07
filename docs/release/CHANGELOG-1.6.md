@@ -3,6 +3,60 @@
 Changes since [1.5](CHANGELOG-1.5.md). Entries marked *car test pending* passed the bench
 tests but have not been driven yet.
 
+## Added
+
+- **Wireless CarPlay without a dongle** (from luka-dev's
+  [MHI2Q-2026-12-06](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-06),
+  upstream `bfc8da9`). *Car test pending.* Pair the iPhone once over Bluetooth and accept the
+  CarPlay prompt; it then connects over the MMI's own Wi-Fi hotspot by itself, also after standby.
+  The installer patches the unit's own `btstack`, `smartphone_integrator` and Marvell Wi-Fi driver,
+  adds the Rust `wireless-daemon` with an `rc.local` autostart and the access point's pf rules, and
+  skips wireless cleanly (`wireless CarPlay skipped`) where a patcher does not know the binary
+  (upstream: US P5087, ER P5092 and JP P1017 pass; CN K1004/P1404 skipped; P5145/P5152 unverified).
+  A failed wireless step is undone (stock SI first) and the install ends *wired CarPlay only*. The
+  first wireless install clears the stock CarPlay device list and the Bluetooth pairings, as
+  upstream does (`keep_pairings` next to `custom.sh` skips that). USB and wireless adapters keep
+  working and take priority. New MMI settings: *Wireless CarPlay* (on) and *Car Wi-Fi Internet*
+  (off). Differences from upstream:
+  - Pairing (HomeKit Pair-Setup/Pair-Verify, the encrypted control channel) is this project's own
+    open-source code on Monocypher (`hook/wireless/pairing_oss.c`, `pairing_crypto.c`); upstream
+    builds it from Apple's AccessorySDK, which is not public. Same on-disk pairing store.
+  - The cockpit map runs over Wi-Fi with this fork's own AltScreen hook and renderer
+    (`libaltscreen111_mhi2q.so`, `altscreen_render`), not upstream's in-hook AltScreen module.
+    The wireless module admits stream 111 and derives its key; the AltScreen hook claims it once
+    per SETUP and opens each frame as a ChaCha20-Poly1305 record (no MFi-SAP AES key exists over
+    Wi-Fi). Over Wi-Fi the cluster is offered at 24 fps at most, as upstream does; *Cluster Map
+    Frame Rate* (30/60) applies over USB, and `/mnt/app/root/mibr-carplay111-wireless-fps`
+    (5..60) moves the Wi-Fi cap. `/mnt/app/root/carplay_wireless_alt.off` leaves the map out of
+    wireless sessions only.
+  - No USB CarPlay switch, no Connection Manager transport icons, no deleting of inactive Wi-Fi
+    phones (upstream's stock-class bytecode patch is pinned to its own stock jar), and no live
+    call states on the cluster phone tab during a wireless session.
+  - The daemon declares InitiateCall `0x415A` (cluster favourite dial), which upstream's rejects.
+  `libcarplay_hook.so` now carries upstream's AirPlay/HTTP seams, wireless module and receiver
+  bridge; all of it stays inert unless `dio_manager` runs in wireless owner mode.
+  `carplay_startup.sh` takes the dio ownership through `dio_owner_exec` when wireless is installed
+  and logs `mode=wired|wireless` per generation. `carplay_cleanup.sh` leaves `mdnsd` running
+  while the wireless runtime owns it. The logging mod saves a `wireless/` folder (passphrases
+  redacted). Details: [`docs/wireless/README.md`](../wireless/README.md).
+- **Wireless Android Auto without a dongle.** *Car test pending.* Built on top of the same
+  Bluetooth + Wi-Fi wireless stack: the `btstack` graft registers a best-effort second RFCOMM
+  service for Android Auto Wireless (`4de17a00-52cb-11e6-bdf4-0800200c9a66`), `wireless-daemon`
+  handles the AA Wireless Bluetooth bootstrap (`WifiStartRequest` / `WifiInfoResponse` /
+  `WifiVersionResponse`) and listens on TCP port `5277` (admitted by the updated PF rules),
+  `libsi_adapter.so` admits wireless GAL (`app=1`, `SI_FLAG_APP_GAL`) and launches `aa_startup.sh`
+  with `AA_WIRELESS_MODE=1`, and `libaa_cluster_hook.so` provides a 19-symbol USBDI-over-TCP shim
+  (`aa_hook/aa_wireless.c`) presenting a synthetic AOAP `0x18D1:0x2D00` device to stock `gal` over
+  `127.0.0.1:19822` (completely inert for wired and USB-dongle Android Auto). New MMI setting:
+  *Wireless Android Auto* (on by default, `/mnt/app/root/aa_wireless.off`). Stock Bluetooth HFP/A2DP
+  is never disconnected for Android Auto, and cluster map FPS is capped to 30 fps over 2.4 GHz Wi-Fi.
+- **Console keys open CarPlay** (luka-dev PR #109 by @hxsseeb, a99371a, 2cd8119). *Car test
+  pending.* While CarPlay is connected a tap on NAV/MAP opens the navigating app (or the default
+  one), TEL the phone (the call during a call), MEDIA and RADIO Now Playing. Upstream's MEDIA opens
+  the playing app's library through its `media_nav_hook`, which this fork does not have. MMI
+  setting *Console Keys Open CarPlay*, on by default (`/mnt/app/root/carplay_console_keys.off`
+  switches it off). Outside CarPlay the keys work as standard.
+
 ## Changed
 
 - **Android Auto cluster key frame on demand is on by default** (issue
@@ -75,6 +129,15 @@ tests but have not been driven yet.
   FEL restore image stay in `dongle/hw301/fw/`.
 
 ## Fixed
+
+- **Route guidance kept when the app sends maneuvers before the route** (luka-dev ca5d158).
+  *Car test pending.* iOS (CRAccNavController) and Apple Maps send 0x5202 maneuvers and 0x5204
+  lanes before the 0x5201 route update on a cold start, an app switch and a reroute, and never send
+  them again. The hook used to drop a maneuver that arrived before its route, or one belonging to
+  a new provider whose 0x5201 had not named it yet, so the cockpit could stay on follow road with
+  lanes missing until the next maneuver. Now maneuvers and lanes are cached in any order and ship
+  with the route's first active 0x5201; a provider switch keeps what the new app already sent;
+  an explicit route end still wipes them.
 
 - **TV (DTV) dropped frames after one phone session until the next reboot** (issue
   [#75](https://github.com/kamgurgul/mib2q-carplay/issues/75), S4 B9, `MHI2Q_JP_AUG22_P1017` /
@@ -295,6 +358,39 @@ tests but have not been driven yet.
   that left first.
 
 ## Tests
+
+- `tests/test_wireless_pairing.py` (in `run_tests.sh`): the pairing code built for the host and
+  driven by an independent client (Python standard library; X25519, Ed25519 and
+  ChaCha20-Poly1305 written from RFC 7748, 8032 and 8439 and checked against their vectors, SRP
+  with Python integers, the 3072-bit group recomputed from RFC 3526's formula): Pair-Setup with
+  methods 0 and 1 (MFi signature over SHA-1 of the HKDF challenge, certificate in TLV8
+  continuation items), wrong setup code, Pair-Verify, unknown controller, derived keys, the
+  1024-byte records of the control channel over a socket pair (partial reads and writes, tampered
+  record, end of stream) and the persistent store. 71 checks, also clean under ASan/UBSan
+  (`SANITIZE=1`).
+- `scripts/test_install_wireless.sh` (in `run_tests.sh`, every ksh/POSIX shell): the installer's
+  wireless stage with a fake MicroPython on a sandboxed unit: install, re-install over itself,
+  uninstall by the install mod and by the standalone uninstaller (everything back to stock),
+  an unsupported receiver (skipped, wired installed), a patcher failing half way and a failed
+  upgrade over a working wireless install (stock SI restored before its launcher's target goes).
+- `scripts/test_startup_wireless.sh` (in `run_tests.sh`): `carplay_startup.sh` without the
+  wireless stack, with it for a USB phone (owner helper, library path, generation), for a Wi-Fi
+  phone under SI (env file, hook + AltScreen preload, hook only with `CP_WIRELESS_ALT=0` or the
+  `carplay_wireless_alt.off` marker, mDNS, monitor), outside SI, and without its env file.
+- `tests/alt111_wireless_test.c` (in `run_tests.sh`): the shipping AltScreen receiver in a
+  wireless session against stand-ins for the hook's three exports: the cluster is offered only
+  when the hook admits stream 111, the Wi-Fi fps cap (file and env), one key claim per SETUP,
+  frames opened as
+  ChaCha20-Poly1305 records over a real socket (only VIDEO_FRAME consumes a nonce), and a forged,
+  replayed or skipped frame closing the stream and wiping the key. Also under ASan/UBSan.
+- `tests/wireless_media_contract_test.c` (upstream, verbatim; in `run_tests.sh`):
+  `hook/wireless/media.c` with stream-111 admission, single key claim, rollback and nonce reuse.
+- `tests/rgd_timeout_race_test.c`, `tests/lane_guidance_e2e.c`, `tests/LaneGuidanceE2ETest.java`:
+  upstream's any-order cases (Apple Maps handoff with maneuvers before the route, orphaned
+  pre-route maneuvers wiped by an explicit route end).
+- `tests/CarPlaySettingsTest.java`: the wireless and console-key settings and their 14
+  translations (50 text keys).
+- The wireless daemon's own Rust tests (150) pass with `cargo test` in the Rust toolchain image.
 
 - `tests/ScreenClusterHandbackTest.java` (in `scripts/test_java_transports.sh`, issue #75): the real
   switch worker against a display manager that records every write. A session with no route and no

@@ -1,0 +1,141 @@
+# Wireless CarPlay and Wireless Android Auto without a dongle
+
+From 1.6 the MMI can run both **Wireless CarPlay** (ported from luka-dev's
+[MHI2Q-2026-12-06](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-06)
+release, upstream `bfc8da9`) and **Wireless Android Auto** over its own Bluetooth and Wi-Fi.
+Pair the phone once over Bluetooth; after that it connects over the MMI's Wi-Fi hotspot by itself.
+A USB cable or a wireless adapter (HW301, AAWireless, MA1, etc.) keeps working as before: wired
+sessions always take priority.
+
+**Status: bench-tested only, car test pending.** Everything below builds, and the host tests
+pass, but no car has run this fork's wireless build yet.
+
+## What is on the unit
+
+| Part | What it does | Source |
+| --- | --- | --- |
+| `btstack` graft | Patched into the unit's own Bluetooth stack: CarPlay SDP/EIR + iAP2 RFCOMM channel, plus best-effort Android Auto Wireless SDP/RFCOMM (`4de17a00-52cb-11e6-bdf4-0800200c9a66`) | `wireless/graft/`, `deploy/binpatch/btstack_patcher.py` |
+| SI launcher + SI copy + `libsi_adapter.so` | `smartphone_integrator` owns wireless CarPlay and wireless GAL (`app=1`) children like USB ones (admission, USB priority, mutual exclusion) | `wireless/si/`, `deploy/binpatch/si_wireless_patcher.py` |
+| `wireless-daemon` (Rust) | iAP2 over Bluetooth, MFi authentication with the car's own coprocessor, Wi-Fi handover, CarPlay start, and Android Auto Wireless BT handshake + TCP `:5277` → `127.0.0.1:19822` bridge | `wireless/daemon/` |
+| `wireless_runtime`, `mdns_probe`, `wireless_autoconf`, `dio_owner_exec` | supervision, Bonjour, the per-unit access point settings, dio ownership (wired vs wireless) | `wireless/integration/` |
+| `libcarplay_hook.so` (wireless module + receiver bridge) | AirPlay pairing, the encrypted control channel, screen and audio streams, the cockpit map's stream key, iAP2 messages to the hook modules | `hook/wireless/`, `wireless/receiver_bridge/` |
+| `libaa_cluster_hook.so` (cluster + USBDI-over-TCP shim) | Android Auto cluster display and, when `AA_WIRELESS_MODE=1`, virtual AOAP USBDI-over-TCP bridge (`19 usbd_*` interposers to `127.0.0.1:19822`; inert for wired/dongle AA) | `aa_hook/` |
+| `libaltscreen111_mhi2q.so` | the cockpit map (stream 111), as over USB, with the Wi-Fi frame encryption | `altscreen_hook/` |
+| Wi-Fi driver payload | receive-latency fixes patched into the unit's own Marvell driver | `wireless/driver_re/`, `deploy/binpatch/wifi_runtime.py` |
+| pf rules, `rc.local` + `boot.sh` hook | the access point's CarPlay + Android Auto (`5277`) ports; start of the daemon at boot | `mods/install_MoreIncredibleBash/mod/custom.sh`, `wireless/integration/rc_local_manage.sh` |
+| Java | *Wireless CarPlay*, *Wireless Android Auto*, and *Car Wi-Fi Internet* settings, settings push to the daemon (127.0.0.1:19811), Bluetooth profile guard + AA BT probe, active-call flag | `java_patch/com/luka/carplay/connectivity/` |
+
+Every patcher reads the unit's own binary and patches it on the unit, so the same release
+fits the supported trains. A layout a patcher does not know is skipped: the installer prints
+`wireless CarPlay skipped` and leaves wired CarPlay installed. Upstream checked US P5087,
+ER P5092 and JP P1017 (all three pass); CN K1004 and P1404 have a different AirPlay receiver
+and are skipped; P5145 and P5152 are unverified.
+
+## Differences from upstream
+
+- **Pairing is open source.** Upstream builds its pairing layer (`hook/wireless/pairing_sdk.c`)
+  from Apple's AccessorySDK, which is not public. This fork implements the same private boundary
+  (`hook/wireless/pairing.h`) in `pairing_oss.c` / `pairing_crypto.c` on
+  [Monocypher](https://monocypher.org) 4.0.3: HomeKit Pair-Setup (SRP-6a 3072/SHA-512, code 3939,
+  method 1 with the MFi signature over SHA-1 of the HKDF challenge), Pair-Verify (X25519,
+  Ed25519), HKDF-SHA-512 keys, and the 1024-byte ChaCha20-Poly1305 records of the control
+  channel. The pairing store keeps upstream's file format. `tests/test_wireless_pairing.py`
+  checks it against an independent client written from the RFCs (71 checks, also under
+  ASan/UBSan). One open question only a car can answer: SRP padding follows HomeKit ADK and
+  fast-srp-hap (padded `A`, `B`, `S`); if iOS used unpadded values, about 1 pairing attempt in
+  256 would fail and succeed on retry.
+- **The cockpit map uses this fork's AltScreen.** Upstream draws the map with its own AltScreen
+  module inside `libcarplay_hook.so`. Here the same GEN2 hook and renderer as over USB
+  (`libaltscreen111_mhi2q.so`, `altscreen_render`) handle it, with your map settings. Only the
+  encryption differs: a wireless session has no MFi-SAP AES key, so the wireless module derives
+  the stream-111 key from the pairing (`DataStream-Salt<streamConnectionID>`), the AltScreen hook
+  takes it once per SETUP through `carplay_wireless_alt_claim()` and opens every video frame as a
+  ChaCha20-Poly1305 record (128-byte header as AAD, frame counter as nonce). A frame that fails
+  authentication ends the stream; the phone sets it up again. See *Cockpit map over Wi-Fi* below.
+- **No USB CarPlay switch.** Upstream can make USB charge-only. That needs its stock
+  TerminalMode bytecode patch (`tools/java/TransportDevicePatch.java`), which is pinned to
+  upstream's stock class hashes, and the fork's `base.jar` classes differ. USB CarPlay (and the
+  HW301 dongle) therefore stays on; the daemon always gets `usb_carplay=1`.
+- **No Connection Manager transport icons** and no deleting of inactive Wi-Fi phones, for the
+  same reason.
+- **No calls on the cluster phone tab during a wireless session yet.** Over Wi-Fi the stock
+  DSI carries no call states; upstream feeds them from iAP2 `0x4155` (`EVT_TEL_CALLS`), which is
+  not ported. Recents, favorites, battery and signal still arrive.
+- **InitiateCall (`0x415A`) is declared by the daemon**, which upstream's does not, so the
+  cluster favourite dial by AddressBookID is not rejected over Wi-Fi (upstream's daemon refuses
+  any hook message outside its list). Not yet tried on a car.
+- **No Spatial Audio / UpMix.** Wireless audio uses the stock path with the wireless module's
+  AAC/Opus converters (`HOOK_AUDIO=0`).
+
+## Cockpit map over Wi-Fi
+
+`carplay_startup.sh` preloads `libaltscreen111_mhi2q.so` after `libcarplay_hook.so` in a wireless
+session too. The phone is offered the cluster display only when the hook admits stream 111;
+otherwise `/info` stays stock and `altscreen111.log` says why.
+
+- **Frame rate.** The MMI's 2.4 GHz access point carries the main screen, audio and the cluster
+  at once (upstream measured 20-32 Mbps), so over Wi-Fi the cluster is offered at 24 fps at
+  most, as upstream does; the *Cluster Map Frame Rate* setting (30/60) applies over USB. To change
+  the Wi-Fi cap: `echo 30 > /mnt/app/root/mibr-carplay111-wireless-fps` (5..60; the MMI setting
+  then applies up to that cap), and reconnect the phone. Not in `wireless_carplay.env`:
+  `wireless_autoconf` rewrites that file and keeps only its own keys.
+- **Port.** The listener is the same as over USB (7100, or `/mnt/app/mibr-carplay111.port`); the
+  install mod's pf rules for the access point permit 6030:6031, 6100, 7000:7001 and 7100.
+  Over Wi-Fi it asks for a 512 KB receive buffer, as the bridge does for the stock screen ports.
+- **Off switch.** `touch /mnt/app/root/carplay_wireless_alt.off` keeps the AltScreen hook out
+  of wireless sessions (`carplay_startup.sh` then exports `CP_WIRELESS_ALT=0`, and the wireless
+  module refuses stream 111 as well); USB sessions keep the map. Turn arrows, lanes, route text,
+  HUD, cover art and vehicle data still reach the cockpit over iAP2.
+- **Logs.** `altscreen111.log` shows `stream111 receiver ready ... crypto=paired-chacha20poly1305`
+  for a wireless stream, and `wireless stream111: ...` lines for a missing key or a frame that
+  failed authentication.
+
+## Install, settings, removal
+
+The normal install mod installs wireless after the wired files are in place. It needs M.I.B.'s
+MicroPython (`apps/sbin/beta/micropython` on the M.I.B. card). On the first wireless install
+the stock CarPlay device list and the Bluetooth pairings are cleared, as upstream does: an
+iPhone paired before the Bluetooth graft has no CarPlay record of the car. Put a file named
+`keep_pairings` in `mod/` (or in `carplay/`) to keep them, or `reset_pairings` to force the reset
+on a later install. If any wireless step fails, the installer undoes the wireless part (stock SI
+first, then btstack, Wi-Fi driver, pf, autostart) and ends with *wired CarPlay only*.
+
+*Connection manager → Options → CarPlay settings* then shows *Wireless CarPlay* (on),
+*Wireless Android Auto* (on), and *Car Wi-Fi Internet* (off: the phone uses its own mobile data).
+They are marker files (`/mnt/app/root/carplay_wireless.off`, `/mnt/app/root/aa_wireless.off`,
+`/mnt/app/root/carplay_wifi_internet`). Wireless sessions stay idle while the MMI's Wi-Fi hotspot
+is off. Unlike Wireless CarPlay, Wireless Android Auto keeps stock Bluetooth HFP/A2DP connected
+for phone calls, caps the cluster map stream to 30 fps over 2.4 GHz Wi-Fi, and leaves wired /
+USB-adapter Android Auto completely untouched.
+
+Both uninstallers restore every `*.carplay-stock` backup (SI, btstack, Wi-Fi driver, pf
+profiles, `boot.sh`), remove `rc.local` if the install created it, and delete
+`/mnt/persist/carplay` (pairing keys and wireless settings).
+
+Logs: the logging mod saves `wireless/` (patched-file listing, daemon and SI environment,
+access point state with the passphrase redacted, binary hashes) next to the usual files;
+`/tmp/carplay_wrapper.log` records `mode=wireless` for each wireless dio_manager generation.
+
+## Build and test
+
+```sh
+# once: the Rust variant of the toolchain image (luka-dev/qnx65-armv7-toolchain)
+docker build --platform=linux/amd64 --target with-rust --build-arg BASE=base-8.5 \
+    -t qnx65-armv7-toolchain:8.5-rust .
+./scripts/build_wireless.sh        # → build/wireless/
+./scripts/build_hook.sh            # → build/libcarplay_hook.so with the wireless module
+./scripts/build_all.sh             # stages carplay/wireless/ (WIRELESS=0 leaves it out)
+```
+
+`build_hook.sh` fetches Opus 1.5.2 from xiph.org (SHA-256 pinned) on its first run.
+`HOOK_WIRELESS=0 ./scripts/build_hook.sh` builds the wired-only hook.
+
+Host tests in `scripts/run_tests.sh`: `wireless_pairing_test`, `install_wireless_test`
+(installer stage: install, upgrade, both uninstallers, unsupported unit, failure rollback),
+`startup_wireless_test` (`carplay_startup.sh` in wired and wireless owner modes),
+`alt111_wireless_test` (the AltScreen receiver with the paired key and encrypted frames over a
+socket) and `wireless_media_contract_test` (upstream's `media.c` contract, stream 111 included).
+The daemon's own Rust tests run with `cargo test` in the Rust image (150 tests).
+
+Upstream's design documents are in its repository under
+[`docs/wireless-carplay/`](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/docs/wireless-carplay).

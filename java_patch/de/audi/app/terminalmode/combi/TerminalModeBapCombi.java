@@ -103,11 +103,13 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
                 /* ===== CarPlay hook: device activating ===== */
                 if (tmdevice.isCarplayDevice()) {
+                    this.carplaySourceSent = !(this.this$0.bapService instanceof NullCombiBAPService);
+                    this.activeCarplayDeviceId = safeDeviceId(tmdevice);
                     try {
                         com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
                         this.this$0.cachingEventListener.clearCachedEvents();
                         this.this$0.eventListener.resetCoverMerge();
-                        com.luka.carplay.core.CarPlayApp.onActivate(this.this$0.context);
+                        this.activateCarPlay(tmdevice, false);
                     } catch (Throwable t) { /* never crash the stock flow */ }
                 } else if (tmdevice.isAndroidAutoDevice()) {
                     /* Android Auto cover art (AaCoverArt) uses the same merge: start clean.
@@ -121,15 +123,27 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
             /* dio can bounce through INVALID and then return directly as ACTIVE,
              * without a second ACTIVATING callback.  INVALID stops the modules;
-             * re-arm them from ACTIVE when CarPlay is again authoritative. */
+             * re-arm them from ACTIVE when CarPlay is again authoritative.
+             * Wireless CarPlay (luka-dev MHI2Q-2026-12-06): SI can bring a Wi-Fi phone straight
+             * to ACTIVE.  Stock then never sent ActiveSource 37, so the cockpit kept NO_SOURCE
+             * (wrong media layout, no cover art): send it here.  Only the source, as upstream:
+             * ActiveInfoState 9 (not ready) is cleared by the next now-playing update alone, and
+             * a session that came back from an INVALID bounce may not send one for the running
+             * track.  ACTIVE also marks a wireless session established for the Bluetooth guard. */
             if (tmdevice.connectionState().is(TMDevice.ConnectionState.ACTIVE)
-                    && tmdevice.isCarplayDevice()
-                    && !com.luka.carplay.core.CarPlayApp.isActive()) {
+                    && tmdevice.isCarplayDevice()) {
                 try {
-                    com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
-                    this.this$0.cachingEventListener.clearCachedEvents();
-                    this.this$0.eventListener.resetCoverMerge();
-                    com.luka.carplay.core.CarPlayApp.onActivate(this.this$0.context);
+                    this.ensureActiveSourceSent();
+                    Object devId = safeDeviceId(tmdevice);
+                    boolean peerChanged =
+                            devId != null && this.activeCarplayDeviceId != null && !devId.equals(this.activeCarplayDeviceId);
+                    if (!com.luka.carplay.core.CarPlayApp.isActive() || peerChanged) {
+                        com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
+                        this.this$0.cachingEventListener.clearCachedEvents();
+                        this.this$0.eventListener.resetCoverMerge();
+                    }
+                    this.activeCarplayDeviceId = devId;
+                    this.activateCarPlay(tmdevice, true);
                 } catch (Throwable t) { /* never crash the stock flow */ }
             }
 
@@ -141,6 +155,10 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
              * ACTIVATING / ACTIVE) report carplay=true, so this only fires on a genuine drop.  onDeactivate()
              * is idempotent (no-op unless active), so it is safe.  It also hands terminal 1 back to
              * stock (ScreenModule.ownsClusterTerminal()), so the stock map and the View button work again. */
+            if (!tmdevice.isCarplayDevice()) {
+                this.carplaySourceSent = false;
+                this.activeCarplayDeviceId = null;
+            }
             if (!tmdevice.isCarplayDevice() && com.luka.carplay.core.CarPlayApp.isActive()) {
                 try {
                     com.luka.carplay.core.CarPlayApp.onDeactivate();
@@ -149,6 +167,42 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                     this.this$0.eventListener.resetCoverMerge();
                 } catch (Throwable t) { /* never crash the stock flow */ }
             }
+        }
+
+        /* ActiveSource 37 went to a real CombiBAPServiceTerminalMode for the current CarPlay device. */
+        private volatile boolean carplaySourceSent;
+        private volatile Object activeCarplayDeviceId;
+
+        private Object safeDeviceId(TMDevice tmdevice) {
+            try { return tmdevice.getUniqueID(); } catch (Throwable t) { return null; }
+        }
+
+        private void ensureActiveSourceSent() {
+            if (this.carplaySourceSent) return;
+            CombiBAPServiceTerminalMode svc = this.this$0.bapService;
+            if (svc == null || (svc instanceof NullCombiBAPService)) return;
+            this.carplaySourceSent = true;
+            svc.updateActiveSource(37, 0, 0, false, false, 0);
+        }
+
+        private void onBapServiceReset() {
+            this.carplaySourceSent = false;
+        }
+
+        /* CarPlay session with its transport: a Wi-Fi phone is an SI device whose address
+         * TransportDevicePolicy knows (wireless policy, or the SI uniqueId of a Wi-Fi peer). */
+        private void activateCarPlay(TMDevice tmdevice, boolean established) {
+            Object id = null;
+            String address = null;
+            boolean wireless = false;
+            /* The session starts whatever the transport lookup does: without it the device
+             * counts as wired, which is what every session was before wireless CarPlay. */
+            try {
+                id = tmdevice.getUniqueID();
+                address = tmdevice.getUniqueID().address;
+                wireless = com.luka.carplay.core.TransportDevicePolicy.isWirelessAddress(address);
+            } catch (Throwable t) { /* transport unknown */ }
+            com.luka.carplay.core.CarPlayApp.onActivate(this.this$0.context, id, address, wireless, established);
         }
 
         private int getBapSourceType(TMDevice tmdevice) {
@@ -173,6 +227,9 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         public void audioFocusChanged(boolean flag) {
             this.this$0.lc.log(10000000, "[%1.audioFocusChanged] %2", "TerminalModeBapCombi", new Boolean(flag));
             if (flag) {
+                if (com.luka.carplay.core.CarPlayApp.isActive()) {
+                    try { this.this$0.activeDeviceListener.ensureActiveSourceSent(); } catch (Throwable t) { }
+                }
                 this.this$0.context.getEventBus().registerListener(this.this$0.eventListener);
                 this.this$0.cachingEventListener.sendCachedEvents();
             } else {
@@ -235,6 +292,9 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (combibapserviceterminalmode != null) {
                 this.this$0.lc.log(1000000, "[TerminalModeCombi.addingService] %1", combibapserviceterminalmode);
                 this.this$0.bapService = combibapserviceterminalmode;
+                if (com.luka.carplay.core.CarPlayApp.isActive()) {
+                    try { this.this$0.activeDeviceListener.ensureActiveSourceSent(); } catch (Throwable t) { }
+                }
             }
 
             return combibapserviceterminalmode;
@@ -243,6 +303,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         public void removedService(ServiceReference servicereference, Object object) {
             this.this$0.lc.log(1000000, "[TerminalModeCombi.removedService] %1", object);
             this.this$0.bapService = new NullCombiBAPService(this.this$0.lc);
+            try { this.this$0.activeDeviceListener.onBapServiceReset(); } catch (Throwable t) { }
             this.this$0.bundleContext.ungetService(servicereference);
         }
     }

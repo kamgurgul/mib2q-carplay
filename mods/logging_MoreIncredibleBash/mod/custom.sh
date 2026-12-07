@@ -103,6 +103,58 @@ run tmp_ls.txt ls -la "$SRC/"     # /tmp is a symlink to /dev/shmem: list what i
 run cores_ls.txt ls -la "$CORE"
 run errdump_ls.txt ls -la "$ERRDUMP"
 
+# ---- wireless CarPlay without a dongle (from luka-dev MHI2Q-2026-12-06) ----
+# Patched binaries, the autostart, the daemon and the access point.  Read-only queries
+# (never a channel scan); Wi-Fi passphrases and keys are redacted, pairing keys never copied.
+mkdir "$OUT/wireless"
+run wireless/ls.txt ls -la /mnt/app/root/si-wireless /mnt/app/eso/bin/apps/btstack \
+    /mnt/app/eso/bin/apps/btstack.carplay-stock /mnt/app/eso/bin/apps/smartphone_integrator.carplay-stock \
+    /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-stock \
+    /mnt/app/root/rc.local /mnt/app/root/rc.local.carplay-stock /mnt/app/root/rc.local.carplay-created \
+    /mnt/system/etc/boot/boot.sh /mnt/system/etc/boot/boot.sh.carplay-stock /mnt/persist/carplay \
+    /mnt/persist/carplay/pairing /ramdisk/var/run
+# A wireless dio_manager is started from wireless_carplay.env, so its environment carries the
+# access point passphrase (CP_PASSPHRASE): redacted like the env file below.
+run_env() {   # run_env <file> <process>: its environment, secrets redacted
+    { pidin -p "$2" env 2>&1 || echo "(exit $?)"; } |
+        sed -e 's/\(PASS[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' \
+        > "$OUT/$1" 2>&1
+}
+run_env wireless/dio_env.txt dio_manager
+run_env wireless/si_env.txt smartphone_integrator
+run wireless/daemon.txt pidin -p wireless-daemon arguments
+run wireless/btstack_mem.txt pidin -p btstack mem
+{
+    echo "=== bss_status ==="; uaputl -i uap0 bss_status 2>&1 || true
+    echo "=== sta_list ==="; uaputl -i uap0 sta_list 2>&1 || true
+    echo "=== sys_cfg_custom_ie ==="; uaputl -i uap0 sys_cfg_custom_ie 2>&1 || true
+    echo "=== sys_config (PSK redacted) ==="
+    uaputl -i uap0 sys_config 2>&1 | sed -e 's/\([Pp]ass[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' || true
+} > "$OUT/wireless/uap0_state.txt" 2>&1
+if [ -f /mnt/persist/carplay/wireless_carplay.env ]; then
+    sed -e 's/\(PASS[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' \
+        /mnt/persist/carplay/wireless_carplay.env > "$OUT/wireless/wireless_env_redacted.txt" 2>&1
+fi
+[ -f /tmp/uaputl.cfg ] && sed -e 's/\([Pp]ass[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' \
+    /tmp/uaputl.cfg > "$OUT/wireless/uaputl_cfg_redacted.txt" 2>&1
+for f in /mnt/persist/carplay/wireless_policy.conf /mnt/persist/carplay/wifi_internet \
+         /mnt/app/root/rc.local /mnt/system/etc/boot/boot.sh /mnt/app/root/hooks/carplay_startup.sh \
+         /mnt/system/etc/pf.conf /mnt/system/etc/pf.mlan0.conf "$SRC/dhcpd.leases"; do
+    [ -f "$f" ] && cp "$f" "$OUT/wireless/" 2>/dev/null
+done
+{
+    for b in /mnt/app/eso/bin/apps/btstack /mnt/app/eso/bin/apps/btstack.carplay-stock \
+             /mnt/app/eso/bin/apps/smartphone_integrator /mnt/app/eso/bin/apps/smartphone_integrator.carplay-stock \
+             /mnt/app/root/si-wireless/smartphone_integrator /mnt/app/root/si-wireless/libsi_adapter.so \
+             /mnt/app/root/hooks/libcarplay_hook.so /mnt/app/root/hooks/wireless-daemon \
+             /mnt/app/root/hooks/wireless_runtime /mnt/app/root/hooks/dio_owner_exec \
+             /mnt/app/eso/lib/libairplay.so /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so \
+             /mnt/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-stock /sbin/io-pkt-v6-hc; do
+        [ -f "$b" ] || continue
+        if command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$b" 2>&1; else cksum "$b" 2>&1; fi
+    done
+} > "$OUT/wireless/binary_hashes.txt" 2>&1
+
 # ---- hardware H.264 decoder discovery (AltScreen OMX feasibility) ----
 # Which Qualcomm OMX / video-decoder libraries the unit has, and the stock
 # CarPlay receiver that already drives one (COMXVideoDecoder in dio_manager).
@@ -153,7 +205,9 @@ done
 mkdir "$OUT/core"
 for f in "$CORE"/dio_manager* "$CORE"/maneuver_render* \
          "$CORE"/smartphone_integrator* "$CORE"/gal* \
-         "$CORE"/altscreen_render*; do
+         "$CORE"/altscreen_render* \
+         "$CORE"/btstack* "$CORE"/wireless-daemon* "$CORE"/wireless_runtime* \
+         "$CORE"/dio_owner_exec* "$CORE"/si_startup* "$CORE"/mdnsd*; do
     [ -f "$f" ] && cp "$f" "$OUT/core/" 2>/dev/null
 done
 # Native navigation that never comes up after power-on (dongle connected at start): the

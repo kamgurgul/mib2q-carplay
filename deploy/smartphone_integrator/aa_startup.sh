@@ -44,17 +44,32 @@ else
 fi
 
 unset LD_PRELOAD AA_CLUSTER_HOOK
-if [ -e "$AA_OFF_MARKER" ]; then
-    echo "[aa-startup] cluster display off ($AA_OFF_MARKER)" >> "$WLOG"
-elif [ -r "$H/libaa_cluster_hook.so" ]; then
+AA_MODE=wired
+if [ "${AA_WIRELESS_MODE:-0}" = "1" ]; then
+    AA_MODE=wireless
+fi
+if [ -r "$H/libaa_cluster_hook.so" ]; then
     # Only gal receives the hook; the monitor and renderers run LD_PRELOAD-clear.
-    export AA_CLUSTER_HOOK=1
-    export LD_PRELOAD="$H/libaa_cluster_hook.so"
+    if [ -e "$AA_OFF_MARKER" ]; then
+        echo "[aa-startup] cluster display off ($AA_OFF_MARKER)" >> "$WLOG"
+        if [ "$AA_MODE" = "wireless" ]; then
+            # Wireless AA still needs the USBDI-over-TCP shim inside libaa_cluster_hook.so
+            # even when cluster display is switched off (AA_CLUSTER_HOOK stays unset).
+            export LD_PRELOAD="$H/libaa_cluster_hook.so"
+        fi
+    else
+        export AA_CLUSTER_HOOK=1
+        export LD_PRELOAD="$H/libaa_cluster_hook.so"
+    fi
 else
-    echo "[aa-startup] cluster hook not installed; stock gal" >> "$WLOG"
+    if [ "$AA_MODE" = "wireless" ]; then
+        echo "[aa-startup] WARN libaa_cluster_hook.so missing; wireless USBDI shim unavailable" >> "$WLOG"
+    else
+        echo "[aa-startup] cluster hook not installed; stock gal" >> "$WLOG"
+    fi
 fi
 
-echo "[aa-startup] exec gal pid=$GAL_PID preload=${LD_PRELOAD:-none}" >> "$WLOG"
+echo "[aa-startup] exec gal pid=$GAL_PID mode=$AA_MODE preload=${LD_PRELOAD:-none}" >> "$WLOG"
 exec "$GALDIR/gal" "$@"
 
 # Reachable only for an exec/runtime loader failure.

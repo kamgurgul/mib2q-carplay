@@ -46,6 +46,24 @@
 #include <stdbool.h>
 #endif
 
+/* Wireless CarPlay (luka-dev MHI2Q-2026-12-06): wireless/integration/dio_owner_exec sets
+ * CARPLAY_DIO_OWNER_MODE before exec. Flags alone must not turn a wired DIO into a paired
+ * receiver, or enable legacy AES streams in a wireless DIO. */
+static inline int cp_dio_owner_is_wireless(void) {
+    const char* mode = getenv("CARPLAY_DIO_OWNER_MODE");
+    return mode && !strcmp(mode, "wireless");
+}
+
+/* In wireless owner mode, core wireless features (pairing, video/media, audio/MainHigh-102)
+ * are on unless explicitly disabled with "=0" for isolated tests or diagnostics. Wired mode
+ * is always 0. */
+static inline int cp_wireless_feature_enabled(const char* env_name) {
+    const char* flag;
+    if (!cp_dio_owner_is_wireless()) return 0;
+    flag = env_name ? getenv(env_name) : NULL;
+    return !(flag && !strcmp(flag, "0"));
+}
+
 /* Result codes */
 typedef enum {
     HOOK_OK = 0,
