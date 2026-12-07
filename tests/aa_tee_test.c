@@ -362,6 +362,32 @@ int main(void) {
         }
     }
 
+    /* Partial inline config (SPS without PPS) still receives cached SPS/PPS; next_playback
+     * preserves a fresh codec[] received before any frame of the new stream, and clears a used one. */
+    {
+        static const unsigned char SPS_IDR[] = {0, 0, 0, 1, 0x67, 1, 2, 3, 0, 0, 0, 1, 0x65, 0xdd};
+        int k;
+        aa_tee_reset("partial config");
+        k = client();
+        aa_tee_codec(SPS_PPS, sizeof(SPS_PPS));
+        aa_tee_frame(SPS_IDR, sizeof(SPS_IDR));
+        expect(k, SPS_PPS, sizeof(SPS_PPS), SPS_IDR, sizeof(SPS_IDR), "SPS-only IDR gets cached SPS/PPS");
+        aa_tee_codec(SPS_PPS, sizeof(SPS_PPS));
+        aa_tee_next_playback("next_playback fresh");
+        assert(closed_within(k, 1500));
+        close(k);
+        k = client();
+        aa_tee_frame(IDR, sizeof(IDR));
+        expect(k, SPS_PPS, sizeof(SPS_PPS), IDR, sizeof(IDR), "next_playback kept fresh codec");
+        aa_tee_next_playback("next_playback used");
+        assert(closed_within(k, 1500));
+        close(k);
+        k = client();
+        aa_tee_frame(IDR, sizeof(IDR));
+        assert(nothing_for(k, 300));
+        close(k);
+    }
+
     /* NAL scan used by the producer. */
     assert(aa_nal_types(IDR, sizeof(IDR)) == (1u << 5));
     assert(aa_nal_types(SPS_PPS, sizeof(SPS_PPS)) == ((1u << 7) | (1u << 8)));

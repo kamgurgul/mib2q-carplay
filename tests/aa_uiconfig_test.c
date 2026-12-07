@@ -346,6 +346,37 @@ int main(void) {
     put(AA_FILE_INSETS, "300 300 0 0  0 0 0 0  0 0 0 0\n");   /* leaves no area: rejected */
     load_insets();
     check_view(0, 97, 176, 350, 370);
+    /* Negatives, unsigned wraparound, overflow, non-digits and exact viewport bounds: rejected. */
+    put(AA_FILE_INSETS, "-1 0 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "4294967295 10 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "2147483648 2147483648 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "10x 20 30 40  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "99999999999999999999999999999999 0 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "00000000000000000000000000000001 0 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "540 0 0 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    put(AA_FILE_INSETS, "0 0 1440 0  0 0 0 0  0 0 0 0\n");
+    load_insets();
+    check_view(0, 97, 176, 350, 370);
+    {
+        unsigned char big[32];
+        assert(insets_field(big, 4, 0x12, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu) == 0);
+        assert(insets_field(big, 25, 0x12, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu) == 0);
+        assert(insets_field(big, 26, 0x12, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu) == 26);
+    }
     unlink(AA_FILE_INSETS);
     unlink(AA_FILE_DPI);
 

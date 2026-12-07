@@ -59,12 +59,12 @@ int aa_hw_yield(const char *why) {
     int fd, n, pid;
     uint64_t t0 = mono_ms();
 
-    n = snprintf(b, sizeof(b), "%llu\n", (unsigned long long)t0);
-    fd = open(AA_HW_YIELD_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    n = snprintf(b, sizeof(b), "%020llu\n", (unsigned long long)t0);
+    fd = open(AA_HW_YIELD_PATH, O_WRONLY | O_CREAT, 0644);
     if (fd < 0) {
         aa_log("hw.yield why=%s stamp_failed errno=%d", why, errno);
     } else {
-        if (n > 0) (void)!write(fd, b, (size_t)n);
+        if (n > 0 && (size_t)n < sizeof(b)) (void)!pwrite(fd, b, (size_t)n, 0);
         close(fd);
     }
     pid = active_pid();
