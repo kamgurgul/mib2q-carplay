@@ -18,6 +18,10 @@ int cr_server_init(int port);
 /* Poll for new connections and incoming data. Call once per frame. */
 void cr_server_poll(void);
 
+/* Block up to max_ms while idle until the TCP socket is readable (or writable
+ * when outbound events are queued), or until the next reconnect retry tick. */
+void cr_server_wait_idle(int max_ms);
+
 /* Read next complete command packet. Returns 1 if a command was read, 0 if none available. */
 int cr_server_read_cmd(cr_cmd_t *out);
 

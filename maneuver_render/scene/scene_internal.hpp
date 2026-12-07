@@ -86,9 +86,28 @@ struct Builder {
         emit(Op::EndMask, nullptr, 0);
     }
     void reset(DisplayList *output, const float camera[16]) {
-        std::memset(this, 0, sizeof(*this));
-        list = output;
+        /* Builder storage is calloc'd once in cr_scene_create(); clear only active
+         * scalar/count fields instead of zeroing the ~365 KB scratch arrays each call. */
+        rpath_clear(&path);
+        mesh.progress_start = 0;
+        mesh.progress_end = 0;
+        mesh.progress_count = 0;
+        mesh.vert_count = 0;
+        mesh.contact_count = 0;
+        mesh.contact_thickness = 0;
+        mesh.valid = 0;
+        camera_x = 0;
+        camera_y = 0;
+        route_elevation = 0;
+        framing_ok = 0;
+        frame_bounds[0] = frame_bounds[1] = frame_bounds[2] = frame_bounds[3] = 0;
+        point_count = 0;
+        scene_mesh_hash = 0;
         exit_fade_length = EXIT_FADE_LENGTH;
+        list = output;
+        pan_x = 0;
+        pan_y = 0;
+        failed = false;
         output->count = 0;
         output->overflow = false;
         std::memcpy(projection, camera, sizeof(projection));
