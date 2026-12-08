@@ -21,7 +21,7 @@
 #include "AudioUtils.h"
 
 #include <sys/asoundlib.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <errno.h>
 #include <pthread.h>
 #include <string.h>
@@ -188,13 +188,12 @@ static void _ApplyVolume( int16_t *s, size_t n, double vol )
 
 static int _WaitPCM( AudioStreamImp *me )
 {
-    fd_set set;
-    struct timeval timeout = { 0, 100000 };
+    struct pollfd pfd;
     int rc;
-    FD_ZERO( &set );
-    FD_SET( me->pcmFd, &set );
-    rc = me->input ? select( me->pcmFd + 1, &set, NULL, NULL, &timeout ) :
-                     select( me->pcmFd + 1, NULL, &set, NULL, &timeout );
+    pfd.fd = me->pcmFd;
+    pfd.events = me->input ? POLLIN : POLLOUT;
+    pfd.revents = 0;
+    rc = poll( &pfd, 1, 100 );
     if( rc < 0 && errno != EINTR ) usleep( 5000 );
     return rc;
 }

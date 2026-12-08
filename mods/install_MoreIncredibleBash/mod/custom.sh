@@ -498,14 +498,26 @@ uninstall_wireless() {
             /bin/sh "$rcm" rollback "$RC_LOCAL" || echo "  WARN rc.local rollback failed"
         fi
     fi
-    [ -e "$BT_BIN.carplay-stock" ] && mv -f "$BT_BIN.carplay-stock" "$BT_BIN" && echo "  restored $BT_BIN"
+    if [ -e "$BT_BIN.carplay-stock" ]; then
+        if mv -f "$BT_BIN.carplay-stock" "$BT_BIN"; then
+            echo "  restored $BT_BIN"
+        else
+            echo "  ERROR could not restore $BT_BIN"
+            uninstall_wireless_status=1
+        fi
+    fi
     for f in $WIRELESS_HOOKS; do
         [ -e "/mnt/app/root/hooks/$f" ] && rm -f "/mnt/app/root/hooks/$f"
     done
-    rm -rf "$SI_WIRELESS_DIR" /mnt/app/root/si-wireless-stage2
+    if [ -e "$SI_BIN.carplay-stock" ] || is_live_si_launcher "$SI_BIN"; then
+        echo "  ERROR $SI_BIN is still the wireless launcher or stock backup remains; keeping $SI_WIRELESS_DIR intact"
+        uninstall_wireless_status=1
+    else
+        rm -rf "$SI_WIRELESS_DIR" /mnt/app/root/si-wireless-stage2
+    fi
     [ "$keep_persist" = 1 ] || rm -rf "$WIRELESS_DIR"
-    rm -f "$WIFI_SO.carplay-install-lock" \
-          /mnt/persist/.carplay_dio_generation /mnt/persist/.carplay_dio_owner.lock \
+    rm -rf "$WIFI_SO.carplay-install-lock"
+    rm -f /mnt/persist/.carplay_dio_generation /mnt/persist/.carplay_dio_owner.lock \
           /mnt/persist/.carplay_dio_wired_priority.lock /mnt/persist/.carplay_mdns_runtime.lock \
           /mnt/persist/.carplay_si_adapter.lock \
           /ramdisk/var/run/.carplay_dio_generation /ramdisk/var/run/.carplay_dio_owner.lock \
@@ -516,27 +528,44 @@ uninstall_wireless() {
           /tmp/carplay_si.pid /tmp/carplay_si_startup.log
 }
 
+is_live_si_launcher() {
+    [ -f "$1" ] || return 1
+    grep -aq '/si-wireless/smartphone_integrator' "$1" 2>/dev/null ||
+        grep -q '/si-wireless/smartphone_integrator' "$1" 2>/dev/null
+}
+
+uninstall_wireless_status=0
+
 # A failed wireless stage: put the stock SI back FIRST (its launcher would point into the
 # directory removed below), then remove the rest. Wired CarPlay keeps working.
 # Argument: 1 = preserve /mnt/persist/carplay (failed upgrade over existing wireless install).
 rollback_wireless() {
     keep_persist=${1:-0}
     if [ -e "$SI_BIN.carplay-stock" ]; then
-        cp -p "$SI_BIN.carplay-stock" "$SI_BIN.carplay-new.$$" && mv -f "$SI_BIN.carplay-new.$$" "$SI_BIN" || {
-            rm -f "$SI_BIN.carplay-new.$$"
+        if mv -f "$SI_BIN.carplay-stock" "$SI_BIN"; then
+            echo "  restored $SI_BIN"
+        else
             echo "  ERROR could not restore $SI_BIN; wireless files left in place"
             return 1
-        }
-        rm -f "$SI_BIN.carplay-stock"
-        echo "  restored $SI_BIN"
+        fi
     fi
+    uninstall_wireless_status=0
     uninstall_wireless "$keep_persist"
-    [ -e "$WIFI_SO.carplay-stock" ] && mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO" && echo "  restored $WIFI_SO"
+    if [ -e "$WIFI_SO.carplay-stock" ]; then
+        if mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO"; then
+            echo "  restored $WIFI_SO"
+        else
+            echo "  ERROR could not restore $WIFI_SO"
+            uninstall_wireless_status=1
+        fi
+    fi
     for profile in $PROFILES; do
         s=/mnt/system/etc/$profile
-        [ -e "$s.carplay-stock" ] && mv -f "$s.carplay-stock" "$s"
+        if [ -e "$s.carplay-stock" ]; then
+            mv -f "$s.carplay-stock" "$s" || { echo "  ERROR could not restore $s"; uninstall_wireless_status=1; }
+        fi
     done
-    return 0
+    return "$uninstall_wireless_status"
 }
 
 # 0 = installed or cleanly skipped (WIRELESS_ACTIVE says which), 1 = failed (caller rolls back
@@ -577,8 +606,18 @@ patch_wireless() {
     wifi_runtime_action check || return 1
     WIRELESS_MUTATED=1
     wifi_runtime_action install || return 1
-    backup_once "$BT_BIN" "$BT_BIN.carplay-stock" || return 1
-    backup_once "$SI_BIN" "$SI_BIN.carplay-stock" || return 1
+    "$mp" -X heapsize=16M "$RES/btstack_patcher.py" is-patched "$BT_BIN" >/dev/null 2>&1; rc=$?
+    case $rc in
+        0) backup_once "$BT_BIN" "$BT_BIN.carplay-stock" || return 1 ;;
+        3) backup_fresh "$BT_BIN" "$BT_BIN.carplay-stock" || return 1 ;;
+        *) echo "FAILED btstack patch-state probe"; return 1 ;;
+    esac
+    "$mp" -X heapsize=8M "$RES/wireless_install.py" is-si-launcher "$WDIR" "$SI_BIN" >/dev/null 2>&1; rc=$?
+    case $rc in
+        0) backup_once "$SI_BIN" "$SI_BIN.carplay-stock" || return 1 ;;
+        3) backup_fresh "$SI_BIN" "$SI_BIN.carplay-stock" || return 1 ;;
+        *) echo "FAILED smartphone_integrator launcher probe"; return 1 ;;
+    esac
     mkdir -p "$SI_WIRELESS_DIR" || { echo "FAILED mkdir $SI_WIRELESS_DIR"; return 1; }
     rm -f "$BT_BIN.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new"
     # Stage ALL wireless binaries, helpers, pairing dir, and autostart BEFORE replacing live
@@ -835,23 +874,50 @@ uninstall)
     done < "$LIST"
     rm -f "$LIST"
     # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.
+    uninstall_wireless_status=0
     if [ -e "$SI_BIN.carplay-stock" ]; then
-        mv -f "$SI_BIN.carplay-stock" "$SI_BIN" && echo "  restored $SI_BIN"
+        if mv -f "$SI_BIN.carplay-stock" "$SI_BIN"; then
+            echo "  restored $SI_BIN"
+        else
+            echo "  ERROR could not restore $SI_BIN; keeping $SI_WIRELESS_DIR intact"
+            uninstall_wireless_status=1
+        fi
     fi
-    if [ -e "$SI_BIN.carplay-stock" ]; then
-        echo "  ERROR could not restore $SI_BIN; keeping $SI_WIRELESS_DIR intact"
+    if [ -e "$SI_BIN.carplay-stock" ] || is_live_si_launcher "$SI_BIN"; then
+        echo "  ERROR $SI_BIN is still the wireless launcher or stock backup remains; keeping $SI_WIRELESS_DIR intact"
+        uninstall_wireless_status=1
     else
         uninstall_wireless
     fi
-    [ -e "$WIFI_SO.carplay-stock" ] && mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO" && echo "  restored $WIFI_SO"
-    [ -e "$DM_LIB.carplay-stock" ] && mv -f "$DM_LIB.carplay-stock" "$DM_LIB" && echo "  restored $DM_LIB"
+    if [ -e "$WIFI_SO.carplay-stock" ]; then
+        if mv -f "$WIFI_SO.carplay-stock" "$WIFI_SO"; then
+            echo "  restored $WIFI_SO"
+        else
+            echo "  ERROR could not restore $WIFI_SO"
+            uninstall_wireless_status=1
+        fi
+    fi
+    if [ -e "$DM_LIB.carplay-stock" ]; then
+        if mv -f "$DM_LIB.carplay-stock" "$DM_LIB"; then
+            echo "  restored $DM_LIB"
+        else
+            echo "  ERROR could not restore $DM_LIB"
+            uninstall_wireless_status=1
+        fi
+    fi
     for profile in $PROFILES; do
         s=/mnt/system/etc/$profile
-        [ -e "$s.carplay-stock" ] && mv -f "$s.carplay-stock" "$s"
+        if [ -e "$s.carplay-stock" ]; then
+            mv -f "$s.carplay-stock" "$s" || { echo "  ERROR could not restore $s"; uninstall_wireless_status=1; }
+        fi
     done
     # renderer GL program-binary cache (common/gl_program_cache.h)
     rm -rf /mnt/persist/var/app/luka_carplay_maneuver
     sync
+    if [ "$uninstall_wireless_status" != 0 ]; then
+        echo "FAILED (uninstall): could not restore all wireless stock binaries/configs."
+        exit 1
+    fi
     echo "DONE (uninstall). Reboot the HU."
     ;;
 *)

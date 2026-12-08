@@ -655,6 +655,53 @@ int main(void) {
             }
         }
 
+        /* SI_FORGET_PEER while control.active == id and native.app == -1 (draining child)
+         * must NOT zero struct phone leaving control.active dangling (which wedged both
+         * wired USB preemption and subsequent wireless sessions). */
+        {
+            struct mock fm;
+            init(&fm);
+            struct si_request upD = request(SI_UPSERT_PHONE);
+            strcpy(upD.phone_key, "bt:aa:bb:cc:dd:ee:99");
+            strcpy(upD.name, "DrainForget");
+            assert(execute(&fm, &upD).result == SI_OK);
+            struct si_request actD = request(SI_ACTIVATE);
+            actD.flags = SI_FLAG_MANUAL;
+            strcpy(actD.phone_key, "bt:aa:bb:cc:dd:ee:99");
+            strcpy(actD.name, "DrainForget");
+            struct si_reply rD = execute(&fm, &actD);
+            assert(rD.result == SI_OK);
+            si_control_child_started(rD.session_generation, 1234);
+            fm.child_alive = 1;
+            /* Native SI already returned to app == -1 while child PID is still exiting. */
+            fm.s.app = -1;
+            fm.s.device = 0;
+            struct si_request fgtD = request(SI_FORGET_PEER);
+            fgtD.link_generation = 0;
+            strcpy(fgtD.phone_key, "bt:aa:bb:cc:dd:ee:99");
+            assert(execute(&fm, &fgtD).result == SI_OK);
+            /* Wired USB connects while the forgotten phone's child is still draining. */
+            assert(si_control_before_connect(&fm, 77, 0) == 1);
+            /* Once child exits, tick() must clear control.active and launch wired USB device 77. */
+            fm.child_alive = 0;
+            unsigned starts_before = fm.starts;
+            si_control_tick(&fm);
+            assert(fm.starts == starts_before + 1 && fm.s.device == 77 && fm.s.app == 0);
+            /* After wired USB ends, another wireless phone can activate cleanly. */
+            fm.s.app = -1;
+            fm.s.device = 0;
+            si_control_tick(&fm);
+            struct si_request upN = request(SI_UPSERT_PHONE);
+            strcpy(upN.phone_key, "bt:aa:bb:cc:dd:ee:88");
+            strcpy(upN.name, "NextPhone");
+            assert(execute(&fm, &upN).result == SI_OK);
+            struct si_request actN = request(SI_ACTIVATE);
+            actN.flags = SI_FLAG_MANUAL;
+            strcpy(actN.phone_key, "bt:aa:bb:cc:dd:ee:88");
+            strcpy(actN.name, "NextPhone");
+            assert(execute(&fm, &actN).result == SI_OK);
+        }
+
         /* Wireless Android Auto (GAL): SI_FLAG_APP_GAL + SI_POL_WIRELESS_AA gating,
          * mutual exclusion with CarPlay, and wired preemption. */
         {

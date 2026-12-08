@@ -195,12 +195,16 @@ def build_latency(stock,stack,out):
     # SysV hash. Preserve both in the new read/execute LOAD and repoint users.
     hash_section=original.get_section_by_name('.hash')
     hash_data=hash_section.data()
-    hash_delta=512+len(code.data())
+    hash_delta=align(512+len(code.data()),4)
+    hash_pad=hash_delta-(512+len(code.data()))
     new_hash=CODE_LOAD+hash_delta
     code_bytes=bytearray(512)
     note=next(s for s in original.iter_segments() if s['p_type']=='PT_NOTE' and s['p_offset']==0xf4)
     code_bytes[:len(note.data())]=note.data()
-    code_bytes.extend(code.data());code_bytes.extend(hash_data)
+    code_bytes.extend(code.data())
+    if hash_pad:
+        code_bytes.extend(bytes(hash_pad))
+    code_bytes.extend(hash_data)
     state_off=align(code_off+len(code_bytes))
     if code_off != CODE_LOAD:
         raise ValueError('unexpected pinned payload file/virtual layout')

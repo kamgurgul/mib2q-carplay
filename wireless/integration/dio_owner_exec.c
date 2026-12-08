@@ -247,6 +247,7 @@ static int publish_generation(void)
 
 int main(int argc, char **argv)
 {
+    void (*prev_sigpipe)(int) = signal(SIGPIPE, SIG_IGN);
     if (argc == 2 && strcmp(argv[1], "--check-locks") == 0) {
         const char *owner = resolve_lock_path("CARPLAY_DIO_OWNER_LOCK", RAMDISK_OWNER_LOCK, DEFAULT_OWNER_LOCK);
         const char *priority = resolve_lock_path("CARPLAY_DIO_WIRED_PRIORITY_LOCK", RAMDISK_PRIORITY_LOCK, DEFAULT_PRIORITY_LOCK);
@@ -307,6 +308,8 @@ int main(int argc, char **argv)
         perror("dio_owner_exec publish generation");
         return EXIT_OWNER_FAILURE;
     }
+    if (prev_sigpipe != SIG_ERR)
+        (void)signal(SIGPIPE, prev_sigpipe);
     execv(argv[2], argv + 2);
     perror("dio_owner_exec execv");
     return EXIT_OWNER_FAILURE;

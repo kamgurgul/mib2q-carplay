@@ -26,13 +26,17 @@ echo "$script $action" >> "$FAKE_MP_LOG"
 case "$script:$action" in
     wireless_install.py:verify-stage) exit 0 ;;
     wireless_install.py:check-airplay) [ "$FAKE_MP_MODE" = unsupported ] && exit 4; exit 0 ;;
-    wireless_install.py:is-si-launcher) exit 3 ;;
+    wireless_install.py:is-si-launcher) grep -q 'launcher' "$2" 2>/dev/null && exit 0; exit 3 ;;
     btstack_patcher.py:check) exit 0 ;;
+    btstack_patcher.py:is-patched) grep -q '+graft' "$1" 2>/dev/null && exit 0; exit 3 ;;
     btstack_patcher.py:patch) { cat "$2"; echo "+graft"; } > "$3"; exit 0 ;;
     si_wireless_patcher.py:check) exit 0 ;;
     si_wireless_patcher.py:patch) [ "$FAKE_MP_MODE" = sifail ] && exit 1; { cat "$1"; echo "+wireless"; } > "$2"; exit 0 ;;
     wifi_runtime.py:check) exit 0 ;;
-    wifi_runtime.py:install) [ -e "$2.carplay-stock" ] || cp "$2" "$2.carplay-stock"; echo "+latency" >> "$2"; exit 0 ;;
+    wifi_runtime.py:install)
+        grep -q '+latency' "$2" 2>/dev/null || cp "$2" "$2.carplay-stock"
+        { cat "$2.carplay-stock"; echo "+latency"; } > "$2"
+        exit 0 ;;
 esac
 exit 9
 EOF
@@ -158,5 +162,43 @@ for sh in $shells; do
     run "$sh" unsupported install
     is "$M/app/eso/bin/apps/smartphone_integrator" launcher || fail "$sh uppre" "preflight failure rolled back existing install"
     is "$M/persist/carplay/pairing/phone2" keep-pair2 || fail "$sh uppre" "preflight failure wiped persist/carplay"
+
+    # 6. Post-firmware-update stale .carplay-stock backups: live unpatched binaries replace stale backups.
+    unit "$T/fwupd"; M=$S/mnt
+    run "$sh" ok install
+    echo new-fw-bt > "$M/app/eso/bin/apps/btstack"
+    echo new-fw-si > "$M/app/eso/bin/apps/smartphone_integrator"
+    echo new-fw-wifi > "$M/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so"
+    run "$sh" ok install
+    is "$M/app/eso/bin/apps/btstack.carplay-stock" new-fw-bt || fail "$sh fwupd" "stale btstack backup not refreshed"
+    [ "$(cat "$M/app/eso/bin/apps/btstack")" = "$(printf 'new-fw-bt\n+graft')" ] || fail "$sh fwupd" "btstack patched from stale backup"
+    is "$M/app/eso/bin/apps/smartphone_integrator.carplay-stock" new-fw-si || fail "$sh fwupd" "stale SI backup not refreshed"
+    [ "$(cat "$M/app/root/si-wireless/smartphone_integrator")" = "$(printf 'new-fw-si\n+wireless')" ] || fail "$sh fwupd" "SI patched from stale backup"
+    is "$M/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-stock" new-fw-wifi || fail "$sh fwupd" "stale wifi backup not refreshed"
+
+    # 7. Stale lock directory created by os.mkdir() is cleaned on uninstall.
+    mkdir -p "$M/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-install-lock"
+    FAKE_MP_LOG=$S/mp.log "$sh" "$S/uninstall/custom.sh" > "$S/out.log" 2>&1 || fail "$sh lock" "uninstaller failed"
+    [ ! -e "$M/app/armle/lib/dll/devnp-mrvl_wlan-sdiorm.so.carplay-install-lock" ] || fail "$sh lock" "lock dir remained"
+
+    # 8. Dangling si_startup launcher without .carplay-stock must NOT delete si-wireless (both uninstallers).
+    unit "$T/dangle1"; M=$S/mnt
+    run "$sh" ok install
+    printf 'si-startup:/mnt/app/root/si-wireless/smartphone_integrator\n' > "$M/app/eso/bin/apps/smartphone_integrator"
+    rm -f "$M/app/eso/bin/apps/smartphone_integrator.carplay-stock"
+    if FAKE_MP_LOG=$S/mp.log "$sh" "$S/uninstall/custom.sh" > "$S/out.log" 2>&1; then
+        fail "$sh dangle1" "standalone uninstall exited 0 with dangling launcher"
+    fi
+    [ -f "$M/app/root/si-wireless/smartphone_integrator" ] || fail "$sh dangle1" "standalone uninstall deleted si-wireless"
+
+    unit "$T/dangle2"; M=$S/mnt
+    run "$sh" ok install
+    printf 'si-startup:/mnt/app/root/si-wireless/smartphone_integrator\n' > "$M/app/eso/bin/apps/smartphone_integrator"
+    rm -f "$M/app/eso/bin/apps/smartphone_integrator.carplay-stock"
+    if FAKE_MP_MODE=ok FAKE_MP_LOG=$S/mp.log CARPLAY_MICROPYTHON=$T/fake_mp CARPLAY_SAVE_WAIT=0 \
+        "$sh" "$S/mod/custom.sh" uninstall > "$S/out.log" 2>&1; then
+        fail "$sh dangle2" "install uninstall exited 0 with dangling launcher"
+    fi
+    [ -f "$M/app/root/si-wireless/smartphone_integrator" ] || fail "$sh dangle2" "install uninstall deleted si-wireless"
 done
 echo "installer wireless stage: compatible install/upgrade/uninstall (both uninstallers), unsupported skip, mid-way failure and failed-upgrade rollback:$shells PASS"

@@ -406,6 +406,21 @@ render_port=$(sed -n 's/.*env_i("ALTR_AA_TEE_PORT", \([0-9]*\)).*/\1/p' altscree
     || { echo "FAIL: hook tee port '$hook_port' vs renderer '$render_port'"; exit 1; }
 echo "Android Auto tee port $hook_port: hook and renderer agree"
 
+printf '%-32s ' local_video_ports
+# CarPlay tee (19820), AA tee (19821), Wireless AA USBDI bridge (19822) and capture (19823)
+# must agree across components and stay pairwise distinct.
+cp_tee=$(sed -n 's/^static int g_tee_port = \([0-9]*\);.*/\1/p' altscreen_hook/libaltscreen111_gen2.c)
+cp_cap=$(sed -n 's/^static int g_capture_port = \([0-9]*\);.*/\1/p' altscreen_hook/libaltscreen111_gen2.c)
+aa_wl_c=$(sed -n 's/^#define AA_WIRELESS_PORT_DEFAULT *\([0-9]*\).*/\1/p' aa_hook/aa_wireless.c)
+aa_wl_rs=$(sed -n 's/^pub const AA_GAL_BRIDGE_PORT: u16 = \([0-9]*\);.*/\1/p' wireless/daemon/src/aa_wireless.rs)
+aa_wl_si=$(sed -n 's/.*"AA_WIRELESS_PORT=\([0-9]*\)".*/\1/p' wireless/si/si_adapter.c)
+[ -n "$cp_tee" ] && [ -n "$cp_cap" ] && [ -n "$aa_wl_c" ] \
+    && [ "$aa_wl_c" = "$aa_wl_rs" ] && [ "$aa_wl_c" = "$aa_wl_si" ] \
+    || { echo "FAIL: wireless AA bridge port mismatch c='$aa_wl_c' rs='$aa_wl_rs' si='$aa_wl_si'"; exit 1; }
+distinct=$(printf '%s\n' "$cp_tee" "$hook_port" "$aa_wl_c" "$cp_cap" | sort -u | wc -l | tr -d ' ')
+[ "$distinct" = 4 ] || { echo "FAIL: port collision cp_tee=$cp_tee aa_tee=$hook_port aa_wl=$aa_wl_c cap=$cp_cap"; exit 1; }
+echo "ports distinct: cp_tee=$cp_tee aa_tee=$hook_port aa_wl=$aa_wl_c cap=$cp_cap"
+
 printf '%-32s ' aa_startup_test
 sh scripts/test_aa_startup.sh
 
@@ -426,8 +441,17 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Iwireless/si \
 "$OUT/si_envv"
 
 printf '%-32s ' binpatch_py_check
-python3 -m py_compile deploy/binpatch/binpatch.py deploy/binpatch/btstack_patcher.py deploy/binpatch/si_wireless_patcher.py deploy/binpatch/wifi_runtime.py
+python3 -m py_compile deploy/binpatch/binpatch.py deploy/binpatch/btstack_patcher.py deploy/binpatch/si_wireless_patcher.py \
+    deploy/binpatch/wifi_runtime.py deploy/binpatch/wireless_install.py
 echo "binpatch py_compile: PASS"
+
+printf '%-32s ' lane_guidance_test
+cc -std=gnu99 -O1 -Wall -Wextra -Icommon tests/lane_guidance_test.c -o "$OUT/lane_guidance_test"
+"$OUT/lane_guidance_test"
+
+printf '%-32s ' renderer_peer_loss_test
+cc -std=gnu99 -O1 -Wall -Wextra -Icommon tests/renderer_peer_loss_test.c -o "$OUT/renderer_peer_loss_test"
+"$OUT/renderer_peer_loss_test"
 
 printf '%-32s ' rgi_persistence_contract
 # RouteManager stores DSIResponseContainer.isRgActive() at standby: phone RGI must use

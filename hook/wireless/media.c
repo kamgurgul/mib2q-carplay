@@ -767,7 +767,9 @@ HOOK_EXPORT int AirPlayReceiverSessionScreen_ProcessFrames(void *screen,void *ne
         pthread_mutex_unlock(&media_lock);return kStateErr;
     }
     r.net=net;r.real=(net_read_fn)cp210_ptr(net,NET_READ);
+    uint64_t stream_gen=stream->generation;
     memcpy(r.key,stream->read_key,32);r.nonce=stream->receive_nonce;
+    stream->failed=1; /* Claim stream atomically at entry; no overlapping key/nonce 0 use. */
     readers[i]=&r;cp210_set(net,NET_READ,(uint32_t)(uintptr_t)screen_read);
     pthread_mutex_unlock(&screen_readers_lock);
     pthread_mutex_unlock(&media_lock);
@@ -791,7 +793,9 @@ HOOK_EXPORT int AirPlayReceiverSessionScreen_ProcessFrames(void *screen,void *ne
     pthread_mutex_lock(&screen_readers_lock);
     cp210_set(net,NET_READ,(uint32_t)(uintptr_t)r.real);readers[i]=NULL;
     pthread_mutex_unlock(&screen_readers_lock);
-    stream->receive_nonce=r.nonce;stream->failed=1; /* No resumed TCP stream with reused nonce. */
+    if(stream->active && stream->generation==stream_gen) {
+        stream->receive_nonce=r.nonce;stream->failed=1; /* No resumed TCP stream with reused nonce. */
+    }
     pthread_mutex_unlock(&media_lock);
     erase(&r,sizeof(r));return result;
 }

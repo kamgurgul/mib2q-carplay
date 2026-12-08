@@ -49,3 +49,19 @@ jobs:
         run: |
           cc --version | head -1
           sh scripts/run_tests.sh
+
+  rust-daemon:
+    # Offline unit tests for wireless/daemon (all crate dependencies are vendored).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Rust toolchain supports edition 2024
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Run wireless-daemon tests
+        working-directory: wireless/daemon
+        run: cargo test --offline

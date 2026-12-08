@@ -980,6 +980,7 @@ int main(int argc, char **argv) {
          * non-blocking; if the kernel ever returns a multi-ms latency
          * here, the next 1 s tick still has ample margin before Java's
          * 5 s SO_TIMEOUT.  Worst case observed: ~5 ms per send. */
+        int hb_rem_ms = 1000;
         {
             static struct timespec hb_last = {0, 0};
             if (timespec_elapsed_at_least(&t_start, &hb_last, 1, 0)) {
@@ -987,29 +988,27 @@ int main(int argc, char **argv) {
                 watch_stage(WATCH_HEARTBEAT);
                 cr_server_send_heartbeat();
                 watch_stage(WATCH_IDLE);
+            } else {
+                long elapsed_ms =
+                    (t_start.tv_sec - hb_last.tv_sec) * 1000L + (t_start.tv_nsec - hb_last.tv_nsec) / 1000000L;
+                hb_rem_ms = (elapsed_ms >= 0 && elapsed_ms < 1000L) ? (int)(1000L - elapsed_ms) : 1;
             }
         }
 
-        /* Adaptive IDLE pacing (proven approach from the c_render history, commit e26cce5).
-         * ACTIVE output pacing rides eglSwapBuffers (QNX: eglSwapInterval(2); macOS below) — NEVER
-         * nanosleep, because nanosleep on QNX 6.5 rounds up to the kernel timer tick and won't hold
-         * a precise 30 Hz.  But when the loop produced NO frame this iteration (idle: no route / no
-         * maneuver) there is no swap to pace it, so an always-on renderer would busy-spin 100% CPU.
-         * Throttle idle polling: 30 Hz for the first second, then 10 Hz (1–5 s), then 3 Hz (>5 s);
-         * any activity snaps back to 30 Hz.  Idle timing needs no precision → the QNX nanosleep
-         * granularity is harmless here. */
-        static int idle_frames = 0;
+        /* Event-driven IDLE wait: ACTIVE output pacing rides eglSwapBuffers (QNX: eglSwapInterval(2);
+         * macOS below) — NEVER nanosleep. When no frame was rendered this iteration, wait in poll()
+         * on the TCP command socket instead of blind nanosleep(33/100/333 ms) so incoming maneuver,
+         * progress, or lane commands wake the renderer immediately while true idle ticks at <=2 Hz
+         * (ample margin under the 5 s watchdog and aligned with the 1 s heartbeat). */
         g_anim_prev_rendered = rendered_this_frame;
-        if (rendered_this_frame) {
-            idle_frames = 0;
-        } else {
-            if (idle_frames < 10000) idle_frames++;
-            long idle_ns = (idle_frames < TARGET_FPS)       ? FRAME_TIME_NS     /* <1 s: 30 Hz */
-                           : (idle_frames < TARGET_FPS * 5) ? 100L * 1000000L  /* 1–5 s: 10 Hz */
-                                                            : 333L * 1000000L; /* >5 s: 3 Hz  */
-            struct timespec ts = {idle_ns / 1000000000L, idle_ns % 1000000000L};
+        if (!rendered_this_frame && !g_engine.dirty) {
+            int wait_ms = hb_rem_ms < 500 ? hb_rem_ms : 500;
+            if ((dirty || g_engine.phase != ENGINE_IDLE) && wait_ms > 100) wait_ms = 100;
+#ifndef PLATFORM_QNX
+            if (wait_ms > 33) wait_ms = 33;
+#endif
             watch_stage(WATCH_SLEEP);
-            nanosleep(&ts, NULL);
+            cr_server_wait_idle(wait_ms);
             watch_stage(WATCH_IDLE);
         }
 

@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -136,14 +136,14 @@ static int bridge_ready(int port)
         ready = 1;
     } else if (errno == EINPROGRESS || errno == EAGAIN ||
                errno == EWOULDBLOCK) {
-        fd_set writable;
-        struct timeval timeout = {0, 100000};
+        struct pollfd pfd;
         int error = 0;
         socklen_t length = sizeof(error);
-        FD_ZERO(&writable);
-        FD_SET(fd, &writable);
-        if (select(fd + 1, NULL, &writable, NULL, &timeout) > 0 &&
-            FD_ISSET(fd, &writable) &&
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 100) > 0 &&
+            (pfd.revents & (POLLOUT | POLLERR | POLLHUP)) &&
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 &&
             error == 0)
             ready = 1;
@@ -199,6 +199,7 @@ int main(void)
     sigaction(SIGTERM, &action, 0);
     sigaction(SIGINT, &action, 0);
     sigaction(SIGHUP, &action, 0);
+    (void)signal(SIGPIPE, SIG_IGN);
 
     const char *home = getenv("H");
     if (!home || !*home)

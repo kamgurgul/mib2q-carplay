@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/socket.h>
@@ -45,7 +46,7 @@ static int64_t server_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)ts.tv_nsec / 1000000LL;
 }
 
-#define RECV_BUF_SIZE 512
+#define RECV_BUF_SIZE 4096
 static uint8_t g_recv_buf[RECV_BUF_SIZE];
 static int g_recv_len = 0;
 static int g_ready_sent = 0;
@@ -228,20 +229,53 @@ void cr_server_poll(void) {
      * next command batch. */
     flush_event_queue();
 
-    /* Read available data from server */
-    if (g_server_fd >= 0) {
+    /* Drain all currently available bytes up to buffer capacity so multi-packet
+     * lane/maneuver bursts are processed in a single frame. */
+    while (g_server_fd >= 0) {
         int space = RECV_BUF_SIZE - g_recv_len;
-        if (space > 0) {
-            int n = (int)recv(g_server_fd, g_recv_buf + g_recv_len, space, 0);
-            if (n > 0) {
-                g_recv_len += n;
-            } else if (n == 0) {
-                drop_peer("peer closed");
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                drop_peer(strerror(errno));
-            }
+        if (space <= 0) break;
+        int n = (int)recv(g_server_fd, g_recv_buf + g_recv_len, space, 0);
+        if (n > 0) {
+            g_recv_len += n;
+        } else if (n == 0) {
+            drop_peer("peer closed");
+            break;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            break;
+        } else {
+            drop_peer(strerror(errno));
+            break;
         }
     }
+}
+
+void cr_server_wait_idle(int max_ms) {
+    if (max_ms <= 0 || g_recv_len >= CR_PKT_SIZE) return;
+
+    if (g_server_fd >= 0) {
+        struct pollfd pfd;
+        pfd.fd = g_server_fd;
+        pfd.events = POLLIN | (g_event_count > 0 ? POLLOUT : 0);
+        pfd.revents = 0;
+        (void)poll(&pfd, 1, max_ms);
+        return;
+    }
+
+    int wait_ms = max_ms;
+    if (g_target_port > 0) {
+        int64_t retry_ms = g_ever_connected ? RETRY_INTERVAL_MS : FAST_RETRY_INTERVAL_MS;
+        int64_t rem_ms = retry_ms;
+        if (g_has_last_retry) {
+            int64_t now_ms = server_now_ms();
+            rem_ms = (now_ms >= g_last_retry_ms) ? (retry_ms - (now_ms - g_last_retry_ms)) : 0;
+        }
+        if (rem_ms <= 0) return;
+        if (rem_ms < wait_ms) wait_ms = (int)rem_ms;
+    }
+    struct timespec ts = {wait_ms / 1000, (wait_ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
 }
 
 int cr_server_read_cmd(cr_cmd_t *out) {
