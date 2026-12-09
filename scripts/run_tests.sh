@@ -8,6 +8,9 @@ cd "$ROOT"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 if [ "$(uname)" = Darwin ]; then DEAD_STRIP=-Wl,-dead_strip; else DEAD_STRIP=-Wl,--gc-sections; fi
+# Sources that set _POSIX_C_SOURCE lose RTLD_DEFAULT and MSG_DONTWAIT on macOS unless the
+# Darwin extensions are asked for too (_GNU_SOURCE does this on Linux).
+if [ "$(uname)" = Darwin ]; then HOST_EXT=-D_DARWIN_C_SOURCE; else HOST_EXT=; fi
 
 # SANITIZE=1: every C test below is built with ASan + UBSan (any finding fails the run),
 # and so are the HW301 bridge tests (test_hw301.sh). Other shell-script suites are not.
@@ -241,7 +244,7 @@ printf '%-32s ' wireless_media_contract_test
 # Upstream's hook/wireless/media.c contract (verbatim), with the stream-111 admission the
 # cockpit map uses over Wi-Fi (-DCARPLAY_WIRELESS_ALT=1, as build_hook.sh builds it).
 # Section GC drops media.c paths the fixtures do not provide.
-cc -DCARPLAY_WIRELESS_ALT=1 -D_GNU_SOURCE -O1 -g -pthread -DENABLE_LOGGING=0 -ffunction-sections -fdata-sections \
+cc $HOST_EXT -DCARPLAY_WIRELESS_ALT=1 -D_GNU_SOURCE -O1 -g -pthread -DENABLE_LOGGING=0 -ffunction-sections -fdata-sections \
     tests/wireless_media_contract_main.c tests/wireless_media_contract_test.c \
     hook/wireless/mainhigh_control.c hook/wireless/iap_channel.c "$DEAD_STRIP" -ldl \
     -o "$OUT/wireless_media_contract"

@@ -83,6 +83,15 @@ has_block() {
     [ -f "$1" ] && grep -Fq "$BEGIN_MARK" "$1" && grep -Fq "$END_MARK" "$1"
 }
 
+# Exactly one managed block, begin before end: what a staged rc.local must hold.
+one_block() {
+    [ -s "$1" ] && awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+        $0 == b { if (open) bad = 1; open = 1; nb++ }
+        $0 == e { if (!open) bad = 1; open = 0; ne++ }
+        END { exit((!bad && !open && nb == 1 && ne == 1) ? 0 : 1) }
+    ' "$1"
+}
+
 boot_has_rc_local() {
     [ -n "$BOOT_PATH" ] && [ -f "$BOOT_PATH" ] &&
         awk '!/^[[:space:]]*#/ && index($0, "rc.local") > 0 { found = 1; exit } END { exit(found ? 0 : 1) }' "$BOOT_PATH"
@@ -129,7 +138,39 @@ BOOT_TMP=""
 [ -z "$BOOT_PATH" ] || BOOT_TMP="${BOOT_PATH}.carplay-tmp.$$"
 SCAFFOLD_TMP="${RC_PATH}.carplay-scaf.$$"
 CLEAN="${RC_PATH}.carplay-clean.$$"
-trap 'rm -f "$TMP" "$SCAFFOLD_TMP" "$CLEAN" ${BOOT_TMP:+"$BOOT_TMP"}' 0 1 2 15
+BLOCK_TMP="${RC_PATH}.carplay-block.$$"
+CHECK_TMP="${RC_PATH}.carplay-check.$$"
+trap 'rm -f "$TMP" "$SCAFFOLD_TMP" "$CLEAN" "$BLOCK_TMP" "$CHECK_TMP" ${BOOT_TMP:+"$BOOT_TMP"}' 0 1 2 15
+
+# $1 (rc.local without our block) with the block inserted before its `rc.local: done` line,
+# into $TMP. The block reaches awk through a file (getline), never through -v: BWK awk (macOS,
+# the BSDs) rejects a newline in a -v value ("newline in string"), and -v also rewrites
+# backslashes. Only a result that round-trips is kept: one intact block, and stripping it gives
+# $1 back. Explicit || return 1: set -e is off inside a function called from `if`.
+insert_block_before_done() {
+    emit_block > "$BLOCK_TMP" && [ -s "$BLOCK_TMP" ] || return 1
+    awk -v bf="$BLOCK_TMP" '
+        !inserted && index($0, "echo \"rc.local: done\"") > 0 {
+            n = 0
+            while ((getline line < bf) > 0) { print line; n++ }
+            close(bf)
+            if (n == 0) exit 43
+            print ""
+            inserted = 1
+        }
+        { print }
+        END { if (!inserted) exit 42 }
+    ' "$1" > "$TMP" || return 1
+    one_block "$TMP" || return 1
+    strip_block "$TMP" > "$CHECK_TMP" || return 1
+    same_text "$CHECK_TMP" "$1" || return 1
+}
+
+# $1 with the block appended at the end, into $TMP. It runs the same there; only its log
+# lines come after "rc.local: done".
+append_block() {
+    cat "$1" > "$TMP" && printf '\n' >> "$TMP" && emit_block >> "$TMP"
+}
 
 install_boot_hook() {
     [ -n "$BOOT_PATH" ] || return 0
@@ -194,21 +235,13 @@ if [ "$ACTION" = install ]; then
         fi
         CLEAN="${RC_PATH}.carplay-clean.$$"
         strip_block "$RC_PATH" > "$CLEAN"
-        if grep -Fq 'echo "rc.local: done"' "$CLEAN"; then
-            awk -v block="$(emit_block)" '
-                !inserted && index($0, "echo \"rc.local: done\"") > 0 {
-                    print block
-                    print ""
-                    inserted = 1
-                }
-                { print }
-            ' "$CLEAN" > "$TMP"
-        else
-            cat "$CLEAN" > "$TMP"
-            printf '\n' >> "$TMP"
-            emit_block >> "$TMP"
+        if ! grep -Fq 'echo "rc.local: done"' "$CLEAN"; then
+            append_block "$CLEAN"
+        elif ! insert_block_before_done "$CLEAN"; then
+            echo "rc_local_manage: could not place the block before 'rc.local: done'; appending it" >&2
+            append_block "$CLEAN"
         fi
-        rm -f "$CLEAN"
+        rm -f "$CLEAN" "$BLOCK_TMP" "$CHECK_TMP"
     else
         cat > "$TMP" <<'SCAFFOLD'
 #!/bin/sh
@@ -226,6 +259,8 @@ SCAFFOLD
         rm -f "$BACKUP"
         : > "$CREATED_MARK"
     fi
+    # Whichever path built it, rc.local is replaced only by a file with exactly one intact block.
+    one_block "$TMP" || { echo "rc_local_manage: staged $TMP has no intact autostart block" >&2; exit 1; }
     sh -n "$TMP"
     chmod 755 "$TMP"
     mv -f "$TMP" "$RC_PATH"

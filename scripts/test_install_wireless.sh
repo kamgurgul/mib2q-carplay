@@ -90,9 +90,38 @@ stock_unit() {   # every patched file back to stock, nothing of the wireless sta
     ! grep -q 'Wireless CarPlay' "$M/system/etc/pf.conf" || fail "$1" "pf rules left"
 }
 
+# BWK awk (macOS, the BSDs) rejects a newline inside a -v value and the other awks accept it,
+# so Linux CI alone would not see `awk -v x="$(...)"` break; text goes to awk through a file.
+if grep -nE 'awk[^|]*-v [A-Za-z_]+="?\$\(' "$ROOT"/wireless/integration/*.sh \
+        "$ROOT"/deploy/smartphone_integrator/*.sh "$ROOT"/mods/*/mod/*.sh; then
+    echo "FAIL: awk -v with a command substitution (a multi-line value breaks BWK awk)"; exit 1
+fi
+
+RCM=$ROOT/wireless/integration/rc_local_manage.sh
+rfail() { echo "FAIL ($sh rc.local): $1"; cat "$R/err" 2>/dev/null; exit 1; }
+
 shells=
 for s in /bin/ksh /bin/mksh "$(command -v mksh 2>/dev/null)" /bin/dash /bin/sh; do [ -x "$s" ] && shells="$shells $s"; done
 for sh in $shells; do
+    # 0. rc_local_manage.sh alone, on a user's own rc.local with a done line: the block goes in
+    # right before it (no fallback note on stderr), user lines stay, a second install changes
+    # nothing, rollback gives the original back and leaves no temp files.
+    R=$T/rc; rm -rf "$R"; mkdir -p "$R"
+    printf '#!/bin/sh\nLOG=/tmp/rc.local.log\necho "user daemon" >> "$LOG"\necho "rc.local: done" >> "$LOG"\n' > "$R/rc.local"
+    cp "$R/rc.local" "$R/orig"
+    "$sh" "$RCM" install "$R/rc.local" 2> "$R/err" || rfail "install"
+    cp "$R/rc.local" "$R/first"
+    "$sh" "$RCM" install "$R/rc.local" 2>> "$R/err" || rfail "re-install"
+    [ ! -s "$R/err" ] || rfail "stderr (fallback append?)"
+    cmp -s "$R/rc.local" "$R/first" || rfail "re-install changed rc.local"
+    [ "$(grep -c 'wireless-carplay-autostart >>>' "$R/rc.local")" = 1 ] || rfail "block count"
+    grep -q 'echo "user daemon"' "$R/rc.local" || rfail "user line lost"
+    awk '/wireless-carplay-autostart <<</ { e = NR } /rc\.local: done/ { d = NR } END { exit((e && d && e < d) ? 0 : 1) }' \
+        "$R/rc.local" || rfail "block not before the done line"
+    "$sh" "$RCM" rollback "$R/rc.local" 2>> "$R/err" || rfail "rollback"
+    cmp -s "$R/rc.local" "$R/orig" || rfail "rollback did not restore the original"
+    [ -z "$(ls "$R" | grep carplay-)" ] || rfail "left $(ls "$R" | grep carplay- | tr '\n' ' ')"
+
     # 1. Compatible unit.
     unit "$T/ok"; M=$S/mnt
     run "$sh" ok install
@@ -118,6 +147,9 @@ for sh in $shells; do
     sed -i.bak 's/5277, //' "$M/system/etc/pf.conf" && rm -f "$M/system/etc/pf.conf.bak"
     run "$sh" ok install   # upgrade over itself: patchers start from the stock backups again
     [ "$(cat "$M/app/eso/bin/apps/btstack")" = "$(printf 'stock-bt\n+graft')" ] || fail "$sh ok" "re-install grafted twice"
+    [ "$(grep -c 'wireless-carplay-autostart >>>' "$M/app/root/rc.local")" = 1 ] || fail "$sh ok" "rc.local block count after upgrade"
+    awk '/wireless-carplay-autostart <<</ { e = NR } /rc\.local: done/ { d = NR } END { exit((e && d && e < d) ? 0 : 1) }' \
+        "$M/app/root/rc.local" || fail "$sh ok" "rc.local block not before the done line after upgrade"
     grep -q 'port { 5277, 6030:6031, 6100, 7000:7001, 7100 }' "$M/system/etc/pf.conf" || fail "$sh ok" "pf 5277 refresh on upgrade"
     run "$sh" ok uninstall
     stock_unit "$sh ok uninstall"
