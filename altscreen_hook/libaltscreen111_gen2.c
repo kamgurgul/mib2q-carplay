@@ -2130,7 +2130,8 @@ static int gen2_video_config(const uint8_t *p, size_t n) {
 }
 
 static int gen2_video_submit_au(const uint8_t *p, size_t n, int *accepted, int *consumer_attached) {
-    int rc;
+    int rc, rearm = ALT111_WAIT;
+    unsigned rearms = 0;
     uint64_t before, after_count;
     if (accepted) *accepted = 0;
     if (consumer_attached) *consumer_attached = 0;
@@ -2141,8 +2142,16 @@ static int gen2_video_submit_au(const uint8_t *p, size_t n, int *accepted, int *
     if (rc == ALT111_RESTART_CONSUMER || rc < 0) gen2_close_consumer_locked();
     if (accepted && after_count > before) *accepted = 1;
     if (consumer_attached) *consumer_attached = g2_video.attached ? 1 : 0;
+    /* Paused while hidden, yet frames keep coming: the phone is still encoding
+     * (e.g. its STOP landed before it started streaming after SETUP). */
+    if (after_count > before && g2_hidden_paused && g2_control_session) {
+        rearm = alt111_control_note_frame(&g2_control, g2_control_session, monotonic_ms());
+        rearms = g2_control.stop_rearms;
+    }
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
+    if (rearm == ALT111_OK)
+        logf_u2("gen2 frames while hidden (pause option) -> stopUI again (%u/%u)", rearms, ALT111_STOP_REARM_MAX);
     if (rc == ALT111_RESTART_CONSUMER || rc < 0) {
         logf_u2("gen2 video AU rc=%d body=%zu -> consumer reset", rc, n);
     } else if (rc == ALT111_RESYNC) {
@@ -4106,9 +4115,11 @@ static void gen2_control_projection_on(void) {
     (void)alt111_control_intent(&g2_control, visible,
                                 (g_desired_view >= 0 && g_desired_view < g_view_count) ? (unsigned)g_desired_view : 0u);
     g2_hidden_paused = !visible;        /* a session that starts hidden resumes on "shown" */
+    if (!visible) (void)alt111_control_assume_visible(&g2_control, g2_control_session);
     if (repeated) rrc = alt111_control_reacquire(&g2_control, g2_control_session);
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
+    if (!visible) logf_u2("gen2 session started hidden -> stopUI queued (pause option)");
     if (repeated) logf_u2("gen2 repeated stream111 SETUP -> ownership reacquire rc=%d", rrc);
     gen2_publish_status();
 }

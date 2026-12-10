@@ -266,6 +266,65 @@ int main(void) {
     CHECK(alt111_control_reshow(&c, s, 1) == ALT111_STALE, "ended session stale");
     s = alt111_control_begin(&c);
     CHECK(plain_show(&c), "new session: real SHOW, the old flip dropped");
+    settle(&c);
+
+    /* Session starting hidden (pause option ON): assume_visible queues an immediate
+     * STOP before any SHOW so iOS stops encoding unseen frames right after connect;
+     * later "shown" sends SHOW -> VIEW -> KEYFRAME as usual. */
+    alt111_control_end(&c, s);
+    s = alt111_control_begin(&c);
+    alt111_control_intent(&c, 0, 1);
+    CHECK(alt111_control_assume_visible(&c, s + 1) == ALT111_STALE, "assume_visible stale session");
+    CHECK(alt111_control_assume_visible(&c, s) == ALT111_OK, "assume_visible accepted");
+    CHECK(step(&c, 1) == ALT111_CMD_STOP, "start hidden: STOP dispatched");
+    CHECK(step(&c, 1) == ALT111_CMD_NONE, "start hidden: idle after STOP");
+    alt111_control_intent(&c, 1, 1);
+    CHECK(plain_show(&c), "start hidden -> shown: SHOW");
+    CHECK(step(&c, 1) == ALT111_CMD_VIEW, "start hidden -> shown: VIEW");
+    CHECK(step(&c, 1) == ALT111_CMD_KEYFRAME, "start hidden -> shown: KEYFRAME");
+    CHECK(step(&c, 1) == ALT111_CMD_NONE, "start hidden -> shown: idle");
+
+    /* The start-hidden STOP can be acknowledged before the phone begins streaming
+     * after SETUP. Frames that keep arriving re-arm a STOP: not while the map is
+     * wanted, not for frames still in flight (drain window), at most
+     * ALT111_STOP_REARM_MAX times per hidden period. */
+    {
+        uint64_t acked;
+        unsigned n;
+        alt111_control_end(&c, s);
+        s = alt111_control_begin(&c);
+        alt111_control_intent(&c, 0, 1);
+        CHECK(alt111_control_note_frame(&c, s + 1, now_ms) == ALT111_STALE, "note_frame stale session");
+        alt111_control_assume_visible(&c, s);
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_WAIT, "note_frame: STOP already due");
+        CHECK(step(&c, 1) == ALT111_CMD_STOP, "late stream: first STOP");
+        acked = now_ms - 10;                    /* step() completes at dispatch + 10 ms */
+        now_ms = acked + ALT111_STOP_DRAIN_MS - 1;
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_WAIT, "in-flight frame ignored");
+        CHECK(step(&c, 1) == ALT111_CMD_NONE, "no STOP for in-flight frames");
+        now_ms = acked + ALT111_STOP_DRAIN_MS;
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_OK, "frames after drain re-arm");
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_WAIT, "re-arm once while due");
+        CHECK(step(&c, 1) == ALT111_CMD_STOP, "late stream: STOP again");
+        for (n = 2; n <= ALT111_STOP_REARM_MAX; ++n) {
+            now_ms += ALT111_STOP_DRAIN_MS;
+            CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_OK, "re-arm within budget");
+            CHECK(step(&c, 1) == ALT111_CMD_STOP, "budgeted STOP");
+        }
+        now_ms += ALT111_STOP_DRAIN_MS;
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_BUSY, "phone ignoring STOP: budget spent");
+        CHECK(step(&c, 1) == ALT111_CMD_NONE, "no STOP after budget");
+
+        /* Shown: frames are wanted. Hidden again: a fresh budget. */
+        alt111_control_intent(&c, 1, 1);
+        settle(&c);
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_WAIT, "shown: frames are wanted");
+        alt111_control_intent(&c, 0, 1);
+        CHECK(step(&c, 1) == ALT111_CMD_STOP, "hidden again: STOP");
+        now_ms += ALT111_STOP_DRAIN_MS;
+        CHECK(alt111_control_note_frame(&c, s, now_ms) == ALT111_OK, "new hidden period: budget reset");
+        CHECK(step(&c, 1) == ALT111_CMD_STOP, "new hidden period: STOP");
+    }
 
     if (failures) return 1;
     printf("OK\n");

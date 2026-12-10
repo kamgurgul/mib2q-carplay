@@ -56,43 +56,7 @@ def script_checks(root):
                               stdin=None if closed else subprocess.DEVNULL,
                               stdout=None if closed else subprocess.DEVNULL,
                               stderr=None if closed else subprocess.DEVNULL, timeout=10)
-    ncm = sandbox_script('carplay_ncm_cleanup.sh', root)
-    generation = root / 'tmp/ncm_session_generation'
-    for closed in (False, True):
-        for rc in (0, 7):
-            fresh(); stub('stopncm.sh', rc)
-            generation.write_text('0:0x1:0x1:100\n')
-            # The SI-visible result never depends on the descriptors or on the
-            # background teardown, whose own result is logged with its generation.
-            assert run(ncm, closed).returncode == 0
-            wait_for(lambda: len(logged()) == 2)
-            assert called() == ['stopncm.sh gen=0:0x1:0x1:100 delay=0 stdin=/dev/null'], called()
-            first, second = sorted(logged(), key=lambda line: 'teardown rc=' in line)
-            assert ' generation=0:0x1:0x1:100 source=session teardown_pid=' in first and first.endswith(' rc=0'), first
-            assert second.endswith(f' generation=0:0x1:0x1:100 teardown rc={rc}'), second
-            assert first.split()[1] == second.split()[1] and first.split()[1].startswith('pid=')
-            assert not generation.exists()
-    # Without a session record the interface generation is the fallback.
-    fresh(); stub('stopncm.sh')
-    (root / 'tmp/ncm_generation_carplay0').write_text('0:0x1:0x1:200\n')
-    assert run(ncm, True).returncode == 0
-    wait_for(lambda: len(logged()) == 2)
-    assert called() == ['stopncm.sh gen=0:0x1:0x1:200 delay=0 stdin=/dev/null']
-    assert any(' source=interface ' in line for line in logged())
-    (root / 'tmp/ncm_generation_carplay0').unlink()
-    # No generation at all: a fenced stopncm.sh must not run (it would destroy
-    # carplay0 by name); an unfenced stock one keeps its stock call and result.
-    fresh(); stub('stopncm.sh', 5)
-    assert run(ncm, True).returncode == 0 and not called()
-    assert logged()[0].endswith('generation=none; interface already gone rc=0')
-    fresh(); stub('stopncm.sh', 5, fenced=False)
-    assert run(ncm, True).returncode == 5
-    assert called() == ['stopncm.sh gen= delay= stdin=/dev/null']
-    fresh(); (root / 'tmp/carlife_active').touch(); generation.write_text('0:0x1:0x1:300\n')
-    assert run(ncm, True).returncode == 5 and called() == ['stopncm.sh gen= delay= stdin=/dev/null']
-    assert generation.exists() and logged()[0].endswith('carlife active; stock stopncm')
-    (root / 'tmp/carlife_active').unlink(); generation.unlink()
-
+    # carplay_ncm_cleanup.sh (upstream's USB-NCM teardown) is not part of this fork.
     cleanup = sandbox_script('carplay_cleanup.sh', root)
     marker = root / 'tmp/carplay_mdns_managed'
     pps = root / 'ramdisk/pps/iap2/routeguidance'
@@ -148,8 +112,18 @@ if mode=='probe':
  if os.environ.get('HANG_PROBE'):
   signal.signal(signal.SIGTERM,signal.SIG_IGN)
   while True: time.sleep(1)
+ if (root/'fail_count').exists():
+  rem=int((root/'fail_count').read_text().strip() or '0')
+  if rem>0:
+   (root/'fail_count').write_text(str(rem-1))
+   log(f'probe timeout rem={rem-1}')
+   signal.signal(signal.SIGTERM,signal.SIG_IGN)
+   while True: time.sleep(1)
  if os.environ.get('BAD_PROBE'): sys.exit(1)
- sys.exit(0 if (root/'ready').exists() else 2)
+ if (root/'ready').exists():
+  if (root/'fail_count').exists(): log('probe ok')
+  sys.exit(0)
+ sys.exit(2)
 if mode=='supervisor':
  assert os.environ.get('CP_MDNS_MANAGED')=='1'
  assert os.environ.get('CP_MDNS_BINARY')==str(root/'mdns')
@@ -217,11 +191,15 @@ while True: time.sleep(.1)
         external = subprocess.Popen([str(root / 'mdns'), '-f'], env=base)
         try:
             wait_for(lambda: (root / 'ready').exists())
-            p = launch()
+            # A vanished responder (probe status 2) is definite: the transient
+            # retry budget must not delay the exit, however large it is.
+            p = launch({'CP_MDNS_HEALTH_FAILS': '10'})
             try:
                 wait_for(lambda: 'supervisor start' in events())
                 (root / 'ready').unlink()
+                gone_at = time.monotonic()
                 assert p.wait(timeout=5) == 1
+                assert time.monotonic() - gone_at < 1.5, 'status 2 waited for the retry budget'
                 assert external.poll() is None and 'mdns stop' not in events()
             finally: stop(p)
         finally: stop(external)
@@ -249,6 +227,21 @@ while True: time.sleep(.1)
             assert p.wait(timeout=5) == 1
             assert 'supervisor stop' in events()
         finally: stop(p)
+        # Transient mDNS health probe timeouts (< CP_MDNS_HEALTH_FAILS) must not
+        # kill the runtime; consecutive failures reaching the limit still exit 1.
+        reset(); (root / 'fail_count').unlink(missing_ok=True)
+        p = launch({'CP_MDNS_PROBE_MS': '150', 'CP_MDNS_HEALTH_MS': '200', 'CP_MDNS_HEALTH_FAILS': '3'})
+        try:
+            wait_for(lambda: 'supervisor start' in events())
+            (root / 'fail_count').write_text('2')
+            wait_for(lambda: 'probe ok' in events())
+            assert p.poll() is None and 'supervisor stop' not in events(), events()
+            (root / 'fail_count').write_text('3')
+            assert p.wait(timeout=5) == 1
+            assert 'supervisor stop' in events()
+        finally:
+            (root / 'fail_count').unlink(missing_ok=True)
+            stop(p)
         for extra in ({'HANG_PROBE': '1'}, {'BAD_PROBE': '1'}, {'NO_READY': '1'}):
             reset(); p = launch(extra)
             try:
@@ -297,8 +290,8 @@ while True: time.sleep(.1)
             os.kill(int((root/'mdns.pid').read_text()),signal.SIGTERM)
             wait_for(lambda: events().count('mdns stop')==2)
         script_checks(root / 'scripts')
-    print('SI cleanup scripts: closed stdio (EBADF), generation+rc log, fenced/stock/CarLife paths, managed mDNS preserved, stale marker ignored passed')
-    print('runtime ASan/UBSan: managed-mDNS marker, ready ordering, wired suspension/discovery recovery, external adoption, exclusive owner, busy DIO preservation, IPC loss, crash, probe deadline and cleanup passed')
+    print('SI cleanup script: closed stdio (EBADF), managed mDNS preserved, stale marker ignored passed')
+    print('runtime ASan/UBSan: managed-mDNS marker, ready ordering, wired suspension/discovery recovery, external adoption, exclusive owner, busy DIO preservation, IPC loss (definite and transient), crash, probe deadline and cleanup passed')
 
 
 if __name__ == '__main__': main()

@@ -78,10 +78,46 @@ run pidin_ar.txt pidin ar
 run pidin_info.txt pidin info
 # CPU: smartphone_integrator restarts the session when the main-screen video
 # decoder makes no progress for decoderRestartTimeout (10 s on this unit), so a
-# CPU-starved decoder and a broken one look identical in the hook log. hogs and
-# per-thread times separate them: altscreen_render decodes 1440x540 H.264 in
-# software, which is the one process that could starve dio_manager.
-run hogs.txt hogs -i 3
+# CPU-starved decoder and a broken one look identical in the hook log. Sampling
+# CPU separates them: altscreen_render in software can starve dio_manager.
+# The unit's hogs rejects -i (iteration count) and runs until killed, so it runs
+# for a fixed time; whatever it printed is kept, but stdout to a file is block
+# buffered and its last sample may be cut or missing. Two `pidin times` samples
+# therefore always follow: their per-process time deltas answer the same
+# question. CP_HOGS / CP_PIDIN name stand-ins for the host tests.
+capture_cpu() {
+    f=$OUT/hogs.txt
+    hogs_bin=${CP_HOGS:-hogs}
+    pidin_bin=${CP_PIDIN:-pidin}
+    wait_s=${CP_HOGS_WAIT:-3}
+    : > "$f"
+    if command -v "$hogs_bin" >/dev/null 2>&1; then
+        "$hogs_bin" -n -s 1 > "$f.raw" 2>&1 &
+        hpid=$!
+        sleep "$wait_s"
+        kill "$hpid" 2>/dev/null || true
+        wait "$hpid" 2>/dev/null || true
+        echo "=== hogs -n -s 1, stopped after ${wait_s} s (last sample may be cut or missing) ===" >> "$f"
+        if [ -s "$f.raw" ]; then cat "$f.raw" >> "$f"; else echo "(no output)" >> "$f"; fi
+        rm -f "$f.raw"
+    else
+        echo "=== hogs not found ===" >> "$f"
+    fi
+    if command -v "$pidin_bin" >/dev/null 2>&1; then
+        echo "=== pidin times sample 1 ($(date 2>&1)) ===" >> "$f"
+        "$pidin_bin" times >> "$f" 2>&1 || true
+        sleep "${CP_PIDIN_WAIT:-2}"
+        echo "=== pidin times sample 2 ($(date 2>&1)) ===" >> "$f"
+        "$pidin_bin" times >> "$f" 2>&1 || true
+    else
+        echo "=== pidin not found ===" >> "$f"
+    fi
+    if [ -s "$OUT/sloginfo_mmx.txt" ] && grep -q 'HB: ' "$OUT/sloginfo_mmx.txt" 2>/dev/null; then
+        echo "=== sloginfo HB (tail) ===" >> "$f"
+        grep 'HB: ' "$OUT/sloginfo_mmx.txt" | tail -n 30 >> "$f" 2>&1 || true
+    fi
+}
+capture_cpu
 run pidin_times.txt pidin times
 run pidin_mem.txt pidin mem
 run mount.txt mount

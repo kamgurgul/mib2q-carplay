@@ -1,3 +1,4 @@
+use wireless_daemon::ts_eprintln as eprintln;
 #[cfg(not(target_os = "nto"))]
 use wireless_daemon::control::UnavailableAuth;
 #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,26 @@ static uint64_t now_ms(void)
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+static void rt_log(const char *fmt, ...)
+{
+    uint64_t ms = now_ms();
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf), "%llu.%03u [wireless-runtime] ",
+                     (unsigned long long)(ms / 1000u), (unsigned)(ms % 1000u));
+    if (n < 0) return;
+    if ((size_t)n < sizeof(buf)) {
+        va_list ap;
+        va_start(ap, fmt);
+        int m = vsnprintf(buf + n, sizeof(buf) - (size_t)n, fmt, ap);
+        va_end(ap);
+        if (m > 0) n += m;
+    }
+    if ((size_t)n >= sizeof(buf) - 1) n = (int)sizeof(buf) - 2;
+    if (n == 0 || buf[n - 1] != '\n') buf[n++] = '\n';
+    buf[n] = '\0';
+    (void)fwrite(buf, 1, (size_t)n, stderr);
+    fflush(stderr);
 }
 static const char *value(const char *key, const char *fallback)
 {
@@ -177,10 +198,11 @@ int main(int argc, char **argv)
     int deadline = number("CP_MDNS_READY_MS", 8000, 500, 30000);
     int probe_ms = number("CP_MDNS_PROBE_MS", 1000, 100, 3000);
     int health_ms = number("CP_MDNS_HEALTH_MS", 5000, 200, 30000);
+    int health_fails_max = number("CP_MDNS_HEALTH_FAILS", 3, 1, 10);
     int stop_ms = number("CP_RUNTIME_STOP_MS", 25000, 1000, 60000);
     int lock = runtime_lock(default_lock_path("CP_MDNS_LOCK",
         "/ramdisk/var/run/.carplay_mdns_runtime.lock", "/mnt/persist/.carplay_mdns_runtime.lock"));
-    if (lock < 0) { fprintf(stderr, "[wireless-runtime] runtime already owned or lock unavailable\n"); return 75; }
+    if (lock < 0) { rt_log("runtime already owned or lock unavailable"); return 75; }
     pid_t mdns = -1, child = -1;
     int result = 1, status = 0;
     pid_t handoff = 0;
@@ -191,21 +213,21 @@ restart:
     if (handoff > 1) goto done;
     int ready = probe(check, probe_ms);
     if (stopping) goto done;
-    if (!ready) fprintf(stderr, mdns > 0 ? "[wireless-runtime] owned mDNS remains ready\n" :
-                       "[wireless-runtime] mDNS adopted; external responder preserved\n");
+    if (!ready) rt_log(mdns > 0 ? "owned mDNS remains ready" :
+                       "mDNS adopted; external responder preserved");
     else if (ready == 2) {
         if (mdns > 0 && !reaped(&mdns, &status)) goto done;
         const char *dir = value("CP_MDNS_RUN_DIR", "/var/run/mdnsd");
         struct stat st;
         if (stat(dir, &st) && (errno != ENOENT || mkdir(dir, 0755) || stat(dir, &st))) {
-            fprintf(stderr, "[wireless-runtime] mDNS run directory unavailable\n"); goto done;
+            rt_log("mDNS run directory unavailable"); goto done;
         }
         if (!S_ISDIR(st.st_mode) || access(binary, X_OK)) {
-            fprintf(stderr, "[wireless-runtime] mDNS directory/binary invalid\n"); goto done;
+            rt_log("mDNS directory/binary invalid"); goto done;
         }
         mdns = launch(binary, 1);
         if (mdns < 0) goto done;
-        fprintf(stderr, "[wireless-runtime] mDNS child=%ld starting\n", (long)mdns);
+        rt_log("mDNS child=%ld starting", (long)mdns);
         uint64_t end = now_ms() + (unsigned)deadline;
         while (!stopping && now_ms() && now_ms() < end) {
             if (reaped(&mdns, &status)) goto done;
@@ -215,9 +237,9 @@ restart:
             (void)poll(NULL, 0, 100);
         }
         if (stopping || ready || reaped(&mdns, &status)) goto done;
-        fprintf(stderr, "[wireless-runtime] mDNS ready via IPC\n");
+        rt_log("mDNS ready via IPC");
     } else {
-        fprintf(stderr, "[wireless-runtime] mDNS IPC unknown/unresponsive status=%d; no responder started\n", ready);
+        rt_log("mDNS IPC unknown/unresponsive status=%d; no responder started", ready);
         goto done;
     }
     if (setenv("CP_MDNS_MANAGED", "1", 1) ||
@@ -226,9 +248,10 @@ restart:
     if (child <= 0) {
         child = launch(program, 0);
         if (child < 0) goto done;
-        fprintf(stderr, "[wireless-runtime] %s child=%ld\n", si_mode ? "bootstrap" : "supervisor", (long)child);
+        rt_log("%s child=%ld", si_mode ? "bootstrap" : "supervisor", (long)child);
     }
     uint64_t next = now_ms() + (unsigned)health_ms;
+    int health_fails = 0;
     result = 0;
     while (!stopping) {
         if (reaped(&child, &status)) {
@@ -239,19 +262,42 @@ restart:
         if (handoff > 1) { result = 0; break; }
         if (mdns > 0 && reaped(&mdns, &status)) {
             if (si_mode) {
-                fprintf(stderr, "[wireless-runtime] restoring mDNS; SI bootstrap retained\n");
+                rt_log("restoring mDNS; SI bootstrap retained");
                 goto restart;
             }
             handoff = wired_owner();
-            fprintf(stderr, "[wireless-runtime] owned mDNS exited\n"); result = 1; break;
+            rt_log("owned mDNS exited"); result = 1; break;
         }
         if (!now_ms()) { result = 1; break; }
         if (now_ms() >= next) {
             int health = probe(check, probe_ms);
-            if (health) {
-                if (si_mode && health == 2) goto restart;
+            if (!health) {
+                if (health_fails > 0) {
+                    rt_log("mDNS IPC recovered after %d failed probe(s)", health_fails);
+                    health_fails = 0;
+                }
+            } else if (si_mode && health == 2) {
+                health_fails = 0;
+                goto restart;
+            } else if (health == 2) {
+                /* Status 2 is a definite answer (no responder), not a slow one:
+                 * act on it at once, as before the retry budget existed. */
                 handoff = wired_owner();
-                fprintf(stderr, "[wireless-runtime] mDNS IPC lost status=%d\n", health); result = 1; break;
+                rt_log("mDNS IPC lost status=2 (no responder)");
+                result = 1; break;
+            } else {
+                /* Timeout (124) or an unknown probe failure: under boot-time or
+                 * session CPU load one slow probe must not restart wireless. */
+                health_fails++;
+                if (health_fails < health_fails_max) {
+                    rt_log("mDNS probe failed status=%d (%d/%d); retrying",
+                           health, health_fails, health_fails_max);
+                } else {
+                    handoff = wired_owner();
+                    rt_log("mDNS IPC lost status=%d (%d/%d)",
+                           health, health_fails, health_fails_max);
+                    result = 1; break;
+                }
             }
             next = now_ms() + (unsigned)health_ms;
         }
@@ -264,11 +310,11 @@ done:
     /* The DIO supervisor may refuse to stop while a session is still active.
      * In that case keep mDNS alive and do not force-kill the supervisor. */
     if (child > 0 && stop_child(&child, stop_ms, 0)) {
-        fprintf(stderr, "[wireless-runtime] supervisor did not finish; mDNS preserved for recovery\n");
+        rt_log("supervisor did not finish; mDNS preserved for recovery");
         result = 1;
     } else {
         if (handoff > 1) {
-            fprintf(stderr, "[wireless-runtime] wired owner active; wireless supervisor suspended\n");
+            rt_log("wired owner active; wireless supervisor suspended");
             /* A connected wired owner may remain indefinitely. This is an
              * interruptible supervision state, with no child wait or IPC. */
             pid_t priority;
@@ -283,7 +329,7 @@ done:
             if (priority < 0 || lock_owner(default_lock_path("CARPLAY_DIO_OWNER_LOCK",
                     "/ramdisk/var/run/.carplay_dio_owner.lock", "/mnt/persist/.carplay_dio_owner.lock")) != 0)
                 goto finish;
-            fprintf(stderr, "[wireless-runtime] wired release; restoring mDNS and supervisor\n");
+            rt_log("wired release; restoring mDNS and supervisor");
             goto restart;
         }
         /* A supervisor can leave an owner after refusing QUIESCE.
@@ -296,13 +342,13 @@ done:
             (fcntl(fd, F_GETLK, &held) || held.l_type != F_UNLCK);
         if (fd >= 0) close(fd);
         if (busy) {
-            fprintf(stderr, "[wireless-runtime] owner remains; mDNS preserved for recovery\n");
+            rt_log("owner remains; mDNS preserved for recovery");
             result = 1;
         }
         else if (stop_child(&mdns, 3000, 1)) result = 1;
     }
 finish:
     close(lock);
-    fprintf(stderr, "[wireless-runtime] exit=%d\n", result);
+    rt_log("exit=%d", result);
     return result;
 }

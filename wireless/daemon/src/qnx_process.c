@@ -7,6 +7,7 @@
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,6 +22,11 @@ static int monotonic_ms(uint64_t *value) {
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -errno;
     *value = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
     return 0;
+}
+
+uint64_t mhi2q_monotonic_ms(void) {
+    uint64_t value = 0;
+    return monotonic_ms(&value) == 0 ? value : 0;
 }
 
 static pid_t capture_spawn(const char *path, char *const argv[], int fd[2]) {
@@ -61,16 +67,23 @@ static void stop_child(pid_t pid, int reaped) {
     }
 }
 
-int mhi2q_qnx_capture(const char *path, char *const argv[],
-                      char *output, unsigned capacity, int *incomplete) {
+/* One capture engine. keep_tail=0: keep the first capacity-1 bytes and report
+ * -EOVERFLOW when more arrived (uaputl callers). keep_tail=1: keep the newest
+ * capacity-1 bytes (oldest-first logs such as sloginfo) and count every byte in
+ * *total; reading continues to EOF or the deadline. */
+static int capture_engine(const char *path, char *const argv[], char *output,
+                          unsigned capacity, unsigned timeout_ms, int keep_tail,
+                          int *incomplete, uint64_t *total) {
     if (incomplete) *incomplete = 0;
-    if (!path || !argv || !output || !incomplete || capacity < 2 || capacity > INT_MAX)
+    if (total) *total = 0;
+    if (!path || !argv || !output || !incomplete || capacity < 2 || capacity > INT_MAX ||
+        !timeout_ms)
         return -EINVAL;
     output[0] = 0;
     uint64_t now;
     int result = monotonic_ms(&now);
     if (result != 0) return result;
-    const uint64_t deadline = now + MHI2Q_CAPTURE_TIMEOUT_MS;
+    const uint64_t deadline = now + timeout_ms;
     int fd[2];
     if (pipe(fd) != 0) return -errno;
     int flags = fcntl(fd[0], F_GETFL);
@@ -85,6 +98,7 @@ int mhi2q_qnx_capture(const char *path, char *const argv[],
     if (pid < 0) { close(fd[0]); return -spawn_error; }
 
     unsigned used = 0;
+    uint64_t seen = 0;
     int overflow = 0, reaped = 0, eof = 0, status = 0;
     for (;;) {
         result = monotonic_ms(&now);
@@ -111,11 +125,18 @@ int mhi2q_qnx_capture(const char *path, char *const argv[],
         if (ready < 0) { if (errno == EINTR) continue; result = -errno; break; }
         if (!ready) continue;
         if (readable.revents & POLLNVAL) { result = -EBADF; break; }
+        if (keep_tail && used >= capacity - 1) {
+            /* Full: drop the oldest half so the newest output always fits. */
+            unsigned keep = (capacity - 1) / 2;
+            memmove(output, output + (used - keep), keep);
+            used = keep;
+        }
         char discard[4096];
         char *dest = used < capacity - 1 ? output + used : discard;
         unsigned space = used < capacity - 1 ? capacity - 1 - used : sizeof(discard);
         ssize_t got = read(fd[0], dest, space);
         if (got > 0) {
+            seen += (uint64_t)got;
             if (dest == discard) overflow = 1;
             else used += (unsigned)got;
         } else if (got == 0) eof = 1;
@@ -126,7 +147,23 @@ int mhi2q_qnx_capture(const char *path, char *const argv[],
     }
     close(fd[0]);
     output[used] = 0;
+    if (total) *total = seen;
     if (!reaped) *incomplete = 1;
     stop_child(pid, reaped);
     return result;
+}
+
+int mhi2q_qnx_capture(const char *path, char *const argv[],
+                      char *output, unsigned capacity, int *incomplete) {
+    return capture_engine(path, argv, output, capacity, MHI2Q_CAPTURE_TIMEOUT_MS, 0,
+                          incomplete, 0);
+}
+
+/* Diagnostics only (never a radio ioctl): the newest capacity-1 bytes of the
+ * child's output. On -ETIMEDOUT the output holds what arrived before the
+ * deadline, which for an oldest-first log is not the newest part. */
+int mhi2q_qnx_capture_tail(const char *path, char *const argv[],
+                           char *output, unsigned capacity, unsigned timeout_ms,
+                           int *incomplete, uint64_t *total) {
+    return capture_engine(path, argv, output, capacity, timeout_ms, 1, incomplete, total);
 }

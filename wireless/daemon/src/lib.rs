@@ -1,11 +1,14 @@
 //! Byte transport between the btstack graft's local socket and an iAP2 link.
 //! This crate is an offline prototype; authentication and CarPlay control follow.
 
+#[macro_use]
+pub mod log_ts;
 pub mod aa_wireless;
 mod bt_reconnect;
 pub mod carplay_control;
 pub mod control;
 mod device_name;
+pub mod drop_capture;
 mod factory_identity;
 mod file_transfer;
 pub mod iap_tunnel;
@@ -1998,6 +2001,7 @@ fn serve_stream_inner<
             if phase == receiver_control::ReceiverPhase::Streaming
                 && (valid_synthetic || valid_rfcomm)
             {
+                receiver.drop_capture().mark_streaming(generation);
                 bss_gate.reset_rearms();
                 if valid_synthetic {
                     lost_link.mark_streaming(generation);
@@ -2010,6 +2014,14 @@ fn serve_stream_inner<
                 if let Some(peer) = owner_peer {
                     bt_runtime.clear_fallback(&peer.key);
                 }
+            }
+            // Every phase (Blocked and wired handoffs included) goes through the
+            // tracker so a stale Streaming marker cannot fire a later snapshot.
+            let drop_trigger = receiver
+                .drop_capture()
+                .observe_phase(generation, phase, wired_now, now_ms);
+            if let Some(trigger) = drop_trigger {
+                drop_capture::spawn_drop_snapshot(trigger);
             }
             if synthetic {
                 if !valid_synthetic {

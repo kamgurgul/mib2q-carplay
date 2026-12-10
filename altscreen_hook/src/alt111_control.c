@@ -26,6 +26,8 @@ uint64_t alt111_control_begin(struct alt111_control *c) {
     c->shown_ack = c->may_be_visible = c->reacquiring = c->flip = c->reshow_pending = 0;
     c->acknowledged_view = -1;
     c->keyframe_wanted = c->keyframe_done = 0;
+    c->stop_ack_ms = 0;
+    c->stop_rearms = 0;
     return c->session;
 }
 
@@ -49,8 +51,33 @@ int alt111_control_intent(struct alt111_control *c, unsigned visible, unsigned v
     } else if (c->exhausted) {
         cancel(c);
     }
+    if (c->desired != visible) {
+        /* A new hidden period starts with a fresh re-arm budget. */
+        c->stop_ack_ms = 0;
+        c->stop_rearms = 0;
+    }
     c->desired = visible;
     c->desired_view = view;
+    return ALT111_OK;
+}
+
+int alt111_control_assume_visible(struct alt111_control *c, uint64_t session) {
+    if (!c->active || session != c->session) return ALT111_STALE;
+    c->may_be_visible = 1;
+    if (!c->desired && c->exhausted) cancel(c);
+    return ALT111_OK;
+}
+
+int alt111_control_note_frame(struct alt111_control *c, uint64_t session, uint64_t now_ms) {
+    if (!c->active || session != c->session) return ALT111_STALE;
+    if (c->desired) return ALT111_WAIT;                       /* frames are wanted */
+    if (c->may_be_visible || c->pending.type == ALT111_CMD_STOP) return ALT111_WAIT;
+    if (c->stop_ack_ms && (now_ms < c->stop_ack_ms || now_ms - c->stop_ack_ms < ALT111_STOP_DRAIN_MS))
+        return ALT111_WAIT;                                   /* in-flight frames after the STOP */
+    if (c->stop_rearms >= ALT111_STOP_REARM_MAX) return ALT111_BUSY;
+    ++c->stop_rearms;
+    c->may_be_visible = 1;
+    if (c->exhausted) cancel(c);
     return ALT111_OK;
 }
 
@@ -144,6 +171,7 @@ int alt111_control_complete(struct alt111_control *c, uint64_t session, uint64_t
         break;
     case ALT111_CMD_STOP:
         c->shown_ack = c->may_be_visible = 0;
+        c->stop_ack_ms = now_ms ? now_ms : 1;
         c->acknowledged_view = -1;
         if (c->reacquiring == 1) c->reacquiring = 2;
         break;

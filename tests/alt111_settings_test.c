@@ -97,6 +97,23 @@ int main(int argc, char **argv) {
     altscreen111_set_hidden(1);
     altscreen111_set_hidden(0);
     assert(g2_control.desired == 0);
+    /* A new session that starts while already hidden with pause ON must queue stopUI
+     * right away (may_be_visible=1, desired=0) rather than letting iOS stream unseen. */
+    alt111_control_end(&g2_control, g2_control_session);
+    g2_control_session = 0;
+    altscreen111_set_hidden(1);
+    gen2_control_projection_on();
+    {
+        struct alt111_command cmd;
+        assert(g2_control.desired == 0 && g2_control.may_be_visible == 1 && g2_hidden_paused == 1);
+        assert(alt111_control_next(&g2_control, 1000, &cmd) == ALT111_OK && cmd.type == ALT111_CMD_STOP);
+        assert(alt111_control_complete(&g2_control, cmd.session, cmd.request, 1, 1010) == ALT111_OK);
+        assert(alt111_control_next(&g2_control, 1020, &cmd) == ALT111_WAIT);
+        /* Showing the map later resumes with SHOW. */
+        altscreen111_set_hidden(0);
+        assert(g2_control.desired == 1 && g2_hidden_paused == 0);
+        assert(alt111_control_next(&g2_control, 1030, &cmd) == ALT111_OK && cmd.type == ALT111_CMD_SHOW);
+    }
     unlink(pausemark);
     puts("AltScreen settings: defaults, card placement, guidance edges, wide-view precedence, "
          "pause while hidden PASS");

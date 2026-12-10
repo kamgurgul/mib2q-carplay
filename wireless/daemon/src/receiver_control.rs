@@ -728,6 +728,10 @@ pub struct ReceiverWorker {
     forgotten_peers: Receiver<String>,
     wakes: Receiver<()>,
     standby: Arc<AtomicBool>,
+    /// Daemon-lifetime drop-snapshot state. The worker outlives each btstack graft
+    /// connection, so slot rotation, cooldown and the Streaming marker survive a
+    /// graft reconnect (a session streaming before it can still end after it).
+    drop_capture: std::sync::Mutex<crate::drop_capture::DropCapture>,
 }
 
 impl ReceiverWorker {
@@ -1220,7 +1224,13 @@ impl ReceiverWorker {
             forgotten_peers,
             wakes,
             standby: Arc::new(AtomicBool::new(false)),
+            drop_capture: std::sync::Mutex::new(crate::drop_capture::DropCapture::default()),
         }
+    }
+
+    /// Drop-snapshot state shared by every graft connection of this daemon.
+    pub fn drop_capture(&self) -> std::sync::MutexGuard<'_, crate::drop_capture::DropCapture> {
+        self.drop_capture.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn policy_sender(&self) -> PolicySender {
@@ -1495,7 +1505,8 @@ mod tests {
             streaming:Arc::new(AtomicBool::new(false)),
             active_media_peer:Arc::new(std::sync::Mutex::new(None)),
             events,peeked:std::sync::Mutex::new(None),renamed_peers,forgotten_peers,wakes,
-            standby:Arc::new(AtomicBool::new(false)),thread:None};
+            standby:Arc::new(AtomicBool::new(false)),thread:None,
+            drop_capture:std::sync::Mutex::new(crate::drop_capture::DropCapture::default())};
         tx.send((7,2,vec![1])).unwrap();tx.send((7,3,vec![2])).unwrap();
         assert_eq!(worker.try_outgoing(),Some((7,vec![2])));
         tx.send((7,3,vec![3])).unwrap();worker.delivery_epoch.store(4,Ordering::Release);

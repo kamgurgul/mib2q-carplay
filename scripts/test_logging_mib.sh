@@ -16,10 +16,22 @@ for sh in $shells; do
     echo j > "$T/core/j9.core.gz"; echo b > "$T/core/btstack.core.gz"; echo o > "$T/core/radio_tuner.core.gz"
     echo e > "$T/errdump/hmi_error_1.txt"
     dd if=/dev/zero of="$T/errdump/big.dump" bs=4096 count=300 2>/dev/null
-    export CP_CORE_DIR=$T/core CP_ERRDUMP_DIR=$T/errdump
-    CP_LOG_SRC=$T/src "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
-    CP_LOG_SRC=$T/src "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 2"
+    export CP_CORE_DIR=$T/core CP_ERRDUMP_DIR=$T/errdump CP_HOGS_WAIT=0 CP_PIDIN_WAIT=0
+    # CPU capture (#hogs): stand-in hogs (runs until killed, like the unit's) and pidin.
+    mkdir -p "$T/bin"
+    printf '#!/bin/sh\necho "hogs-stub $*"\nwhile :; do sleep 1; done\n' > "$T/bin/hogs"
+    printf '#!/bin/sh\necho "pidin-stub $*"\n' > "$T/bin/pidin"
+    chmod 755 "$T/bin/hogs" "$T/bin/pidin"
+    CP_LOG_SRC=$T/src CP_HOGS=$T/bin/hogs CP_PIDIN=$T/bin/pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
+    CP_LOG_SRC=$T/src CP_HOGS=$T/bin/no-hogs CP_PIDIN=$T/bin/no-pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 2"
     L=$T/card/carplay_logs
+    H=$L/001/hogs.txt
+    grep -q '^=== hogs -n -s 1, stopped after 0 s' "$H" || fail "$sh" "hogs section missing"
+    [ "$(grep -c '^pidin-stub times$' "$H")" = 2 ] && [ "$(grep -c '^=== pidin times sample' "$H")" = 2 ] \
+        || fail "$sh" "pidin times not sampled twice"
+    ! pgrep -f "$T/bin/hogs" >/dev/null 2>&1 || fail "$sh" "hogs left running"
+    grep -q '^=== hogs not found' "$L/002/hogs.txt" && grep -q '^=== pidin not found' "$L/002/hogs.txt" \
+        || fail "$sh" "missing samplers not reported"
     [ -f "$L/001/tmp/carplay_hook.log" ] && [ -f "$L/002/tmp/maneuver_render.log" ] || fail "$sh" "logs not copied"
     [ ! -e "$L/001/tmp/shmem_obj" ] || fail "$sh" "shared-memory object copied"
     [ -f "$L/001/core/j9.core.gz" ] && [ -f "$L/001/core/btstack.core.gz" ] && [ ! -e "$L/001/core/radio_tuner.core.gz" ] || fail "$sh" "j9/btstack core not copied (or a foreign core was)"

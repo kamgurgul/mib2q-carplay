@@ -10,6 +10,9 @@
 #include <unistd.h>
 
 extern int mhi2q_qnx_capture(const char *, char *const [], char *, unsigned, int *);
+extern int mhi2q_qnx_capture_tail(const char *, char *const [], char *, unsigned, unsigned, int *,
+                                  unsigned long long *);
+#define TAIL_LINES 20000
 static void child(const char *mode) {
     if (!strcmp(mode, "done")) {
         puts("stdout"); fputs("stderr\n", stderr);
@@ -18,6 +21,10 @@ static void child(const char *mode) {
         exit(0);
     }
     if (!strcmp(mode, "fail")) exit(7);
+    if (!strcmp(mode, "lines")) {
+        for (int n = 0; n < TAIL_LINES; ++n) printf("line %05d\n", n);
+        exit(0);
+    }
     if (!strcmp(mode, "overflow")) {
         for (int n = 0; n < 32768; ++n) putchar('x');
         exit(0);
@@ -60,6 +67,29 @@ int main(int argc, char **argv) {
     assert(mhi2q_qnx_capture("/no/such/program", args, output, sizeof(output), &incomplete) == -ENOENT);
     assert(!incomplete);
     assert(mhi2q_qnx_capture(self, args, output, 1, &incomplete) == -EINVAL);
-    puts("capture: output, EOF, failure, overflow, TERM-resistant timeout, flood deadline and reap passed");
+    /* Tail mode: an oldest-first log larger than the buffer keeps its newest lines. */
+    {
+        char tail[256]; unsigned long long total = 0;
+        char *largs[] = {(char *)self, "--child", "lines", 0};
+        int kept = mhi2q_qnx_capture_tail(self, largs, tail, sizeof(tail), 5000, &incomplete, &total);
+        assert(kept > 0 && !incomplete && (size_t)kept == strlen(tail));
+        assert(total == (unsigned long long)TAIL_LINES * strlen("line 00000\n"));
+        char last[32]; snprintf(last, sizeof(last), "line %05d\n", TAIL_LINES - 1);
+        assert(strlen(tail) >= strlen(last) && !strcmp(tail + strlen(tail) - strlen(last), last));
+        /* Output that fits is kept whole, counted once. */
+        char *dargs[] = {(char *)self, "--child", "done", 0};
+        kept = mhi2q_qnx_capture_tail(self, dargs, tail, sizeof(tail), 5000, &incomplete, &total);
+        assert(kept > 0 && !incomplete && total == (unsigned long long)kept);
+        assert(strstr(tail, "stdout") && strstr(tail, "stderr"));
+        /* Its own deadline: a hung child times out well before the 3 s default. */
+        char *hargs[] = {(char *)self, "--child", "hang", 0};
+        assert(mhi2q_qnx_capture_tail(self, hargs, tail, sizeof(tail), 300, &incomplete, &total) == -ETIMEDOUT);
+        assert(incomplete);
+        long pid = 0; assert(sscanf(tail, "PID=%ld", &pid) == 1 && pid > 0);
+        assert(waitpid((pid_t)pid, 0, WNOHANG) == -1 && errno == ECHILD);
+        assert(mhi2q_qnx_capture_tail(self, hargs, tail, sizeof(tail), 0, &incomplete, &total) == -EINVAL);
+    }
+    puts("capture: output, EOF, failure, overflow, TERM-resistant timeout, flood deadline, reap and "
+         "tail mode passed");
     return 0;
 }

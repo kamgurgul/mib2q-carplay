@@ -17,6 +17,11 @@
 #define ALT111_COMMAND_TIMEOUT_MS 1500u
 #define ALT111_RETRY_MS           1000u
 #define ALT111_ATTEMPTS           3u
+/* Frames still in flight when the phone acknowledged a STOP are not a reason
+ * to stop again; frames after this window are. */
+#define ALT111_STOP_DRAIN_MS      1500u
+/* Re-armed STOPs per hidden period: bounded for a phone that ignores STOP. */
+#define ALT111_STOP_REARM_MAX     3u
 
 enum alt111_result {
     ALT111_OK = 0,
@@ -70,11 +75,23 @@ struct alt111_control {
     unsigned failures, exhausted;
     int acknowledged_view;
     struct alt111_command pending;
+    uint64_t stop_ack_ms;       /* last successful STOP, 0 = none this period */
+    unsigned stop_rearms;       /* note_frame re-arms in the current hidden period */
 };
 int alt111_control_init(struct alt111_control *c, unsigned view_count);
 uint64_t alt111_control_begin(struct alt111_control *c);
 int alt111_control_end(struct alt111_control *c, uint64_t session);
 int alt111_control_intent(struct alt111_control *c, unsigned visible, unsigned view);
+/* Mark the remote AltScreen as potentially streaming before any SHOW was sent
+ * (e.g. a session that started while the cockpit map was hidden with pause ON),
+ * so alt111_control_next() sends an explicit STOP once the control channel is ready. */
+int alt111_control_assume_visible(struct alt111_control *c, uint64_t session);
+/* A stream-111 frame arrived. While the desired state is hidden and no STOP is
+ * due or in flight, frames past ALT111_STOP_DRAIN_MS after the last acknowledged
+ * STOP mean the phone is (still or again) encoding: re-arm one STOP, at most
+ * ALT111_STOP_REARM_MAX times per hidden period. ALT111_OK = re-armed. Covers a
+ * STOP acknowledged before the phone began streaming after SETUP. */
+int alt111_control_note_frame(struct alt111_control *c, uint64_t session, uint64_t now_ms);
 int alt111_control_keyframe(struct alt111_control *c, uint64_t session);
 /* Explicit operator/validated ownership event only; never video-idle polling. */
 int alt111_control_reacquire(struct alt111_control *c, uint64_t session);
