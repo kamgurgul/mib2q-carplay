@@ -268,6 +268,22 @@ case $ACT in
             echo "DONE. Verbose logging ON, also after a reboot. Press again to turn it off."
         fi
         ;;
+    map_recenter)
+        # Experimental (issue #68): shortly after the CarPlay cluster map appears, the phone
+        # gets another ViewArea and then the visible one again, which is what a VIEW press does
+        # for it. A marker file; checked each time the map appears.
+        M=${CP_APP:-/mnt/app}/carplay_map_recenter
+        mount -uw /mnt/app 2>/dev/null
+        if [ -e "$M" ]; then
+            rm -f "$M"; sync
+            echo "DONE. Map centering fix OFF (default)."
+        else
+            : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
+            sync
+            echo "DONE. Map centering fix ON (experimental). Press again to turn it off."
+        fi
+        echo "Applies from the next time the map appears (reconnect the phone)."
+        ;;
     siri_short)
         # Opt-in: with CarPlay connected, a short press of the steering-wheel voice key opens
         # Siri instead of the car's own voice control (the long press always opens Siri).
@@ -383,7 +399,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|map_recenter|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

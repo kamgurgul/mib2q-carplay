@@ -39,6 +39,14 @@ for sh in $shells; do
     mkdir -p "$T/sd"; echo h > "$T/src/carplay_hook.log"
     CP_GEM_DIR=$G CP_CARDS="$T/nocard $T/sd" CP_LOG_SRC=$T/src "$sh" "$R" logs > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && [ -f "$T/sd/carplay_logs/001/tmp/carplay_hook.log" ] || { cat "$T/out"; fail "$sh" "logs not saved to card rc=$rc"; }
+    mkdir -p "$T/app"
+    # try to fix map centering: toggle on, off, on
+    rm -f "$T/app/carplay_map_recenter"
+    for want in on off on; do
+        CP_GEM_DIR=$G CP_APP=$T/app "$sh" "$R" map_recenter > "$T/out" 2>&1; rc=$?
+        got=off; [ -e "$T/app/carplay_map_recenter" ] && got=on
+        [ $rc -eq 0 ] && [ "$got" = "$want" ] || { cat "$T/out"; fail "$sh" "map_recenter: want $want got $got rc=$rc"; }
+    done
     # status page: read-only, from fake /tmp and /mnt/app/root files
     mkdir -p "$T/st/tmp" "$T/st/root"
     printf 'state=decoding\nsource=carplay\ndecoder=hardware\nhw_off=none\nframes=42\n' > "$T/st/tmp/altscreen_render.status"
