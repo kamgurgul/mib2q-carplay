@@ -24,7 +24,10 @@ public final class CarPlaySettings {
     public static final int CONSOLE_KEYS = 17;
     /* Wireless Android Auto without a dongle (BT RFCOMM + Wi-Fi AP + TCP 5277), on by default. */
     public static final int WIRELESS_AA = 18;
-    public static final int COUNT = 19;
+    /* Touchpad cursor (GEM "Touchpad cursor ON / OFF" and "Touchpad cursor speed"): the same
+     * files as TouchCursorSettings; speed 0 very slow .. 3 fast, 2 (no file) normal. */
+    public static final int TOUCH_CURSOR = 19, CURSOR_SPEED = 20;
+    public static final int COUNT = 21;
     /* Frame rates offered: 30 (default, no file) or 60, the two Android Auto knows; the CarPlay
      * hook takes the same file. The cockpit itself captures the map at 30 fps. */
     private static final int[] FPS_VALUES = {30, 60};
@@ -50,9 +53,11 @@ public final class CarPlaySettings {
         "root/carplay_wireless.off",
         "root/carplay_wifi_internet",
         "root/carplay_console_keys.off",
-        "root/aa_wireless.off"
+        "root/aa_wireless.off",
+        "carplay_touch_cursor",
+        "carplay_touch_cursor_speed"
     };
-    private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1};
+    private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 2};
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
 
@@ -70,6 +75,7 @@ public final class CarPlaySettings {
     }
 
     public static int choices(int key) {
+        if (key == CURSOR_SPEED) return 4;
         return key == LAYOUT ? 4 : key == FPS ? FPS_VALUES.length : (key == SPEED || key == COMPASS ? 3 : 2);
     }
 
@@ -94,7 +100,7 @@ public final class CarPlaySettings {
     }
 
     private static boolean onMarker(int key) {
-        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
+        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET || key == TOUCH_CURSOR;
     }
 
     /** Settings that change the CarPlay cluster URL (the hook re-sends showUI for them). */
@@ -123,6 +129,12 @@ public final class CarPlaySettings {
             if (fps < 5 || fps > 60) return DEFAULTS[FPS]; /* the hook ignores it too */
             /* A value set by hand shows as the nearer choice. */
             return fps >= 45 ? 1 : 0;
+        }
+        if (key == CURSOR_SPEED) {
+            String text = read(f);
+            if (text != null && text.length() == 1 && text.charAt(0) >= '0' && text.charAt(0) <= '3')
+                return text.charAt(0) - '0';
+            return DEFAULTS[CURSOR_SPEED]; /* TouchCursorSettings falls back the same way */
         }
         if (offMarker(key)) {
             return f.exists() || (key == GUIDANCE && new File(temporary, "carplay_rgd.disabled").exists()) ? 0 : 1;
@@ -163,6 +175,11 @@ public final class CarPlaySettings {
         if (key == FPS) {
             if (value == DEFAULTS[FPS]) remove(f);
             else write(f, FPS_VALUES[value] + "\n");
+            return;
+        }
+        if (key == CURSOR_SPEED) {
+            if (value == DEFAULTS[CURSOR_SPEED]) remove(f);
+            else write(f, value + "\n");
             return;
         }
         if (value != DEFAULTS[key]) {

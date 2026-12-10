@@ -39,6 +39,31 @@ for sh in $shells; do
     mkdir -p "$T/sd"; echo h > "$T/src/carplay_hook.log"
     CP_GEM_DIR=$G CP_CARDS="$T/nocard $T/sd" CP_LOG_SRC=$T/src "$sh" "$R" logs > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && [ -f "$T/sd/carplay_logs/001/tmp/carplay_hook.log" ] || { cat "$T/out"; fail "$sh" "logs not saved to card rc=$rc"; }
+    mkdir -p "$T/app"
+    # touchpad cursor: toggle on, off, on
+    rm -f "$T/app/carplay_touch_cursor"
+    for want in on off on; do
+        CP_GEM_DIR=$G CP_APP=$T/app "$sh" "$R" touch_cursor > "$T/out" 2>&1; rc=$?
+        got=off; [ -e "$T/app/carplay_touch_cursor" ] && got=on
+        [ $rc -eq 0 ] && [ "$got" = "$want" ] || { cat "$T/out"; fail "$sh" "touch_cursor: want $want got $got rc=$rc"; }
+    done
+    # cursor light direction: toggle trail on, off, on
+    rm -f "$T/app/carplay_touch_cursor_trail"
+    for want in on off on; do
+        CP_GEM_DIR=$G CP_APP=$T/app "$sh" "$R" touch_cursor_trail > "$T/out" 2>&1; rc=$?
+        got=off; [ -e "$T/app/carplay_touch_cursor_trail" ] && got=on
+        [ $rc -eq 0 ] && [ "$got" = "$want" ] || { cat "$T/out"; fail "$sh" "touch_cursor_trail: want $want got $got rc=$rc"; }
+    done
+    # cursor speed: normal (no file) -> 3 fast -> 0 very slow -> 1 slow -> normal; junk -> fast
+    rm -f "$T/app/carplay_touch_cursor_speed"
+    for want in 3 0 1 none 3; do
+        CP_GEM_DIR=$G CP_APP=$T/app "$sh" "$R" touch_cursor_speed > "$T/out" 2>&1; rc=$?
+        got=none; [ -f "$T/app/carplay_touch_cursor_speed" ] && got=$(cat "$T/app/carplay_touch_cursor_speed")
+        [ $rc -eq 0 ] && [ "$got" = "$want" ] || { cat "$T/out"; fail "$sh" "touch_cursor_speed: want $want got $got rc=$rc"; }
+    done
+    echo junk > "$T/app/carplay_touch_cursor_speed"
+    CP_GEM_DIR=$G CP_APP=$T/app "$sh" "$R" touch_cursor_speed > /dev/null 2>&1
+    [ "$(cat "$T/app/carplay_touch_cursor_speed")" = 3 ] || fail "$sh" "touch_cursor_speed: junk value"
     # status page: read-only, from fake /tmp and /mnt/app/root files
     mkdir -p "$T/st/tmp" "$T/st/root"
     printf 'state=decoding\nsource=carplay\ndecoder=hardware\nhw_off=none\nframes=42\n' > "$T/st/tmp/altscreen_render.status"

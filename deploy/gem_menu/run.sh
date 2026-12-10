@@ -283,6 +283,57 @@ case $ACT in
             echo "DONE. Short voice-key press: Siri while CarPlay is connected."
         fi
         ;;
+    touch_cursor)
+        # Experimental: the MMI touchpad moves a ring on the CarPlay screen; the knob press
+        # clicks under it, two fingers drag (pan a map), pinch zooms. Turning the knob hides
+        # it. Off by default (the touchpad is a D-pad). Read when the phone connects.
+        M=${CP_APP:-/mnt/app}/carplay_touch_cursor
+        mount -uw /mnt/app 2>/dev/null
+        if [ -e "$M" ]; then
+            rm -f "$M"; sync
+            echo "DONE. Touchpad cursor OFF (default): the touchpad is a D-pad."
+        else
+            : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
+            sync
+            echo "DONE. Touchpad cursor ON (experimental). Press again to turn it off."
+        fi
+        echo "Applies from the next CarPlay connection."
+        ;;
+    touch_cursor_trail)
+        # Test switch for the touchpad cursor ring: its light peak points back, away from the
+        # motion (a trail), or forward along it (default, as luka-dev draws it). Within a second.
+        M=${CP_APP:-/mnt/app}/carplay_touch_cursor_trail
+        mount -uw /mnt/app 2>/dev/null
+        if [ -e "$M" ]; then
+            rm -f "$M"; sync
+            echo "DONE. Cursor ring light: forward, along the motion (default)."
+        else
+            : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
+            sync
+            echo "DONE. Cursor ring light: back, a trail behind the motion."
+        fi
+        ;;
+    touch_cursor_speed)
+        # Cursor speed for the touchpad cursor: normal -> fast -> very slow -> slow -> normal.
+        # Read at every touch.
+        F=${CP_APP:-/mnt/app}/carplay_touch_cursor_speed
+        cur=
+        [ -f "$F" ] && cur=$(cat "$F" 2>/dev/null)
+        case $cur in
+            3) new=0; name="very slow" ;;
+            0) new=1; name="slow" ;;
+            1) new=; name="normal" ;;
+            *) new=3; name="fast" ;;
+        esac
+        mount -uw /mnt/app 2>/dev/null
+        if [ -n "$new" ]; then
+            echo "$new" > "$F" || { echo "FAILED: cannot write $F"; exit 1; }
+        else
+            rm -f "$F"
+        fi
+        sync
+        echo "DONE. Touchpad cursor speed: $name."
+        ;;
     aa_daynight)
         # Opt-in: the Android Auto cluster map follows the MMI day/night design (Light by
         # day, Dark by night) instead of always Dark. Experimental. The theme is picked when
@@ -383,7 +434,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|touch_cursor|touch_cursor_speed|touch_cursor_trail|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

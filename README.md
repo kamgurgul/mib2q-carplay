@@ -82,7 +82,7 @@ CarPlay or Android Auto automatically.
   next maneuver, or follow road while it is far away), plus the GEM map switches (turn card,
   ETA, speed limit, compass, all features in wide view) and, from 1.5, the Android Auto cluster
   map and day/night switches, *Pause Hidden Cluster Map*, *Hardware Video Decoder* (hardware or
-  software decoding of the cluster map) and *Cluster Map Frame Rate* (30 or 60). They write the same files as the GEM
+  software decoding of the cluster map) and *Cluster Map Frame Rate* (30 or 60), and from 1.6 *Touchpad Cursor* and *Cursor Speed*. They write the same files as the GEM
   buttons, so both menus always agree. Host-tested; car validation pending.
   Status and open issues are in
   [`docs/deploy/altscreen-mhi2q.md`](docs/deploy/altscreen-mhi2q.md).
@@ -381,6 +381,9 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
 | Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |
 | Touchpad as D-pad ON / OFF | MMI touchpad as CarPlay D-pad, or stock touchpad input (next CarPlay connect) | no |
+| Touchpad cursor ON / OFF | opt-in, test: the MMI touchpad moves a cursor ring over the CarPlay screen, the knob clicks under it, two fingers pan and pinch the map (luka-dev; default OFF = D-pad; next CarPlay connect). Writes `/mnt/app/carplay_touch_cursor` | no |
+| Touchpad cursor light: forward / trail | test: the moving ring's light points along the motion (default, as luka-dev draws it) or back as a trail (`/mnt/app/carplay_touch_cursor_trail`; within a second) | no |
+| Touchpad cursor speed | cursor speed: normal (default) → fast → very slow → slow (`/mnt/app/carplay_touch_cursor_speed`; at the next touch) | no |
 | HW decoder probe (OMX) | log the OMX decoder's requirements to `/tmp/altscreen_render.log` (diagnostics only) | no |
 | Copy stock lsd.jxe to SD | extract_lsd mod | yes |
 | Uninstall CarPlay | uninstall mod (the menu stays) | no |
@@ -407,9 +410,10 @@ and was confirmed on a car there
 2. Copy the rescue folder's files over it, replacing the existing ones:
    - `Swdlautorun.txt` (an empty file) into the card root. It turns on SWDL autorun. M.I.B.
      ships it switched off as `_Swdlautorun.txt`.
-   - `Launcher/stuff.sh` into `Launcher/`. It is M.I.B.'s own script, plus two blocks at the
+   - `Launcher/stuff.sh` into `Launcher/`. It is M.I.B.'s own script, plus blocks at the
      start: one deletes `carplay_hook.jar` from `/mnt/app/eso/hmi/lsd/jars`, the other puts
-     back a stock `usblauncher_otg.lua` if an older installer left a `.carplay-stock` backup.
+     back a stock `usblauncher_otg.lua` if an older installer left a `.carplay-stock` backup,
+     and a stock `libdm_modMain.so` if the installer patched the display manager (touch cursor).
 
 **Use it:**
 

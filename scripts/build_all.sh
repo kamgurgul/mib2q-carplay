@@ -55,6 +55,7 @@ FILES=(
     "$PROJECT_DIR/deploy/smartphone_integrator/carplay_processes.sh"
     "$PROJECT_DIR/deploy/smartphone_integrator/carplay_cleanup.sh"
     "$PROJECT_DIR/deploy/smartphone_integrator/carplay_child.json"
+    "$PROJECT_DIR/deploy/binpatch/binpatch.py"
 )
 [ "$ALTSCREEN" = 1 ] && FILES+=("$B/altscreen_render" "$B/libaltscreen111_mhi2q.so")
 [ "$ANDROID_AUTO" = 1 ] && FILES+=("$B/libaa_cluster_hook.so"

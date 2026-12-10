@@ -86,6 +86,10 @@
                                         /* battery (0-100, -1 unknown) and    */
                                         /* charging (0 off/1 charging/2 full, */
                                         /* -1 unknown) from PowerUpdate 0xAE01 */
+#define EVT_PINCH_READY  0x0042  /* sticky binary [u32 BE token]: touch */
+                                        /* cursor pinch transport ready        */
+#define EVT_CURSOR_READY 0x0043  /* sticky binary [u8 0=off 1=ready]:   */
+                                        /* touch cursor overlay composited     */
 
 /* ============================================================
  * Command types (Java -> Hook)
@@ -131,6 +135,11 @@
                                         /* Speed at most 10 Hz, slow fields on */
                                         /* change. Hook: $PASCD (0xFFFB) and   */
                                         /* VehicleStatusUpdate (0xA101).       */
+#define CMD_PINCH_INPUT    0x011C  /* binary [u32 BE token][u8 op]       */
+                                        /* [4 x u16 LE]: two-contact pinch     */
+#define CMD_CURSOR_STATE   0x011D  /* binary [u8 flags][u16 LE x][u16 LE  */
+                                        /* y][u8 alpha][4 bytes 0]: touch      */
+                                        /* cursor ring; flags b0 visible       */
 #define CMD_ALT_HIDDEN     0x0119  /* binary [u8 0=shown 1=hidden]: the    */
                                         /* cockpit does not show the phone's   */
                                         /* map (another VC tab, or the Audi    */

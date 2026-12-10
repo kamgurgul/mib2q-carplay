@@ -40,6 +40,8 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
      * stock native map. A5-class only (not G24), same guard as ctx 80. */
     private static final int CTX_CARPLAY_VIDEO     = 81;   // CarPlay video only
     private static final int CTX_CARPLAY_VIDEO_NAV = 82;   // CarPlay video + maneuver + backings
+    /** Touch-cursor ring (hook/touch_cursor/cursor_overlay.h CURSOR_DISPLAYABLE_ID). */
+    public static final int DISPLAYABLE_CARPLAY_CURSOR = 97;
     private static final int FIRST_CARPLAY_CONTEXT = 80;   // every stock context id is < this
 
     /* ---- context-table sizing / G24 KDK variants ---- */
@@ -178,7 +180,15 @@ public class DisplayManagerMIB2High extends DisplayManager implements IDisplayLi
             }
         );
         this.dc[75] = new DisplayContext(75, new int[0]);
-        this.dc[78] = new DisplayContext(78, new int[]{16, 59});
+        /* Main CarPlay screen: HMI 16 over the touch-cursor ring 97 over CarPlay video 59
+         * (luka-dev; non-G24 only).  97 is a managed window the hook creates only when the
+         * GEM touch cursor is on (hook/touch_cursor/cursor_overlay.h CURSOR_DISPLAYABLE_ID),
+         * and it stays invisible until the touchpad is used. */
+        if (this.framework.getKombiType() != KOMBI_TYPE_G24) {
+            this.dc[78] = new DisplayContext(78, new int[]{16, DISPLAYABLE_CARPLAY_CURSOR, 59});
+        } else {
+            this.dc[78] = new DisplayContext(78, new int[]{16, 59});
+        }
 
         /* --- CarPlay cluster: one custom context, A5-class only (not G24) ---
          *   z-order = array order (index 0 = front):

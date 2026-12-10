@@ -2,7 +2,8 @@
 
 For a unit whose HMI no longer boots after a CarPlay install: the splash screen keeps coming
 back, and GEM and M.I.B. can't be reached. This SD card removes the CarPlay jar without opening
-the unit. If an older installer patched `usblauncher_otg.lua`, it also puts the stock file back.
+the unit. If an older installer patched `usblauncher_otg.lua`, it also puts the stock file back,
+and it puts back the stock display manager library if the installer patched it (touch cursor).
 
 The card comes from [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/rescue_MoreIncredibleBash).
 It was confirmed on a car there on 2026-09-26
@@ -13,15 +14,19 @@ It was confirmed on a car there on 2026-09-26
 | File | Goes to | What it does |
 | --- | --- | --- |
 | `Swdlautorun.txt` (empty) | SD card root | Turns on SWDL autorun, so the card's script runs at start-up while GEM and M.I.B. can't be opened. M.I.B. ships it switched off as `_Swdlautorun.txt` |
-| `Launcher/stuff.sh` | `Launcher/` on the card, replacing M.I.B.'s | M.I.B. 3.7.1's own script with two blocks added at the start (see below) |
+| `Launcher/stuff.sh` | `Launcher/` on the card, replacing M.I.B.'s | M.I.B. 3.7.1's own script with three blocks added at the start (see below) |
 
-The two added blocks:
+The three added blocks:
 
 1. They delete `carplay_hook.jar` and `carplay_hook_cn.jar` from `/mnt/app/eso/hmi/lsd/jars`.
    This is the file the HMI loads, and it is where this project's installer puts its jar.
 2. They copy `/mnt/system/etc/usblauncher_otg.lua.carplay-stock` over `usblauncher_otg.lua`, but
    only when that backup exists. This project's installer does not patch that file, so this
    only matters on a unit that once had luka-dev's installer. The backup is kept.
+3. They copy `/mnt/app/eso/lib/libdm_modMain.so.carplay-stock` over `libdm_modMain.so`, but only
+   when that backup exists. This project's installer leaves it when it patches the display
+   manager's alpha blending for the touch cursor ring (1.6). The backup is kept, and the card
+   copy from the install is in `carplay_backup/libdm_modMain.so.stock` on the release card.
 
 After that, M.I.B.'s normal steps run: its backup, then its launcher.
 
