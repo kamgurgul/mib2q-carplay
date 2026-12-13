@@ -1,9 +1,24 @@
-# mib2q-carplay 1.6 (in development) - changelog
+# mib2q-carplay 1.6 - changelog
 
-Changes since [1.5](CHANGELOG-1.5.md). Entries marked *car test pending* passed the bench
-tests but have not been driven yet.
+See the [1.6 release notes](RELEASE_NOTES-1.6.md) for installation and changes since [1.5](CHANGELOG-1.5.md).
+Entries marked *car test pending* have passed bench tests and still need in-car verification.
+
+See the [open issue review](ISSUE_REVIEW-1.6.md) for reproduction steps and remaining hardware checks.
 
 ## Added
+
+- **Keep Audi guidance while CarPlay has no route** ([#67](https://github.com/kamgurgul/mib2q-carplay/issues/67)).
+  *Car test pending.* Enable **CarPlay guidance only during phone routes** in CarPlay-RGI and reconnect.
+  The menu sets `/mnt/app/root/carplay_rgd_per_route`. The default remains off. Opening a map alone
+  leaves Audi guidance active. Phone guidance can cancel an Audi route and returns control when the
+  phone route ends. Idle disconnects and duplicate stops in per-route mode no longer send blank arrows
+  or text over Audi guidance. This cleanup also applies to Android Auto.
+- **Renderer startup follows the cluster switches** ([#51](https://github.com/kamgurgul/mib2q-carplay/issues/51),
+  [#75](https://github.com/kamgurgul/mib2q-carplay/issues/75)). Each session skips starting or restarting
+  disabled renderers. It leaves existing shared processes alone. Wireless Android Auto keeps its
+  transport when cluster video is off. The effect on guidance volume and Japanese DTV needs car tests.
+- **RCC diagnostics** ([#103](https://github.com/kamgurgul/mib2q-carplay/issues/103)). Save logs flags
+  a Tuner watchdog timeout in `info.txt` if present in the RCC log. Its role in the freeze is unknown.
 
 - **Wireless CarPlay without a dongle** (from luka-dev's
   [MHI2Q-2026-12-06](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-06),
@@ -12,7 +27,7 @@ tests but have not been driven yet.
   The installer patches the unit's own `btstack`, `smartphone_integrator` and Marvell Wi-Fi driver,
   adds the Rust `wireless-daemon` with an `rc.local` autostart and the access point's pf rules, and
   skips wireless cleanly (`wireless CarPlay skipped`) where a patcher does not know the binary
-  (upstream: US P5087, ER P5092 and JP P1017 pass; CN K1004/P1404 skipped; P5145/P5152 unverified).
+  (upstream: US P5087, ER P5092 and JP P1017 pass; CN K1004/P1404 skipped; P5145 unverified, P5152 tested here with Android Auto).
   A failed wireless step is undone (stock SI first) and the install ends *wired CarPlay only*. The
   first wireless install clears the stock CarPlay device list and the Bluetooth pairings, as
   upstream does (`keep_pairings` next to `custom.sh` skips that). USB and wireless adapters keep
@@ -29,9 +44,8 @@ tests but have not been driven yet.
     Frame Rate* (30/60) applies over USB, and `/mnt/app/root/mibr-carplay111-wireless-fps`
     (5..60) moves the Wi-Fi cap. `/mnt/app/root/carplay_wireless_alt.off` leaves the map out of
     wireless sessions only.
-  - No USB CarPlay switch, no Connection Manager transport icons, no deleting of inactive Wi-Fi
-    phones (upstream's stock-class bytecode patch is pinned to its own stock jar), and no live
-    call states on the cluster phone tab during a wireless session.
+  - The MMI keeps USB CarPlay enabled and the stock Connection Manager icons. Live call
+    states on the cluster phone tab remain unavailable during a wireless CarPlay session.
   - The daemon declares InitiateCall `0x415A` (cluster favourite dial), which upstream's rejects.
   `libcarplay_hook.so` now carries upstream's AirPlay/HTTP seams, wireless module and receiver
   bridge; all of it stays inert unless `dio_manager` runs in wireless owner mode.
@@ -39,7 +53,7 @@ tests but have not been driven yet.
   and logs `mode=wired|wireless` per generation. `carplay_cleanup.sh` leaves `mdnsd` running
   while the wireless runtime owns it. The logging mod saves a `wireless/` folder (passphrases
   redacted). Details: [`docs/wireless/README.md`](../wireless/README.md).
-- **Wireless Android Auto without a dongle.** *Car test pending.* Built on top of the same
+- **Wireless Android Auto without a dongle.** Tested on P5152. Built on top of the same
   Bluetooth + Wi-Fi wireless stack: the `btstack` graft registers a best-effort second RFCOMM
   service for Android Auto Wireless (`4de17a00-52cb-11e6-bdf4-0800200c9a66`), `wireless-daemon`
   handles the AA Wireless Bluetooth bootstrap (`WifiStartRequest` / `WifiInfoResponse` /
@@ -79,7 +93,7 @@ tests but have not been driven yet.
   removes a leftover one. The way back is `/mnt/app/root/aa_cluster.keyframe_refocus_off`. The GEM button
   *Android Auto cluster key frame on demand ON / OFF* (now *default ON*) creates and removes it,
   deletes the 1.5 file, and is read live. The GEM status page lists the opt-out file.
-  `aa_cluster_hook.log`: `focus.refocus native for 200 ms (renderer needs a key frame)`, then
+  In verbose mode, `aa_cluster_hook.log` records `focus.refocus native for 200 ms (renderer needs a key frame)`, then
   `cluster.stop` / `cluster.start` and `tee.client keyframe after N ms (stream start)`; with the
   opt-out, `focus.keyframe_wanted (refocus off: ... present ...)`. Only one car so far. The
   reporter also once saw the plugin not start after turning the 1.5 switch on. That is not in a
@@ -136,6 +150,115 @@ tests but have not been driven yet.
   FEL restore image stay in `dongle/hw301/fw/`.
 
 ## Fixed
+
+- **Saved wireless phones that returned after deletion.** *Car test pending.* Both Audi
+  Smartphone Interface and Connection Manager now remove the selected idle Android Auto or
+  CarPlay entry and send the matching wireless identifier to the smartphone integrator. A
+  stale Bluetooth update cannot immediately start another probe. USB phones and active
+  sessions keep the stock handling.
+- **USB Android Auto handover** (saves 033–034). The MMI accepts a USB phone during
+  wireless CarPlay startup. Wireless Android Auto defers its invitation while USB owns
+  projection and removes the temporary wireless entry when its session ends.
+- **No phone map in the Virtual Cockpit over wireless Android Auto** (head-unit logs 030-033).
+  Save 036 confirmed both cluster channels open on P5152 and 3,720 hardware-decoded frames
+  without damage. Previously the cockpit stayed on the Audi map or an empty view.
+  In the earlier wireless sessions the phone got the same offer as over USB but never opened the cluster display
+  (`cluster.at_main_start video_open=0 input_open=0`, renderer `frames=0`), while the same Pixel 6
+  opened it over USB in the same boot (save 033). The cluster sink offered only 1920x1080; the main
+  screen, which the phone took over the 2.4 GHz hotspot, offers 1280x720. Assumed cause (the
+  phone's own log was not available): the phone drops 1080p on that link. Wireless sessions now
+  offer the cluster display as 1280x720 with a centred 1280x480 viewport, density and insets at
+  8/9, and `altscreen_render` enlarges that viewport to the 1440x540 terminal (it reads the
+  stream size the hook writes to `/tmp/aa_cluster_stream`). USB is unchanged. File-only switches:
+  `/mnt/app/root/aa_cluster.wireless_1080p` (old stream over Wi-Fi) and
+  `/mnt/app/root/aa_cluster.720p` (new stream over USB too). See
+  [Android Auto overview](../android-auto/overview.md#wireless-720p-cluster-stream).
+- **Wireless Android Auto after a Wi-Fi drop** (save 035). *Car test pending.* The hook
+  now publishes the stream size directly in QNX shared memory. The old rename failed and
+  caused every wireless session to offer 1080p. After a ping timeout, the daemon can
+  service a pending request on a retained Bluetooth channel and release the idle channel
+  for CarPlay. The MMI skips immediate automatic activation of the departing Android
+  phone, and SI completes pending removal even if idle status retains the device ID.
+- **Wireless Android Auto never started while an idle iPhone held the Bluetooth link** (head-unit
+  logs, December 2026). *Car test pending.* The patched `btstack` has one RFCOMM slot for CarPlay
+  and Android Auto. An iPhone whose wireless CarPlay had failed (released to Bluetooth fallback
+  after three connect timeouts, declined by iOS, or denied by SI) kept its idle iAP2 link for the
+  rest of the drive, so the graft rejected the Android phone's own connects (`rfcomm open REJECT
+  ... rejects=64`) and the daemon never sent the Android Auto probe Java asked for. Now
+  `wireless-daemon` closes such a link when an Android Auto probe is waiting (`[aa-bt] yielding
+  idle iAP2 RFCOMM gen=N peer=... to pending Android Auto probe`) and dials the Android phone once
+  it is gone. A link with a CarPlay session starting or running, an iPhone still on its CarPlay
+  attempts, or a link that came up less than 15 s ago and has not offered CarPlay yet is never
+  closed. For 60 s afterwards nothing redials the iPhone by itself (`holding
+  CarPlay auto-reconnect for 60s`; a wake signal waits until then), but a tap on it in the MMI
+  connects it at once.
+- **A parked iPhone back on the car's Wi-Fi did not start CarPlay** (same logs). *Car test
+  pending.* After its three connect attempts the iPhone's Bluetooth link stayed up and the daemon
+  looked for it only by DNS-SD, every 20 s. The iPhone rejoined the hotspot, but it announces
+  CarPlay only after a new start request, so all six searches timed out; only a tap or a Bluetooth
+  reconnect would have helped. Now hotspot client activity (a DHCP lease or traffic) while the link
+  waits like that sends the CarPlay start request again, with a fresh three-attempt budget
+  (`[wireless-recovery] uap0 client activity with parked RFCOMM generation N; re-offering
+  CarPlay`): at once, then no sooner than 90 s and 180 s later, three times at most per Bluetooth
+  connection, so a busy hotspot cannot restart CarPlay on an absent phone forever (`uap0 presence
+  re-offers exhausted; waiting for tap or Bluetooth reconnect`). A session that streams restores
+  the three. An Android Auto probe waiting for the same link goes first.
+- **Wireless Android Auto refused at the last step, shown as Baidu CarLife** (head-unit logs
+  024-026). *Car test pending.* The Android phone got through the Bluetooth handshake, joined the
+  car's Wi-Fi and connected to port 5277; then SI refused it, and the MMI listed it as Baidu
+  CarLife with no way to delete it. Two causes:
+  - The SI adapter wrote the phone's connection method as 8 into SI's own device record. SI
+    stores methods with other bits than the `CONNECTIONMETHOD_*` values it publishes to the HMI
+    (MirrorLink 0x1, CarPlay 0x2, GAL 0x4, CarLife 0x8, converted for the HMI to 1/4/8/32 by the
+    stock `smartphone_integrator`), so 8 was CarLife: SI published the phone as CarLife
+    (`[SIDevices] ... type=WLAN ... method=0x20 CARLIFE`), the MMI started it as CarLife, and SI
+    refused to start it as Android Auto (*policy denied*). CarPlay was right by chance (its 2 is
+    SI's CarPlay bit). The adapter now writes SI's GAL bit, also into a device an older build
+    announced, and SI's app number for Android Auto (1) was confirmed from the same binary.
+  - SI answers *busy* for 6 s after the first phone appears unless it is the last-used phone (the
+    iPhone), and the daemon dropped the phone at once. It now keeps the connection and asks again
+    every 0.5 s for up to 10 s (`[aa-wireless] SI busy for wireless GAL ...; retrying`).
+  A phone SI does not admit is removed from SI again with FORGET_PEER (REMOVE was answered
+  *stale*, because the refused start had already advanced the phone's SI session).
+- **Wireless Android Auto stopped 6 ms after it started** (head-unit log 027). *Car test pending.*
+  With the CarLife fix the MMI asked for the Android Auto disclaimer and SI started `gal`, which
+  stopped at once with `TEARDOWN_PHONE_REMOVED`. Stock `gal` opens a USB connection per job:
+  first a mode-switch check (attach, see the phone is already in accessory mode, disconnect, no
+  transfer), then the data connection. The USB shim in `libaa_cluster_hook.so` turns each
+  connection into a connection to `wireless-daemon`'s local bridge. The daemon relayed the first
+  one, which closed without a byte, so it ended the session and cancelled the phone in SI. SI
+  passes that cancel on to `gal` as "phone removed". The bridge now skips a connection that closes
+  before `gal` sends anything (`[aa-wireless] gal closed bridge connection #1 ... (USB mode-switch
+  check); waiting for its transport`). It keeps the phone waiting and relays the connection that
+  starts AAP, sending the phone `gal`'s first bytes first. A session end now says who closed and
+  how much went each way (`AAP wireless session ended for ... after N ms, phone closed; phone->gal
+  N B, gal->phone N B`). The shim logs each USB connect and disconnect `gal` makes
+  (`wireless.usbdi usbd_connect` / `usbd_disconnect` in `aa_cluster_hook.log`).
+- **Accepting the Android Auto disclaimer started a CarPlay search for the iPhone** (head-unit log
+  027). *Car test pending.* After the disclaimer the MMI sends SI a connect for the Android phone.
+  SI hands that to `wireless-daemon` as a manual connect, and the daemon, which only knew
+  CarPlay keys, probed the last iPhone three times. It now logs the Android Auto request
+  (`[aa-bt] manual connect #N: HMI asked for Android Auto ...; no CarPlay probe`) and leaves the
+  phone to the Android Auto bridge, which SI lets through after such a request.
+- **Stale Android Auto and Baidu CarLife phones in the MMI's phone list** (head-unit logs 024-027).
+  *Car test pending.* The MMI previously kept stale entries in its own storage. The wireless Android Auto attempts above left a Baidu CarLife entry and
+  *Android Auto* / *Android* entries there, also after SI itself forgot them. The HMI patch now
+  filters the saved list when the MMI starts, and the stock code saves the filtered list right
+  away. A CarLife entry named *Android Auto* is always dropped (only that adapter bug made such
+  entries). Once, on the first start with this build, every CarLife entry is dropped, as well as
+  Android Auto entries named *Android Auto* (the daemon's name for wireless phones) or *Android*.
+  A marker, `/mnt/persist/carplay/hmi_phone_list_cleanup.v1`, records that this was done. A phone
+  that comes back is added again, and the MMI asks for the Android Auto disclaimer once more.
+  CarPlay phones and Android phones saved under their model name stay.
+- **Wireless CarPlay never came back after a BT/Wi-Fi chip reset** (head-unit logs 022/023).
+  *Car test pending.* When the stock Bluetooth application crashes, the unit restarts `btstack`,
+  resets the BT/Wi-Fi chip and reloads the Wi-Fi driver. The reload recreates the access point
+  without the CarPlay vendor element in its beacon and without the WMM/TX power tuning, and the
+  daemon applied both only once per run, so the iPhone authenticated over Bluetooth but never
+  joined the car's Wi-Fi and every start request timed out. `wireless-daemon` now notices the
+  reload without any extra radio commands (uap0 disappearing from the interface list, or its packet
+  counters starting again) and re-applies both once no Wi-Fi CarPlay or Android Auto session is
+  up (`[wifi-ie] uap0 driver reload detected; re-applying CarPlay IE and WMM/TX power`).
 
 - **Route guidance kept when the app sends maneuvers before the route** (luka-dev ca5d158).
   *Car test pending.* iOS (CRAccNavController) and Apple Maps send 0x5202 maneuvers and 0x5204
@@ -322,6 +445,34 @@ tests but have not been driven yet.
 
 ## Improved
 
+- **Quieter diagnostics.** Normal logs retain connection failures, map geometry and channel
+  status at main-screen start. Use verbose mode for detailed Bluetooth, graphics, key-frame
+  and channel traces. Raw navigation packet dumps have been removed. Normal SD captures
+  omit the trip record, saved wireless policy, local Bluetooth address and network leases.
+- **Wireless CarPlay connects sooner after the car starts.** *Car test pending.* After a boot the
+  daemon held its first connect until the HMI wrote `/tmp/startupFinishedFlag`. On the logged unit
+  that flag appears only about 60 s after boot, so the 35 s fallback always ran out first: Bluetooth
+  link at 45 s, CarPlay streaming at 50 s, although the iPhone was on Bluetooth at about 22 s and
+  on the car's Wi-Fi at 25 s. The jar now writes `/tmp/carplay_hmi_ready` as soon as the HMI's
+  CarPlay controller has registered its DSICarplay listener (`CarplayDSILifecycleController.init()`,
+  when TerminalMode starts; removed again on `deinit()`). A first test build opened the wait on
+  that marker alone, at 13 s: the daemon dialled the iPhone before stock Bluetooth had reconnected
+  it, the stock Bluetooth application crashed 0.1 s after the CarPlay start (`run fault ...
+  eso/bin/apps/bluetooth`) and the unit reset the BT/Wi-Fi chip. Now the wait opens early only when
+  the marker is there AND the phone has been connected by stock Bluetooth for 3 s (the jar's
+  `/tmp/carplay_bt_wake` for a known CarPlay phone): `[wireless-bt] HMI ready and phone settled on
+  Bluetooth; cold-boot connect enabled`. The daemon then dials over the phone's existing link, the
+  order of every earlier boot. Expected first connect on that unit: about 25-30 s instead of about
+  50 s. Otherwise the flag, the 35 s fallback and a manual tap open the wait as before.
+
+- **No Bluetooth visibility switch while stock Bluetooth reconnects a phone.** *Car test pending.*
+  The jar makes the MMI discoverable while wireless CarPlay waits for a phone and connectable-only
+  once a session starts. In the boot above that switch could come about 80 ms before the stock
+  Bluetooth application crashed, inside its start-up reconnect. `CarPlayBtProfileGuard` now follows
+  the stock reconnect indicator (`ReconnectInfo`, bits 2 and 4, the test the stock HMI uses for
+  "phone reconnecting") and holds either switch until the reconnect is over, at most 60 s; it is
+  never dropped.
+
 - **Route-start diagnostics without verbose logging.** `carplay_hook.log` (WARN level) now records
   each `route_state` change with the number of cached maneuvers and lane events, a route reset
   frame that drops cached data, and a current maneuver with no `0x5202` data yet (once per index
@@ -339,6 +490,26 @@ tests but have not been driven yet.
   pads its output, so a vidc dump could be skipped. The bug report form and the mod now describe
   how to catch a problem that only happens at power-on: persistent *Verbose logging ON*, start
   with the phone connected, save after the problem and again after the restart.
+
+- **New action: SI, Android Auto and CarPlay files to SD, and stuck-phone cleanup** (`aa_extract`,
+  GEM button *Copy SI, Android Auto and CarPlay files to SD + remove stuck Android Auto phone*, and
+  an M.I.B. mod). Copies the stock and patched `smartphone_integrator`, `libsi_adapter.so`, SI
+  configs, `gal`, `libautoreceiver.so`, any gal/Android Auto/CarLife configs, `dio_manager` and the
+  stock AirPlay/CarPlay/iAP/MFi/pairing libraries (Apple's pairing code, to compare with this
+  project's open-source one) to `<card>/aa_extract/` (16 MB cap per file, folder listings,
+  checksums), then removes wireless Android Auto phones from SI's device
+  list with the new `wireless-daemon --si-forget-aa <aa:key | address>`: the phones given as
+  arguments, listed in `<card>/aa_extract_phones.txt`, or connected over Bluetooth since power-on.
+  Wireless Android Auto stays on.
+
+- **Diagnostics for wireless Android Auto and the stock Bluetooth crash.** The `btstack` graft now
+  logs every RFCOMM open on the Android Auto channel and every refused CarPlay-channel open with
+  the service and whether the slot was busy. Dial results include the stage reached
+  (`sdp-no-channel`, `rfcomm-refused` or `connected`). In verbose mode the jar logs
+  SI device-list changes and connection states, including the transport and method bits.
+  Save logs also keeps the stock Bluetooth application's cores
+  (`bluetooth*.core.gz`) and, when there is one, the binary they belong to, so the crash address
+  can be resolved off the unit.
 
 - **Android Auto cluster map on Japanese firmware `MHI2Q_JP_AUG22_P1017` (MU1017, issue
   [#74](https://github.com/kamgurgul/mib2q-carplay/issues/74)).** The unit's
@@ -358,7 +529,7 @@ tests but have not been driven yet.
   demand* was on (opt-in in 1.5; #79 had it off, and from 1.6 it is on by default). The docs said gal's
   decoder runs for the whole session, which this log disproves (`docs/altscreen/hw-decoder.md`,
   `docs/android-auto/overview.md`). 1.5 could not show how long these waits were:
-  `focus.keyframe_wanted` was logged for only the first 8 checks of the gal process. Now
+  `focus.keyframe_wanted` was logged for only the first 8 checks of the gal process. In verbose mode
   `aa_cluster_hook.log` has one `focus.keyframe_wanted` line per wait, and the tee logs its end:
   `tee.client keyframe after N ms`, with `(cached)`, `(stream start)` or `(the tee had none:
   waited for the phone's next one)`, or `tee.client gone after waiting N ms ...` for a client
@@ -366,6 +537,9 @@ tests but have not been driven yet.
 
 ## Tests
 
+- The stock Java deletion dispatcher and Connection Manager menu tests cover idle, active,
+  wired and invalid identities. The Bluetooth and wireless daemon tests check that a pending
+  invitation for a deleted phone cannot consume another phone’s request.
 - `tests/test_wireless_pairing.py` (in `run_tests.sh`): the pairing code built for the host and
   driven by an independent client (Python standard library; X25519, Ed25519 and
   ChaCha20-Poly1305 written from RFC 7748, 8032 and 8439 and checked against their vectors, SRP
@@ -397,7 +571,7 @@ tests but have not been driven yet.
   pre-route maneuvers wiped by an explicit route end).
 - `tests/CarPlaySettingsTest.java`: the wireless and console-key settings and their 14
   translations (50 text keys).
-- The wireless daemon's own Rust tests (150) pass with `cargo test` in the Rust toolchain image.
+- The wireless daemon's own Rust tests (195) pass with `cargo test` in the Rust toolchain image.
 
 - `tests/ScreenClusterHandbackTest.java` (in `scripts/test_java_transports.sh`, issue #75): the real
   switch worker against a display manager that records every write. A session with no route and no

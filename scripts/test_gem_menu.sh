@@ -26,7 +26,7 @@ for sh in $shells; do
         f=$G/${p#/mnt/app/eso/hmi/engdefs/}
         [ -x "$f" ] || fail "$sh" "button target missing/not executable: $p"
     done
-    for a in install uninstall logging extract_lsd altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
+    for a in install uninstall logging extract_lsd aa_extract altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
         cmp -s "$ROOT/mods/${a}_MoreIncredibleBash/mod/custom.sh" "$G/scripts/carplay/actions/$a/custom.sh" \
             || fail "$sh" "action $a differs from its mod"
     done
@@ -40,7 +40,17 @@ for sh in $shells; do
     CP_GEM_DIR=$G CP_CARDS="$T/nocard $T/sd" CP_LOG_SRC=$T/src "$sh" "$R" logs > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && [ -f "$T/sd/carplay_logs/001/tmp/carplay_hook.log" ] || { cat "$T/out"; fail "$sh" "logs not saved to card rc=$rc"; }
     # status page: read-only, from fake /tmp and /mnt/app/root files
+    rm -rf "$T/st"
     mkdir -p "$T/st/tmp" "$T/st/root"
+    # Exercise the installed switch on a temporary filesystem without mounting the HU.
+    sed -e "s|/mnt/app/root/|$T/st/root/|g" -e 's/^    mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^        sync$/        :/' "$R" > "$T/toggle.sh"
+    [ -x "$G/scripts/carplay/rgd_per_route.sh" ] || fail "$sh" "missing guidance switch"
+    for state in on off on; do
+        "$sh" "$T/toggle.sh" rgd_per_route > "$T/out" || fail "$sh" "guidance switch"
+        actual=off
+        [ ! -f "$T/st/root/carplay_rgd_per_route" ] || actual=on
+        [ "$state" = "$actual" ] || fail "$sh" "guidance switch expected $state"
+    done
     printf 'state=decoding\nsource=carplay\ndecoder=hardware\nhw_off=none\nframes=42\n' > "$T/st/tmp/altscreen_render.status"
     : > "$T/st/root/cluster_video.pause_hidden"
     : > "$T/st/root/aa_cluster.turncard_off"
@@ -48,6 +58,7 @@ for sh in $shells; do
     echo audi > "$T/st/root/cluster_map_source"
     CP_GEM_DIR=$G CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && grep -q '^decoder=hardware' "$T/out" && grep -q 'no CarPlay cluster session' "$T/out" \
+        && grep -q 'set: .*carplay_rgd_per_route' "$T/out" \
         && grep -q 'set: .*cluster_video.pause_hidden' "$T/out" \
         && grep -q 'set: .*aa_cluster.turncard_off' "$T/out" \
         && grep -q 'set: .*aa_cluster.keyframe_refocus_off' "$T/out" \

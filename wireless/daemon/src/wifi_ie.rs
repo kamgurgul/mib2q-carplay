@@ -538,7 +538,7 @@ fn tune_wmm_on_qnx(binary: &str) -> Result<(), String> {
         ("addbapara", WMM_ADDBAPARA_ARGS),
     ] {
         match run_uaputl_command(binary, args) {
-            Ok(_) => eprintln!("[wifi-ie] WMM {label} applied"),
+            Ok(_) => verbose_log!("[wifi-ie] WMM {label} applied"),
             Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
             Err(error) => eprintln!("[wifi-ie] WMM {label} skipped: {error}"),
         }
@@ -571,7 +571,7 @@ fn tune_tx_power_on_qnx(binary: &str) -> Result<(), String> {
         return Ok(());
     };
     if before == i32::from(wanted) {
-        eprintln!("[wifi-ie] TX power already {wanted} dBm");
+        verbose_log!("[wifi-ie] TX power already {wanted} dBm");
         return Ok(());
     }
     let arg = wanted.to_string();
@@ -589,7 +589,7 @@ fn tune_tx_power_on_qnx(binary: &str) -> Result<(), String> {
     }
     // Firmware may clamp to its calibrated range; report what it actually runs.
     match query("readback")? {
-        Some(after) => eprintln!("[wifi-ie] TX power {before} -> {after} dBm (requested {wanted})"),
+        Some(after) => verbose_log!("[wifi-ie] TX power {before} -> {after} dBm (requested {wanted})"),
         None => eprintln!("[wifi-ie] TX power set to {wanted} dBm, readback unavailable"),
     }
     Ok(())
@@ -622,6 +622,50 @@ pub(crate) fn classify_bss_query(result: Result<String, String>) -> Result<BssSt
 /// when management ioctls are issued repeatedly during active AirPlay streaming.
 pub(crate) fn bss_stop_monitor_enabled(value: Option<&str>) -> bool {
     matches!(value.map(str::trim), Some("1" | "true" | "on"))
+}
+
+/// Passive detector for a reload of the uap0 driver (`devnp-mrvl_wlan`), as when
+/// btstack restarts with a BT/Wi-Fi chip reset. A reload recreates uap0 empty: the
+/// CarPlay custom IE slot and the WMM/TX power tuning are gone. Fed from read-only
+/// `getifaddrs()` samples (`None` = uap0 absent, else RX + TX packets), so it adds
+/// no `uaputl` traffic: uap0 vanishing and coming back, or its counters going
+/// backwards (a short absence missed between samples), means the driver reloaded.
+#[derive(Debug, Default)]
+pub struct UapReloadWatch {
+    last_packets: Option<u64>,
+    vanished: bool,
+    pending: bool,
+}
+
+impl UapReloadWatch {
+    /// Feed one sample. True when this sample completes a detected reload.
+    pub fn observe(&mut self, sample: Option<u64>) -> bool {
+        let Some(packets) = sample else {
+            // Absent before it was ever seen (Wi-Fi not up yet) is not a reload.
+            self.vanished |= self.last_packets.is_some();
+            return false;
+        };
+        let reloaded =
+            self.vanished || self.last_packets.is_some_and(|previous| packets < previous);
+        self.vanished = false;
+        self.last_packets = Some(packets);
+        self.pending |= reloaded;
+        reloaded
+    }
+
+    /// True once per detected reload, as soon as no Wi-Fi session is up: the IE and
+    /// WMM/TX power may then be re-applied without uaputl traffic during streaming.
+    pub fn take_due(&mut self, busy: bool) -> bool {
+        if !self.pending || busy {
+            return false;
+        }
+        self.pending = false;
+        true
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
 }
 
 #[cfg(target_os = "nto")]
@@ -844,7 +888,7 @@ pub fn monitor_on_qnx_with_bss(
     bss_ready: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(), String> {
     let applied = effective_wifi_internet_setting();
-    monitor_on_qnx_with_bss_and_internet(bt_mac, device_id, active, bss_ready, applied)
+    monitor_on_qnx_with_bss_and_internet(bt_mac, device_id, active, bss_ready, applied, &|| false)
 }
 
 #[cfg(target_os = "nto")]
@@ -875,6 +919,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
     active: &std::sync::atomic::AtomicBool,
     bss_ready: Option<&std::sync::atomic::AtomicBool>,
     initial_applied_internet: bool,
+    wifi_session_busy: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     let interval = monitor_seconds_from_env()?;
@@ -891,6 +936,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
     let mut internet_retry_failures: u8 = 0;
     let mut internet_next_retry_tick: u64 = 0;
     let poll_bss_stop = bss_stop_monitor_enabled(std::env::var("CP_BSS_MONITOR").ok().as_deref());
+    let mut reload = UapReloadWatch::default();
     let mut ticks: u64 = 0;
     while active.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -898,6 +944,28 @@ pub fn monitor_on_qnx_with_bss_and_internet(
             break;
         }
         ticks = ticks.wrapping_add(1);
+        /* A uap0 driver reload (btstack restart + BT/Wi-Fi chip reset) wipes the custom IE
+         * and the WMM/TX power tuning, and a reconnecting bridge alone must never re-run
+         * uaputl. Watch uap0 passively and replay the BSS-start path below once idle. */
+        if let Some(ready_flag) = bss_ready {
+            if let Ok(sample) = crate::uap_watch::sample_interface_packets("uap0")
+                && reload.observe(sample)
+                && wifi_session_busy()
+            {
+                eprintln!(
+                    "[wifi-ie] uap0 driver reload detected during a Wi-Fi session; re-applying CarPlay IE and WMM/TX power once it ends"
+                );
+            }
+            if reload.take_due(reload.is_pending() && wifi_session_busy()) {
+                eprintln!(
+                    "[wifi-ie] uap0 driver reload detected; re-applying CarPlay IE and WMM/TX power"
+                );
+                ready_flag.store(false, Ordering::Release);
+                transient_bss_errors = 0;
+                post_bss_ie_errors = 0;
+                last_error.clear();
+            }
+        }
         if let Some(ready_flag) = bss_ready
             && !ready_flag.load(Ordering::Acquire)
         {
@@ -1414,5 +1482,49 @@ MAC Address: invalid\n";
             ]
         );
         assert!(parse_sta_macs("Number of STA = 0\n").is_empty());
+    }
+
+    #[test]
+    fn uap_reload_watch_fires_on_vanish_or_counter_reset_and_waits_for_idle() {
+        let mut w = UapReloadWatch::default();
+        // Wi-Fi not up yet when the monitor starts: appearing is not a reload.
+        assert!(!w.observe(None));
+        assert!(!w.observe(Some(0)));
+        assert!(!w.observe(Some(40)));
+        assert!(!w.observe(Some(90)));
+        assert!(!w.take_due(false));
+        // Logged case: btstack restart + chip reset, uap0 gone ~2 s, back with fresh
+        // counters. One detection, when it is back.
+        assert!(!w.observe(None));
+        assert!(!w.observe(None));
+        assert!(w.observe(Some(0)));
+        assert!(!w.observe(Some(3)));
+        assert!(w.take_due(false));
+        assert!(!w.take_due(false)); // Once per reload.
+        // Absence missed between samples: counters going backwards.
+        assert!(!w.observe(Some(500)));
+        assert!(w.observe(Some(7)));
+        // An idle AP whose counters stayed 0: the absence alone counts.
+        let mut idle = UapReloadWatch::default();
+        assert!(!idle.observe(Some(0)));
+        assert!(!idle.observe(None));
+        assert!(idle.observe(Some(0)));
+        // A Wi-Fi session is up: no uaputl until it ends, then exactly once.
+        let mut busy = UapReloadWatch::default();
+        assert!(!busy.observe(Some(10)));
+        assert!(!busy.observe(None));
+        assert!(busy.observe(Some(1)));
+        assert!(busy.is_pending());
+        assert!(!busy.take_due(true));
+        assert!(!busy.observe(Some(2)));
+        assert!(!busy.take_due(true));
+        assert!(busy.take_due(false));
+        assert!(!busy.is_pending());
+        // Counters only growing never trigger.
+        let mut steady = UapReloadWatch::default();
+        for packets in [5, 5, 6, 1_000, 1_000_000] {
+            assert!(!steady.observe(Some(packets)));
+        }
+        assert!(!steady.take_due(false));
     }
 }

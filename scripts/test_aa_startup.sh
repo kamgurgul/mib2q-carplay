@@ -21,7 +21,8 @@ EOF
     cat > "$T/s/hooks/carplay_monitor.sh" <<'EOF'
 #!/bin/sh
 { echo "gen=$1"; echo "owner=$(cat "$OWNER_FILE")"; echo "preload=${LD_PRELOAD:-}"
-  echo "ldpath=$LD_LIBRARY_PATH"; } > "$MON"
+  echo "ldpath=$LD_LIBRARY_PATH"; echo "video=$MON_VIDEO"; } > "$MON.tmp"
+mv "$MON.tmp" "$MON"
 EOF
     : > "$T/s/hooks/carplay_processes.sh"
     echo so > "$T/s/hooks/libaa_cluster_hook.so"
@@ -52,6 +53,7 @@ for sh in $shells; do
     [ "$(cat "$T/s/owner")" = "$pid" ] || fail "$sh" "owner file does not name the exec'ed gal pid"
     grep -q "^gen=$pid$" "$T/mon" && grep -q "^owner=$pid$" "$T/mon" || fail "$sh" "monitor generation"
     grep -q "^preload=$" "$T/mon" || fail "$sh" "monitor inherited LD_PRELOAD"
+    grep -q '^video=1$' "$T/mon" || fail "$sh" "monitor video: wired on"
     grep -q '^ldpath=/mnt/app/root/lib-target:' "$T/mon" || fail "$sh" "monitor library path"
     grep -q 'graphics' "$T/mon" && fail "$sh" "monitor got gal's graphics path"
 
@@ -59,6 +61,8 @@ for sh in $shells; do
     run "$sh" || fail "$sh" "wrapper failed (off)"
     grep -q "^preload=$" "$T/out" && grep -q "^hook=$" "$T/out" || fail "$sh" "hook preloaded although switched off"
 
+    wait_mon
+    grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: wired off"
     # Wireless Android Auto: preload libaa_cluster_hook.so even when aa_cluster.off is set
     # (for the USBDI-over-TCP shim), keeping AA_CLUSTER_HOOK unset when cluster display is off.
     rm -f "$T/out" "$T/mon"
@@ -68,6 +72,8 @@ for sh in $shells; do
       AA_WIRELESS_MODE=1 "$sh" "$SRC" -x arg2 ) || fail "$sh" "wireless wrapper failed (cluster off)"
     grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" || fail "$sh" "wireless AA did not preload shim when cluster off"
     grep -q "^hook=$" "$T/out" || fail "$sh" "AA_CLUSTER_HOOK set although cluster off in wireless mode"
+    wait_mon
+    grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: wireless off"
     rm -f "$T/s/aa_cluster.off" "$T/out" "$T/mon"
     ( cd /
       OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \
@@ -76,10 +82,14 @@ for sh in $shells; do
     grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" || fail "$sh" "wireless AA did not preload hook when cluster on"
     grep -q "^hook=1$" "$T/out" || fail "$sh" "AA_CLUSTER_HOOK missing in wireless mode with cluster on"
 
+    wait_mon
+    grep -q '^video=1$' "$T/mon" || fail "$sh" "monitor video: wireless on"
     setup; rm "$T/s/hooks/libaa_cluster_hook.so"
     run "$sh" || fail "$sh" "wrapper failed (no hook)"
     grep -q "^preload=$" "$T/out" || fail "$sh" "preload without the hook installed"
 
+    wait_mon
+    grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: missing hook"
     setup; rm "$T/s/hooks/carplay_monitor.sh"
     run "$sh" || fail "$sh" "wrapper failed (no monitor)"
     grep -q "^args=-x arg2$" "$T/out" || fail "$sh" "no gal without the monitor"

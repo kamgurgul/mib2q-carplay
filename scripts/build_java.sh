@@ -66,6 +66,8 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   printf "%s\n" "$GEN/com/luka/carplay/core/CarPlayApp.java" >> "$SRCLIST"
 
   javac -source 1.4 -target 1.4 -cp "$CP" -sourcepath "$GEN:$SRC" -d "$OUT" -Xlint:-options @"$SRCLIST"
+  javac -XDignore.symbol.file -d "$GEN" /src/scripts/SmartphoneDeletePatch.java
+  java -cp "$GEN" SmartphoneDeletePatch "/stock/$STOCK_JAR_NAME" "$OUT"
   # Compact generated metrics/Unicode tables (VC route text) live inside the jar.
   cp -R /src/java_resources/. "$OUT/"
   (cd "$OUT" && jar cf "$OUTJAR" .)

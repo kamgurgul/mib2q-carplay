@@ -35,6 +35,16 @@ public class RouteGuidance implements CarplayBus.Listener {
      * lives in the hook (rgd_hook.c, RGD_STATE_REROUTING), not here. */
 
     /* State */
+    private final boolean requireRouteEvidence;
+
+    public RouteGuidance() {
+        this(false);
+    }
+
+    public RouteGuidance(boolean requireRouteEvidence) {
+        this.requireRouteEvidence = requireRouteEvidence;
+    }
+
     private BAPBridge bap;
     private volatile boolean running;
     private boolean rgActive = false;
@@ -542,6 +552,8 @@ public class RouteGuidance implements CarplayBus.Listener {
                     wantActive = false;
                 }
             }
+            /* In opt-in CarPlay mode opening a map alone must never cancel an Audi route. */
+            if (requireRouteEvidence && !routeLooksActive) wantActive = false;
             if (state.sourceSupportsRg == 0) wantActive = false;
 
             /* route_state=0 (NO_ROUTE_SET) is authoritative -- no route means

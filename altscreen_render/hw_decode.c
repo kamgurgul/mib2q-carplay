@@ -22,6 +22,7 @@
  * Copyright (c) 2026
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include "../common/render_log.h"
 #include "hw_decode.h"
 #include "nal.h"
 
@@ -142,8 +143,8 @@ static OMX_ERRORTYPE on_event(OMX_HANDLETYPE h, void *app, OMX_U32 ev, OMX_U32 d
             def.format.video.nStride == outdef.format.video.nStride &&
             def.format.video.nSliceHeight == outdef.format.video.nSliceHeight &&
             def.format.video.eColorFormat == outdef.format.video.eColorFormat) {
-            fprintf(stderr, "hw_decode: port settings changed, layout unchanged (%ux%u) - continuing\n",
-                    def.format.video.nFrameWidth, def.format.video.nFrameHeight);
+            render_debug("hw_decode: port settings changed, layout unchanged (%ux%u) - continuing\n",
+                         def.format.video.nFrameWidth, def.format.video.nFrameHeight);
             return 0;
         }
         fprintf(stderr,
@@ -179,7 +180,7 @@ static void draw_grid(altr_hwdec_t *d, screen_buffer_t dst) {
     static fill_fn fill;
     static int looked_up;
     altr_rect_t r[ALTR_GRID_MAX_RECTS];
-    int i, n = altr_grid_rects(d->view.view_w, d->view.view_h, r, ALTR_GRID_MAX_RECTS);
+    int i, n = altr_grid_rects(altr_view_out_w(&d->view), altr_view_out_h(&d->view), r, ALTR_GRID_MAX_RECTS);
     if (!looked_up) {
         looked_up = 1;
         fill = (fill_fn)dlsym(RTLD_DEFAULT, "screen_"
@@ -237,9 +238,13 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
          * buffer is no longer read when it is handed back below. Only this callback
          * thread touches the screen while the decoder runs. */
         /* The source rectangle is the view's crop of the coded picture (the whole
-         * picture for CarPlay); the blit is 1:1, never scaled. */
+         * picture for CarPlay). The destination is the whole window: 1:1 for CarPlay
+         * and the 1080p Android Auto stream, enlarged by the blitter for the 720p one
+         * (a blitter that refuses to scale fails here -> software path, which scales
+         * in GL). */
         screen_buffer_t dst[4] = {NULL, NULL, NULL, NULL};
-        int rect[4] = {0, 0, d->view.view_w, d->view.view_h};
+        int out_w = altr_view_out_w(&d->view), out_h = altr_view_out_h(&d->view);
+        int rect[4] = {0, 0, out_w, out_h};
         int attr[] = {SCREEN_BLIT_SOURCE_X,
                       d->view.crop_x,
                       SCREEN_BLIT_SOURCE_Y,
@@ -253,9 +258,9 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
                       SCREEN_BLIT_DESTINATION_Y,
                       0,
                       SCREEN_BLIT_DESTINATION_WIDTH,
-                      d->view.view_w,
+                      out_w,
                       SCREEN_BLIT_DESTINATION_HEIGHT,
-                      d->view.view_h,
+                      out_h,
                       SCREEN_BLIT_END};
         if (screen_get_window_property_pv(d->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)dst) != 0 || !dst[0]) {
             fprintf(stderr, "hw_decode: no render buffer on window 99 errno=%d -> software fallback\n", errno);
@@ -388,7 +393,7 @@ static void enable_decode_order(altr_hwdec_t *d) {
         s[4] = 1;
         e = d->c->SetParameter(d->h, idx, s);
     }
-    fprintf(stderr, "hw_decode: decode-order output %s (0x%x)\n", e == 0 ? "on" : "unchanged", e);
+    render_debug("hw_decode: decode-order output %s (0x%x)\n", e == 0 ? "on" : "unchanged", e);
 }
 
 /* The screen buffers must hold exactly what the decoder writes. */
@@ -413,11 +418,10 @@ static int map_screen_buffers(altr_hwdec_t *d) {
         planar[0] = planar[1] = planar[2] = 0;
         screen_get_buffer_property_iv(d->sbuf[i], SCREEN_PROPERTY_PLANAR_OFFSETS, planar);
         if (i == 0)
-            fprintf(stderr,
-                    "hw_decode: screen buffer stride=%d planar=%d/%d/%d (decoder stride=%d "
-                    "slice=%u uv@%ld size=%u)\n",
-                    stride, planar[0], planar[1], planar[2], (int)d->outdef.format.video.nStride,
-                    d->outdef.format.video.nSliceHeight, uv_expected, d->outdef.nBufferSize);
+            render_debug("hw_decode: screen buffer stride=%d planar=%d/%d/%d (decoder stride=%d "
+                         "slice=%u uv@%ld size=%u)\n",
+                         stride, planar[0], planar[1], planar[2], (int)d->outdef.format.video.nStride,
+                         d->outdef.format.video.nSliceHeight, uv_expected, d->outdef.nBufferSize);
         if (stride < (int)d->outdef.format.video.nStride || (planar[1] != 0 && planar[1] != uv_expected)) {
             fprintf(stderr, "hw_decode: screen buffer layout does not match the decoder "
                             "-> software fallback\n");
@@ -643,9 +647,9 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck) {
         d->nin = d->nout = 0;
         goto fail;
     }
-    fprintf(stderr, "hw_decode: decoder %dx%d out color=0x%x stride=%d slice=%u %dx%u bytes, in %dx%u bytes\n", width,
-            height, d->outdef.format.video.eColorFormat, (int)d->outdef.format.video.nStride,
-            d->outdef.format.video.nSliceHeight, d->nout, d->outdef.nBufferSize, d->nin, d->indef.nBufferSize);
+    render_debug("hw_decode: decoder %dx%d out color=0x%x stride=%d slice=%u %dx%u bytes, in %dx%u bytes\n", width,
+                 height, d->outdef.format.video.eColorFormat, (int)d->outdef.format.video.nStride,
+                 d->outdef.format.video.nSliceHeight, d->nout, d->outdef.nBufferSize, d->nin, d->indef.nBufferSize);
     enable_decode_order(d);
 
     {
@@ -664,10 +668,9 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck) {
                     d->nout, errno);
             goto fail;
         }
-        fprintf(stderr,
-                "hw_decode: decode window fmt=0x%x usage=0x%x nbuf=%d (hidden), "
-                "display window 99 RGBA via screen_blit\n",
-                fmt, usage, d->nout);
+        render_debug("hw_decode: decode window fmt=0x%x usage=0x%x nbuf=%d (hidden), "
+                     "display window 99 RGBA via screen_blit\n",
+                     fmt, usage, d->nout);
     }
     if (map_screen_buffers(d) != 0) goto fail;
 
@@ -708,9 +711,9 @@ static int hw_session_open(altr_hwdec_t *d, int *stuck) {
 
     fprintf(stderr,
             "hw_decode: running (decode %dx%d into hidden 0x%x buffers, blit %dx%d at %d,%d "
-            "to displayable %d)\n",
+            "to displayable %d as %dx%d)\n",
             width, height, omx_screen_format_for(d->outdef.format.video.eColorFormat), d->view.view_w, d->view.view_h,
-            d->view.crop_x, d->view.crop_y, d->disp_id);
+            d->view.crop_x, d->view.crop_y, d->disp_id, altr_view_out_w(&d->view), altr_view_out_h(&d->view));
     return 0;
 
 fail:
@@ -772,8 +775,8 @@ altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int
      */
     memset(&cfg, 0, sizeof(cfg));
     cfg.id = displayable_id;
-    cfg.width = view->view_w;       /* window 99 = the shown rectangle */
-    cfg.height = view->view_h;
+    cfg.width = altr_view_out_w(view);    /* window 99 = the cockpit terminal */
+    cfg.height = altr_view_out_h(view);
     cfg.format = 8;                 /* SCREEN_FORMAT_RGBA8888, like the GL path */
     cfg.usage = 0x0E;               /* NATIVE | WRITE | READ: blit destination */
     cfg.nbuffers = 2;
@@ -799,8 +802,8 @@ altr_hwdec_t *altr_hwdec_create(const altr_view_t *view, int displayable_id, int
 int altr_hwdec_suspend(altr_hwdec_t *d) {
     if (!d) return 0;
     if (hw_session_close(d) != 0) return -1;
-    fprintf(stderr, "hw_decode: suspended after %llu pictures (last picture kept)\n",
-            (unsigned long long)altr_hwdec_frames(d));
+    render_debug("hw_decode: suspended after %llu pictures (last picture kept)\n",
+                 (unsigned long long)altr_hwdec_frames(d));
     return 0;
 }
 

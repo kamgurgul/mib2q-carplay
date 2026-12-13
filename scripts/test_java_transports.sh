@@ -25,6 +25,37 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
     HuTimePresentationTest
 
+# Wireless CarPlay cold start: the HMI-ready marker for the daemon's gate, and the BT beacon
+# switch held while stock Bluetooth reconnects a phone.
+"$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/HmiReadyMarkerTest.java" \
+    "$PROJECT_DIR/tests/BtBeaconReconnectDeferTest.java" \
+    "$PROJECT_DIR/tests/AaBtProbePolicyTest.java" \
+    "$PROJECT_DIR/tests/SmartphoneDeviceListLoggerTest.java" \
+    "$PROJECT_DIR/tests/HotspotDataPromptTest.java" \
+    "$PROJECT_DIR/tests/DeviceListRestoreFilterTest.java"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.connectivity.HmiReadyMarkerTest "$TEST_DIR/hmi-ready"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    de.audi.app.data.core.online.HotspotDataPromptTest
+# Stale wireless Android Auto / CarLife entries dropped from the MMI's saved phone list.
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    de.audi.app.terminalmode.device.DeviceListRestoreFilterTest "$TEST_DIR/phone-list"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.connectivity.BtBeaconReconnectDeferTest "$TEST_DIR/bt-beacon"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.connectivity.AaBtProbePolicyTest "$TEST_DIR/aa-probe"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.connectivity.SmartphoneDeviceListLoggerTest
+
+# Save 034: wired USB Android Auto hands over cleanly over active/activating Wireless CarPlay.
+"$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/UsbAndroidAutoHandoverTest.java" "$PROJECT_DIR/tests/SmartphoneDeleteTest.java"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.core.SmartphoneDeleteTest "$TEST_DIR/delete-policy"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
+    com.luka.carplay.core.UsbAndroidAutoHandoverTest "$TEST_DIR/usb-aa-handover"
+
 # Vehicle data -> CMD_VEHICLE wire layout (hook/vehicle reads the same 14 bytes).
 "$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
     -d "$TEST_DIR" "$PROJECT_DIR/tests/VehicleDataEncodingTest.java"

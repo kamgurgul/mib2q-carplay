@@ -530,7 +530,7 @@ impl BssGate {
             } else {
                 if !self.logged_wait {
                     self.logged_wait = true;
-                    eprintln!(
+                    verbose_log!(
                         "[wireless-bt] deferring cold-boot reconnect until {}",
                         if standby { "MMI leaves power standby" } else { "uap0 BSS is started" }
                     );
@@ -786,39 +786,86 @@ const HMI_WAIT_FALLBACK_MS: u64 = 35_000;
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 const UPLINK_WAIT_FALLBACK_MS: u64 = 75_000;
 
-/// Cold-boot gate for QNX HMI readiness. Wait for `/tmp/startupFinishedFlag`
-/// (not `/tmp/carplay_settings`, which is written at t~11s whenever LastMode is
-/// TerminalMode, ~26s before HMI finishes booting and DSICarplay::startService
-/// is ready). Fails open after 35s from stream start (~t=46s) or immediately on
-/// an explicit manual HMI tap.
+/// After the HMI-ready marker, a Bluetooth wake for a known CarPlay phone must be
+/// this old before the early cold-boot connect: the phone has then settled on
+/// stock Bluetooth and the daemon dials over its existing ACL.
+#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
+const HMI_BT_SETTLE_MS: u64 = 3_000;
+
+/// Cold-boot gate for QNX HMI readiness. Opens early when BOTH the HMI's CarPlay
+/// DSI controller is up (`/tmp/carplay_hmi_ready`, written by the jar's
+/// `CarplayDSILifecycleController.init()` once its DSICarplay listener is
+/// registered) AND a known CarPlay phone has connected on stock Bluetooth
+/// (`/tmp/carplay_bt_wake` from the jar's CarPlayBtProfileGuard, first seen by
+/// this gate at least `HMI_BT_SETTLE_MS` ago). The first car test opened on the
+/// marker alone at 13 s: the daemon created the ACL while stock Bluetooth was
+/// starting its own reconnect, and the stock Bluetooth app crashed. Otherwise as
+/// before: `/tmp/startupFinishedFlag` (not `/tmp/carplay_settings`, which is
+/// written at t~11s whenever LastMode is TerminalMode, ~26s before HMI finishes
+/// booting and DSICarplay::startService is ready; some units write the flag only
+/// ~60 s after boot), a 35s fallback from stream start (~t=46s), or an explicit
+/// manual HMI tap.
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 struct HmiStartupGate {
+    hmi_ready_path: std::path::PathBuf,
+    bt_wake_path: std::path::PathBuf,
     flag_path: std::path::PathBuf,
     started_ms: u64,
+    /// When this gate first saw the Bluetooth wake file (its own clock, not the
+    /// file's timestamp: a file left by an earlier bridge session of this boot
+    /// still means the phone came up on Bluetooth).
+    bt_wake_seen_ms: Option<u64>,
     ready: bool,
     logged_wait: bool,
+    logged_hmi_ready: bool,
 }
 
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 impl HmiStartupGate {
-    fn new(flag_path: std::path::PathBuf, started_ms: u64) -> Self {
+    fn new(
+        hmi_ready_path: std::path::PathBuf,
+        bt_wake_path: std::path::PathBuf,
+        flag_path: std::path::PathBuf,
+        started_ms: u64,
+    ) -> Self {
         Self {
+            hmi_ready_path,
+            bt_wake_path,
             flag_path,
             started_ms,
+            bt_wake_seen_ms: None,
             ready: false,
             logged_wait: false,
+            logged_hmi_ready: false,
         }
     }
 
     fn mark_ready(&mut self, reason: &str) {
         if !self.ready {
             self.ready = true;
-            eprintln!("[wireless-bt] HMI ready ({reason}); cold-boot connect enabled");
+            verbose_log!("[wireless-bt] HMI ready ({reason}); cold-boot connect enabled");
         }
     }
 
     fn is_waiting(&mut self, now_ms: u64) -> bool {
         if self.ready {
+            return false;
+        }
+        if self.bt_wake_seen_ms.is_none() && self.bt_wake_path.exists() {
+            self.bt_wake_seen_ms = Some(now_ms);
+        }
+        /* /tmp is a RAM disk: a reboot never starts with a marker or a wake left over;
+         * the jar removes the marker on deinit (see HmiReadyMarker for an HMI crash). */
+        let hmi_ready = self.hmi_ready_path.exists();
+        if hmi_ready
+            && self
+                .bt_wake_seen_ms
+                .is_some_and(|seen| now_ms.saturating_sub(seen) >= HMI_BT_SETTLE_MS)
+        {
+            self.ready = true;
+            verbose_log!(
+                "[wireless-bt] HMI ready and phone settled on Bluetooth; cold-boot connect enabled"
+            );
             return false;
         }
         if self.flag_path.exists() {
@@ -828,12 +875,18 @@ impl HmiStartupGate {
         }
         if now_ms >= self.started_ms.saturating_add(HMI_WAIT_FALLBACK_MS) {
             self.ready = true;
-            eprintln!("[wireless-bt] HMI wait fallback elapsed (35s); proceeding with reconnect");
+            verbose_log!("[wireless-bt] HMI wait fallback elapsed (35s); proceeding with reconnect");
             return false;
         }
         if !self.logged_wait {
             self.logged_wait = true;
-            eprintln!("[wireless-bt] deferring cold-boot connect until HMI startupFinishedFlag");
+            verbose_log!(
+                "[wireless-bt] deferring cold-boot connect until HMI CarPlay controller and phone on Bluetooth, or startupFinishedFlag"
+            );
+        }
+        if hmi_ready && !self.logged_hmi_ready {
+            self.logged_hmi_ready = true;
+            verbose_log!("[wireless-bt] HMI ready; waiting for the phone's stock Bluetooth connect");
         }
         true
     }
@@ -880,7 +933,7 @@ impl UplinkStartupGate {
     fn mark_ready(&mut self, reason: &str) {
         if !self.ready {
             self.ready = true;
-            eprintln!("[wireless-bt] car uplink wait bypassed ({reason})");
+            verbose_log!("[wireless-bt] car uplink wait bypassed ({reason})");
         }
     }
 
@@ -911,7 +964,7 @@ impl UplinkStartupGate {
         );
         if uplink_ready && ie_applied {
             self.ready = true;
-            eprintln!("[wireless-bt] car uplink + 0x8032 ready; cold-boot connect enabled");
+            verbose_log!("[wireless-bt] car uplink + 0x8032 ready; cold-boot connect enabled");
             return false;
         }
         if now_ms >= self.started_ms.saturating_add(self.fallback_ms) {
@@ -924,7 +977,7 @@ impl UplinkStartupGate {
         }
         if !self.logged_wait {
             self.logged_wait = true;
-            eprintln!(
+            verbose_log!(
                 "[wireless-bt] deferring cold-boot connect until car uplink (eSIM/DHCP router) is ready"
             );
         }
@@ -961,8 +1014,7 @@ fn step_control<
         if let Some(peer) = current_peer.as_ref() {
             if bt_runtime.add_fallback(&peer.key) {
                 eprintln!(
-                    "[wireless-bt] iOS declined Wireless CarPlay (0x4300 available=false); unblocked BT fallback for {}",
-                    peer.key
+                    "[wireless-bt] iOS declined Wireless CarPlay (0x4300 available=false); unblocked BT fallback"
                 );
             }
         }
@@ -1288,12 +1340,12 @@ fn prepare_manual_connect_bt(
 ) -> Option<BridgeFrame> {
     if let Some(key) = preferred_key {
         if bt_runtime.clear_fallback(key) {
-            eprintln!(
+            verbose_log!(
                 "[wireless-bt] manual connect #{seq}: cleared bt_fallback for tapped peer {key}"
             );
         }
     } else if bt_runtime.clear_all_fallback() {
-        eprintln!("[wireless-bt] manual connect #{seq}: cleared bt_fallback for manual tap");
+        verbose_log!("[wireless-bt] manual connect #{seq}: cleared bt_fallback for manual tap");
     }
     if rfcomm_generation.is_some() {
         return None;
@@ -1354,7 +1406,7 @@ fn apply_manual_connect_detail(
     now_ms: u64,
 ) -> (RecoveryAction, bool) {
     if lost_link.owns_receiver() {
-        eprintln!(
+        verbose_log!(
             "[wireless-recovery] manual connect #{seq}: synthetic receiver already owns session; ignoring"
         );
         return (RecoveryAction::Nothing, false);
@@ -1363,22 +1415,22 @@ fn apply_manual_connect_detail(
     if let Some(generation) = rfcomm {
         if rfcomm_matches_target {
             if let Some(reply) = recovery.manual_connect(generation, available) {
-                eprintln!(
+                verbose_log!(
                     "[wireless-recovery] manual connect #{seq}: re-admitting RFCOMM generation {generation}"
                 );
                 return (RecoveryAction::RfcommStart(generation, reply), false);
             }
             if recovery.is_session_active() {
-                eprintln!(
+                verbose_log!(
                     "[wireless-recovery] manual connect #{seq}: RFCOMM generation {generation} already active"
                 );
                 return (RecoveryAction::Nothing, false);
             }
-            eprintln!(
+            verbose_log!(
                 "[wireless-recovery] manual connect #{seq}: RFCOMM generation {generation} has no CarPlay session; falling back to DNS-SD probe"
             );
         } else {
-            eprintln!(
+            verbose_log!(
                 "[wireless-recovery] manual connect #{seq}: tapped peer {:?} differs from RFCOMM peer {:?}; probing tapped peer via DNS-SD",
                 preferred_key, rfcomm_peer_key
             );
@@ -1389,17 +1441,17 @@ fn apply_manual_connect_detail(
         let primary = peers[0].key.clone();
         let count = peers.len();
         if lost_link.arm_manual_connect_peers(peers, now_ms) {
-            eprintln!(
+            verbose_log!(
                 "[wireless-recovery] manual connect #{seq}: armed immediate DNS-SD probe ({count} peer(s), primary {primary})"
             );
             return (RecoveryAction::Nothing, true);
         } else {
-            eprintln!(
+            verbose_log!(
                 "[wireless-recovery] manual connect #{seq}: SI admission already in flight"
             );
         }
     } else {
-        eprintln!(
+        verbose_log!(
             "[wireless-recovery] manual connect #{seq}: no eligible peer (wireless disabled or no known phone)"
         );
     }
@@ -1551,8 +1603,112 @@ fn rfcomm_disconnect_due(sent: Option<(u32, u64)>, generation: u32, now_ms: u64)
     }
 }
 
+/// After an idle iAP2 link is yielded to Android Auto, automatic CarPlay
+/// re-dials and re-arms stay quiet this long so they cannot race the AA
+/// Bluetooth handshake for the graft's single RFCOMM slot.
+const AA_YIELD_HOLDOFF_MS: u64 = 60_000;
+
+/// A fallback iAP2 link that has not parked is yieldable only once it has been
+/// up this long without a session: authentication, 0x4300 and the offer take
+/// about 1 s, so a link still coming up keeps the slot.
+const AA_YIELD_MIN_LINK_AGE_MS: u64 = 15_000;
+
+/// An idle, fallback-released iAP2 RFCOMM link the daemon disconnected so a
+/// pending Android Auto probe can get the graft's single RFCOMM slot.
+#[derive(Default)]
+struct AaYield {
+    /// Yielded generation, until the graft reports it gone.
+    generation: Option<u32>,
+    /// No automatic CarPlay re-dial or re-arm before this time.
+    hold_until: Option<u64>,
+    /// A wake signal held back by the hold-off, applied once it ends.
+    deferred_wake: bool,
+}
+
+impl AaYield {
+    fn is_yielding(&self, generation: Option<u32>) -> bool {
+        generation.is_some() && self.generation == generation
+    }
+
+    /// RFCOMM `generation` went away. True when it was yielded and still idle,
+    /// which starts the hold-off; a session started on it meanwhile (manual
+    /// tap, wired release) makes it an ordinary loss.
+    fn link_gone(&mut self, generation: Option<u32>, owned: bool, now: u64) -> bool {
+        if !self.is_yielding(generation) {
+            return false;
+        }
+        self.generation = None;
+        if owned {
+            return false;
+        }
+        self.hold_until = Some(now.saturating_add(AA_YIELD_HOLDOFF_MS));
+        true
+    }
+
+    fn holds(&self, now: u64) -> bool {
+        self.hold_until.is_some_and(|until| now < until)
+    }
+
+    /// Manual HMI tap: the user's choice overrides the yield. True if anything was pending.
+    fn clear(&mut self, now: u64) -> bool {
+        let active = self.generation.is_some() || self.holds(now) || self.deferred_wake;
+        *self = Self::default();
+        active
+    }
+}
+
+/// Runtime files the link loop publishes or watches; tests inject temp paths.
+struct LoopFiles {
+    bt_runtime: recovery::BtRuntimeState,
+    uap_watcher: uap_watch::UapWatcher,
+    aa_probe: aa_wireless::AaProbeWatch,
+}
+
+impl LoopFiles {
+    fn from_env() -> Self {
+        Self {
+            bt_runtime: recovery::BtRuntimeState::from_env(),
+            uap_watcher: uap_watch::UapWatcher::from_env(),
+            aa_probe: aa_wireless::AaProbeWatch::default(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn serve_stream_inner<
+    S: Read + Write,
+    A: control::AuthProvider,
+    #[cfg(any(test, target_os = "nto"))] O: carplay_control::ConnectorOps,
+>(
+    stream: &mut S,
+    time_ms: impl Fn() -> u64,
+    config: &control::Config,
+    auth_factory: impl FnMut() -> A,
+    receiver: &receiver_control::ReceiverWorker,
+    tunnel_listener: Option<&std::net::TcpListener>,
+    tunnel: &mut iap_tunnel::TunnelServer<A>,
+    bss_ready: Option<&std::sync::atomic::AtomicBool>,
+    policy_path: std::path::PathBuf,
+    #[cfg(any(test, target_os = "nto"))] connector: carplay_control::ConnectorSlot<O>,
+) -> io::Result<()> {
+    serve_stream_files(
+        stream,
+        time_ms,
+        config,
+        auth_factory,
+        receiver,
+        tunnel_listener,
+        tunnel,
+        bss_ready,
+        policy_path,
+        LoopFiles::from_env(),
+        #[cfg(any(test, target_os = "nto"))]
+        connector,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn serve_stream_files<
     S: Read + Write,
     A: control::AuthProvider,
     #[cfg(any(test, target_os = "nto"))] O: carplay_control::ConnectorOps,
@@ -1566,6 +1722,7 @@ fn serve_stream_inner<
     tunnel: &mut iap_tunnel::TunnelServer<A>,
     bss_ready: Option<&std::sync::atomic::AtomicBool>,
     policy_path: std::path::PathBuf,
+    files: LoopFiles,
     #[cfg(any(test, target_os = "nto"))] mut connector: carplay_control::ConnectorSlot<O>,
 ) -> io::Result<()> {
     let mut decoder = FrameDecoder::default();
@@ -1577,13 +1734,18 @@ fn serve_stream_inner<
     let mut pending_starts = VecDeque::new();
     let mut recovery = recovery::Recovery::default();
     let mut lost_link = recovery::LostLinkRecovery::default();
-    let mut bt_runtime = recovery::BtRuntimeState::from_env();
-    let mut uap_watcher = uap_watch::UapWatcher::from_env();
+    let LoopFiles {
+        mut bt_runtime,
+        mut uap_watcher,
+        mut aa_probe,
+    } = files;
     let mut bt_wake = uap_watch::BtWakeWatcher::new("/tmp/carplay_bt_wake".into());
     let mut bt_probe = uap_watch::BtWakeWatcher::new("/tmp/carplay_bt_probe".into());
     let mut bt_reconnect = bt_reconnect::BtReconnect::default();
     #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
     let mut hmi_gate = HmiStartupGate::new(
+        std::path::PathBuf::from("/tmp/carplay_hmi_ready"),
+        std::path::PathBuf::from("/tmp/carplay_bt_wake"),
         std::path::PathBuf::from("/tmp/startupFinishedFlag"),
         time_ms(),
     );
@@ -1600,6 +1762,9 @@ fn serve_stream_inner<
     let mut cached_rfcomm_id = CachedRfcommId::default();
     let mut pending_connects = PendingConnectSlots::default();
     let mut rfcomm_disconnect_sent: Option<(u32, u64)> = None;
+    let mut aa_disconnect_sent = None;
+    let mut aa_yield = AaYield::default();
+    let mut rfcomm_up_since = 0u64;
     let cold_peers = recovery::read_eligible_peers(&policy_path);
     if !cold_peers.is_empty() {
         lost_link.arm_cold_start_peers(cold_peers, time_ms());
@@ -1612,7 +1777,6 @@ fn serve_stream_inner<
     while receiver.try_wake() {}
     receiver.begin_stream_session()?;
     let mut aa_bt = aa_wireless::AaBtSession::new(aa_wireless::shared_last_peer());
-    let mut aa_probe = aa_wireless::AaProbeWatch::default();
     let mut buf = [0u8; 4096];
     loop {
         match stream.read(&mut buf) {
@@ -1624,7 +1788,7 @@ fn serve_stream_inner<
             Ok(n) => {
                 for (service, frame) in decoder.feed_with_service(&buf[..n])? {
                     if service == SERVICE_AA {
-                        aa_bt.handle_frame(frame, config);
+                        aa_bt.handle_frame(frame, config, time_ms());
                         while let Some(out) = aa_bt.next_outbound() {
                             stream.write_all(&aa_wireless::encode_aa_frame(&out)?)?;
                         }
@@ -1657,12 +1821,12 @@ fn serve_stream_inner<
                     };
                     #[cfg(target_os = "nto")]
                     match frame.kind {
-                        TYPE_CONNECTED => eprintln!(
+                        TYPE_CONNECTED => verbose_log!(
                             "[bridge] RFCOMM connected gen={} peer={:?}",
                             frame.generation,
                             peer.as_ref().map(|p| p.key.as_str())
                         ),
-                        TYPE_DISCONNECTED => eprintln!(
+                        TYPE_DISCONNECTED => verbose_log!(
                             "[bridge] RFCOMM disconnected gen={}",
                             frame.generation
                         ),
@@ -1680,11 +1844,14 @@ fn serve_stream_inner<
                         let preserve_synthetic_probe =
                             (lost_link.is_busy() || lost_link.has_manual_priority())
                                 && !old_rfcomm_owned;
+                        let yielded_to_aa =
+                            aa_yield.link_gone(old_generation, old_rfcomm_owned, time_ms());
                         cached_rfcomm_id.clear();
                         pending_connects.clear_rfcomm();
                         rfcomm_disconnect_sent = None;
                         recovery.reset(link.generation());
                         if link.generation().is_some() {
+                            rfcomm_up_since = time_ms();
                             if !preserve_synthetic_receiver && !preserve_synthetic_probe {
                                 lost_link.cancel_probe();
                             }
@@ -1693,7 +1860,14 @@ fn serve_stream_inner<
                             let lost_peer = current_peer.as_ref().and_then(
                                 |p: &receiver_control::PeerIdentity| bt_reconnect::sdk_address(&p.key),
                             );
-                            if !preserve_synthetic_receiver
+                            if yielded_to_aa {
+                                // Deliberate: re-dialing the iPhone would take the slot back.
+                                eprintln!(
+                                    "[aa-bt] yielded RFCOMM gen={} closed; holding CarPlay auto-reconnect for {}s",
+                                    old_generation.unwrap_or(0),
+                                    AA_YIELD_HOLDOFF_MS / 1000
+                                );
+                            } else if !preserve_synthetic_receiver
                                 && !tunnel.is_authenticated()
                                 && !receiver.is_media_active()
                                 && let Some(cancel) =
@@ -1785,9 +1959,10 @@ fn serve_stream_inner<
             }
         }
         while let Some(key) = receiver.try_forgotten_peer() {
-            eprintln!("[wireless] forgetting peer deleted from MMI: {key}");
+            verbose_log!("[wireless] forgetting peer deleted from MMI: {key}");
             recovery::remove_peer_name(&policy_path, &key);
             lost_link.forget_peer(&key);
+            aa_bt.forget_peer(&key, &mut aa_probe);
             if let Some(cancel) = bt_reconnect.forget_peer(&key, now_ms) {
                 stream.write_all(&cancel.encode()?)?;
             }
@@ -1796,6 +1971,15 @@ fn serve_stream_inner<
         let waiting_for_bss_now = BssGate::is_waiting(bss_ready, receiver.is_standby());
         let mut got_wake = false;
         while receiver.try_wake() {
+            got_wake = true;
+        }
+        if aa_yield.holds(now_ms) {
+            if got_wake && !aa_yield.deferred_wake {
+                eprintln!("[aa-bt] wake signal during Android Auto hold-off; deferring CarPlay reconnect");
+            }
+            aa_yield.deferred_wake |= got_wake;
+            got_wake = false;
+        } else if std::mem::take(&mut aa_yield.deferred_wake) {
             got_wake = true;
         }
         if got_wake {
@@ -2106,8 +2290,7 @@ fn serve_stream_inner<
                     if let Some(peer) = current_peer.as_ref() {
                         if bt_runtime.add_fallback(&peer.key) {
                             eprintln!(
-                                "[wireless-bt] connect attempts exhausted after {phase:?} while RFCOMM alive; unblocked BT fallback for {}",
-                                peer.key
+                                "[wireless-bt] connect attempts exhausted after {phase:?} while RFCOMM alive; unblocked BT fallback"
                             );
                         }
                     }
@@ -2132,6 +2315,13 @@ fn serve_stream_inner<
                 && !lost_link.has_manual_priority()
                 && !lost_link.owns_receiver()
             {
+                if aa_yield.holds(now_ms) {
+                    // The receiver reset after the yielded link reports Ended.
+                    eprintln!(
+                        "[aa-bt] {phase:?} during Android Auto hold-off; not re-arming CarPlay recovery"
+                    );
+                    continue;
+                }
                 let (reset_conn, arm_bt) = handle_phase_without_rfcomm_detail(
                     phase,
                     wired_now,
@@ -2169,17 +2359,105 @@ fn serve_stream_inner<
                 connector.reset_if_generation(stale_gen);
             }
         }
+        /* The graft has one RFCOMM slot: while any iAP2 link holds it, the Android
+         * phone's own AA opens are rejected and the outbound AA dial is dropped. An
+         * idle link gives way to a pending Android Auto probe when SI denied it, or
+         * when its iPhone already fell back to Bluetooth and the link has parked or
+         * sat 15 s without any offer (iOS declined wireless CarPlay). A link starting
+         * or running a session, still coming up, or whose peer is still on its CarPlay
+         * attempts never does. */
+        if let Some(rfcomm_gen) = link.generation()
+            && bt_reconnect.is_supported()
+            && !waiting_for_hmi
+            && !waiting_for_bss
+            && (recovery.is_denied()
+                || (current_peer.as_ref().is_some_and(|p| bt_runtime.is_fallback(&p.key))
+                        && (recovery.is_parked(rfcomm_gen)
+                        || (recovery.is_dormant(rfcomm_gen)
+                            && now_ms.saturating_sub(rfcomm_up_since) >= AA_YIELD_MIN_LINK_AGE_MS))))
+            && !recovery.is_session_active()
+            && pending_starts.is_empty()
+            && tunnel.generation().is_none()
+            && !media_active
+            && !wired_active
+            && !lost_link.owns_receiver()
+            && !lost_link.is_busy()
+            && aa_bt.generation().is_none()
+            && !aa_wireless::is_aa_session_active()
+            && rfcomm_disconnect_due(rfcomm_disconnect_sent, rfcomm_gen, now_ms)
+            && aa_probe.pending()
+        {
+            eprintln!(
+                "[aa-bt] yielding idle iAP2 RFCOMM gen={rfcomm_gen} peer={} to pending Android Auto probe",
+                current_peer.as_ref().map_or("unknown", |p| p.key.as_str())
+            );
+            recovery.probe_cancelled();
+            #[cfg(any(test, target_os = "nto"))]
+            connector.reset();
+            let frame = BridgeFrame {
+                kind: TYPE_DISCONNECTED,
+                generation: rfcomm_gen,
+                data: Vec::new(),
+            };
+            stream.write_all(&frame.encode()?)?;
+            rfcomm_disconnect_sent = Some((rfcomm_gen, now_ms));
+            aa_yield.generation = Some(rfcomm_gen);
+        }
+        // No same-peer re-offer or probe on a link that is being yielded.
+        let rfcomm_yielding = aa_yield.is_yielding(link.generation());
         // 3x25s Stage::AwaitingMedia connect retry watchdog on live RFCOMM
         // (suppressed while wired USB CarPlay, stopped uap0 BSS, or synthetic
         // session owns SI).
         if let Some(gen_id) = link.generation() {
-            /* Continuously advance uap0 baseline while RFCOMM is open so accumulated
-             * CarPlay Wi-Fi packets never trigger a false uap0 probe on BT drop. */
-            uap_watcher.refresh_baseline(now_ms);
+            let parked = recovery.is_parked(gen_id)
+                && !rfcomm_yielding
+                && pending_starts.is_empty()
+                && tunnel.generation().is_none()
+                && !media_active
+                && !wired_active
+                && !waiting_for_bss
+                && !waiting_for_hmi
+                && !lost_link.owns_receiver()
+                && !lost_link.is_busy()
+                && !lost_link.blocks_rfcomm_peer(current_peer.as_ref().map(|p| p.key.as_str()))
+                && aa_bt.generation().is_none()
+                && !aa_wireless::is_aa_session_active();
+            if parked && recovery.take_presence_exhausted(gen_id) {
+                eprintln!(
+                    "[wireless-recovery] generation {gen_id}: uap0 presence re-offers exhausted; waiting for tap or Bluetooth reconnect"
+                );
+            }
+            if !parked {
+                /* Continuously advance uap0 baseline while RFCOMM is open so accumulated
+                 * CarPlay Wi-Fi packets never trigger a false uap0 probe on BT drop. */
+                uap_watcher.refresh_baseline(now_ms);
+            } else if uap_watcher.poll(now_ms)
+                && let Some(reply) = recovery.presence_retry(gen_id, now_ms, available)
+            {
+                /* A parked iPhone back on uap0 publishes _carplay-ctrl._tcp only after
+                 * a fresh 0x4301, so the same-peer DNS-SD probe alone never finds it. */
+                eprintln!(
+                    "[wireless-recovery] uap0 client activity with parked RFCOMM generation {gen_id}; re-offering CarPlay"
+                );
+                recovery.probe_cancelled();
+                lost_link.cancel_probe();
+                #[cfg(any(test, target_os = "nto"))]
+                connector.reset();
+                run_recovery_action(
+                    RecoveryAction::RfcommStart(gen_id, reply),
+                    current_peer.as_ref(),
+                    receiver,
+                    &mut pending_starts,
+                    &mut lost_link,
+                    &mut cached_rfcomm_id,
+                    &mut pending_connects,
+                )?;
+            }
             if !wired_active
                 && !waiting_for_bss
                 && !waiting_for_hmi
                 && !media_active
+                && !rfcomm_yielding
                 && tunnel.generation().is_none()
                 && !lost_link.owns_receiver()
                 && !lost_link.is_busy()
@@ -2208,6 +2486,7 @@ fn serve_stream_inner<
             if !wired_active && !waiting_for_bss && !lost_link.owns_receiver() {
                 if !waiting_for_hmi
                     && !media_active
+                    && !rfcomm_yielding
                     && tunnel.generation().is_none()
                     && !lost_link.is_busy()
                     && !lost_link.blocks_rfcomm_peer(current_peer.as_ref().map(|p| p.key.as_str()))
@@ -2272,8 +2551,7 @@ fn serve_stream_inner<
                         if let Some(peer) = current_peer.as_ref() {
                             if bt_runtime.add_fallback(&peer.key) {
                                 eprintln!(
-                                    "[wireless-bt] connect retries exhausted while RFCOMM alive; unblocked BT fallback for {}",
-                                    peer.key
+                                    "[wireless-bt] connect retries exhausted while RFCOMM alive; unblocked BT fallback"
                                 );
                             }
                         }
@@ -2287,11 +2565,16 @@ fn serve_stream_inner<
             uap_watcher.refresh_baseline(now_ms);
             #[cfg(any(test, target_os = "nto"))]
             connector.reset();
-        } else if media_active {
-            /* Receiver is Waiting, Connecting, Streaming, or Draining: suppress
-             * uap0 polling (`!media_active` below already gates DNS-SD probes)
-             * without wiping `lost_link.armed` during failed-Start draining and
-             * without resetting an active TaskMode::Connect. */
+        } else if media_active || aa_wireless::is_aa_session_active() {
+            /* Receiver is Waiting, Connecting, Streaming, or Draining, or Wireless
+             * Android Auto is streaming on uap0: suppress uap0 polling (`!media_active`
+             * and `!is_aa_session_active()` below also gate DNS-SD probes) without
+             * wiping `lost_link.armed` during failed-Start draining and without
+             * resetting an active TaskMode::Connect. */
+            uap_watcher.refresh_baseline(now_ms);
+        } else if aa_yield.holds(now_ms) {
+            /* The Android phone joining uap0 after a yield must not re-arm the
+             * yielded iPhone; absorb its DHCP/RX activity. */
             uap_watcher.refresh_baseline(now_ms);
         } else if !waiting_for_bss && uap_watcher.poll(now_ms) {
             let peers = recovery::wired_release_peers(&policy_path, lost_link.peer());
@@ -2374,19 +2657,46 @@ fn serve_stream_inner<
                 hmi_gate.mark_ready("manual HMI tap");
                 uplink_gate.mark_ready("manual HMI tap");
             }
+            /* The HMI's connect for a wireless Android Auto phone (sent once the user accepts
+             * the Android Auto disclaimer): SI's manual window already lets the AA bridge's
+             * admission through. Never turn it into a CarPlay probe of the iPhone (save 027). */
+            if let Some(aa_key) =
+                recovery::read_manual_connect_aa_peer(&recovery::manual_peer_path(), seq)
+            {
+                if aa_wireless::is_wireless_aa_enabled()
+                    && !aa_wireless::is_aa_session_active()
+                    && !receiver.is_wired_active() && !receiver.is_media_active()
+                    && !lost_link.owns_receiver() && tunnel.generation().is_none()
+                    && !BssGate::is_waiting(bss_ready, receiver.is_standby())
+                {
+                    if aa_bt.generation().is_some() {
+                        aa_bt.manual_start(&aa_key, config, now_ms);
+                    } else if link.generation().is_none() && bt_reconnect.is_supported()
+                        && let Some(mac) = aa_key.strip_prefix("aa:").and_then(|v| wifi_ie::parse_mac(v).ok())
+                    {
+                        // SI keys already contain the address in the graft's SDK order.
+                        let req = BridgeFrame { kind: TYPE_CONNECT_REQUEST, generation: 0, data: mac.to_vec() };
+                        stream.write_all(&aa_wireless::encode_aa_frame(&req)?)?;
+                    }
+                }
+                continue;
+            }
             if receiver.is_wired_active()
                 || lost_link.owns_receiver()
                 || receiver.is_media_active()
                 || tunnel.generation().is_some()
             {
-                eprintln!(
+                verbose_log!(
                     "[wireless-recovery] manual connect #{seq}: superseded by active session; ignoring"
                 );
                 continue;
             }
+            if aa_yield.clear(now_ms) {
+                verbose_log!("[aa-bt] manual connect #{seq}: ending Android Auto hold-off");
+            }
             if BssGate::is_waiting(bss_ready, receiver.is_standby()) {
                 bss_gate.defer_manual(seq);
-                eprintln!(
+                verbose_log!(
                     "[wireless-recovery] manual connect #{seq}: uap0 BSS stopped; deferring until BSS restarts"
                 );
                 continue;
@@ -2478,6 +2788,7 @@ fn serve_stream_inner<
                     if rfcomm_present
                         && !waiting_for_hmi
                         && !media_active
+                        && !rfcomm_yielding
                         && tunnel.generation().is_none()
                         && !lost_link.is_busy()
                         && !lost_link.blocks_rfcomm_peer(current_peer.as_ref().map(|p| p.key.as_str()))
@@ -2495,10 +2806,11 @@ fn serve_stream_inner<
                         && !recovery.is_session_active()
                         && !media_active
                         && !waiting_for_hmi
+                        && !aa_wireless::is_aa_session_active()
                     {
                         if let Some((generation, peers)) = lost_link.probe_due_peers(now_ms) {
                             let keys: Vec<String> = peers.into_iter().map(|p| p.key).collect();
-                            eprintln!(
+                            verbose_log!(
                                 "[wireless-recovery] probing {:?} (generation {generation:#x})",
                                 keys
                             );
@@ -2508,25 +2820,63 @@ fn serve_stream_inner<
                 }
             }
         }
+        let manual_carplay = lost_link.has_manual_priority();
+        let aa_session_blocked = manual_carplay
+            || receiver.is_wired_active()
+            || receiver.is_media_active()
+            || link.generation().is_some()
+            || tunnel.generation().is_some()
+            || lost_link.owns_receiver();
+        if !aa_session_blocked && !waiting_for_bss {
+            aa_bt.resume_probe(&mut aa_probe, now_ms);
+        }
+        aa_bt.poll_start_gated(
+            config,
+            now_ms,
+            || {
+                // TerminalMode is initialized before GAL can register its DSI on this train.
+                std::path::Path::new("/tmp/carplay_hmi_ready").exists()
+                    || std::path::Path::new("/tmp/startupFinishedFlag").exists()
+            },
+            aa_session_blocked,
+            waiting_for_bss,
+        );
+        while let Some(out) = aa_bt.next_outbound() {
+            stream.write_all(&aa_wireless::encode_aa_frame(&out)?)?;
+        }
+        if (!aa_session_blocked || manual_carplay)
+            && aa_bt.should_release(now_ms, manual_carplay)
+            && let Some(generation) = aa_bt.generation()
+            && rfcomm_disconnect_due(aa_disconnect_sent, generation, now_ms)
+        {
+            verbose_log!("[aa-bt] releasing idle RFCOMM gen={generation} manual_carplay={manual_carplay}");
+            let release = BridgeFrame { kind: TYPE_DISCONNECTED, generation, data: Vec::new() };
+            stream.write_all(&aa_wireless::encode_aa_frame(&release)?)?;
+            aa_disconnect_sent = Some((generation, now_ms));
+        }
+        let aa_occupied = aa_bt.generation().is_some() || aa_wireless::is_aa_session_active();
         let occupied = link.generation().is_some()
             || tunnel.generation().is_some()
             || receiver.is_wired_active()
             || receiver.is_media_active()
-            || aa_bt.generation().is_some()
-            || aa_wireless::is_aa_session_active();
-        if bt_reconnect.is_supported() && !occupied && !waiting_for_hmi && !waiting_for_bss {
+            || aa_occupied;
+        if bt_reconnect.is_supported() && !occupied && !manual_carplay && !waiting_for_hmi && !waiting_for_bss {
             if let Some(req) = aa_probe.poll() {
-                eprintln!("[aa-bt] requesting outbound AA Wireless RFCOMM probe");
+                verbose_log!("[aa-bt] requesting outbound AA Wireless RFCOMM probe");
                 stream.write_all(&aa_wireless::encode_aa_frame(&req)?)?;
             }
         }
-        if bt_reconnect.is_supported() {
+        // Polling consumes Java's one-shot notification. Leave it pending until
+        // AA has actually freed the slot, and don't overwrite a manual dial.
+        if bt_reconnect.is_supported() && !aa_occupied && !manual_carplay {
             let wake = bt_wake.poll(now_ms);
             let new_probe = bt_probe.poll(now_ms);
-            if let Some(wake) = wake.filter(|_| !occupied)
-                && let Some(cancel) = bt_reconnect.trigger(now_ms, wake.peer, &policy_path)
-            {
-                stream.write_all(&cancel.encode()?)?;
+            if let Some(wake) = wake.filter(|_| !occupied) {
+                if aa_yield.holds(now_ms) {
+                    eprintln!("[aa-bt] Bluetooth wake during Android Auto hold-off; not re-dialing CarPlay");
+                } else if let Some(cancel) = bt_reconnect.trigger(now_ms, wake.peer, &policy_path) {
+                    stream.write_all(&cancel.encode()?)?;
+                }
             }
             if let Some(peer) = new_probe.filter(|_| !occupied).and_then(|w| w.peer)
                 && let Some(cancel) = bt_reconnect.trigger_new_peer_probe(now_ms, peer, &policy_path)
@@ -2536,13 +2886,12 @@ fn serve_stream_inner<
         }
         if !waiting_for_hmi
             && !waiting_for_bss
+            // tick(suppressed=true) cancels even a queued manual dial.
+            && !(aa_occupied && manual_carplay)
             && let Some(frame) = bt_reconnect.tick(now_ms, occupied, &policy_path)
         {
             if frame.kind == TYPE_CONNECT_REQUEST {
-                let peer = receiver_control::PeerIdentity::from_sdk_address(
-                    frame.data.as_slice().try_into().unwrap(),
-                );
-                eprintln!("[wireless-bt] requesting outbound iAP2 for {}", peer.key);
+                verbose_log!("[wireless-bt] requesting outbound iAP2");
             }
             stream.write_all(&frame.encode()?)?;
         }
@@ -4571,9 +4920,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let flag = dir.join("startupFinishedFlag");
+        let hmi_ready = dir.join("carplay_hmi_ready");
+        let bt_wake = dir.join("carplay_bt_wake");
+        let gate_at = |started_ms| {
+            HmiStartupGate::new(hmi_ready.clone(), bt_wake.clone(), flag.clone(), started_ms)
+        };
 
         // Waiting while flag is absent (even if carplay_settings exists elsewhere).
-        let mut gate = HmiStartupGate::new(flag.clone(), 5_000);
+        let mut gate = gate_at(5_000);
         assert!(gate.is_waiting(5_000));
         assert!(gate.is_waiting(39_999));
 
@@ -4584,13 +4938,50 @@ mod tests {
         let _ = std::fs::remove_file(&flag);
         assert!(!gate.is_waiting(21_000));
 
-        // Fallback opens at started_ms + 35_000 ms if flag never appears.
-        let mut fallback_gate = HmiStartupGate::new(flag.clone(), 10_000);
+        // The jar's HMI-ready marker alone (13 s in the first car test) does not open it:
+        // stock Bluetooth has not reconnected the phone yet.
+        std::fs::write(&hmi_ready, b"13135\n").unwrap();
+        let mut early_gate = gate_at(10_000);
+        assert!(early_gate.is_waiting(13_200));
+        assert!(early_gate.is_waiting(21_000));
+        // The phone comes up on stock Bluetooth (Java's wake): open once it has settled.
+        std::fs::write(&bt_wake, b"EE:DD:CC:BB:AA:02 21875 1\n").unwrap();
+        assert!(early_gate.is_waiting(21_900)); // First seen now.
+        assert!(early_gate.is_waiting(24_899));
+        assert!(!early_gate.is_waiting(24_900));
+        // Stays open whatever happens to the files.
+        let _ = std::fs::remove_file(&hmi_ready);
+        let _ = std::fs::remove_file(&bt_wake);
+        assert!(!early_gate.is_waiting(25_000));
+
+        // A wake before the marker counts from when it was first seen.
+        let mut wake_first = gate_at(10_000);
+        std::fs::write(&bt_wake, b"x\n").unwrap();
+        assert!(wake_first.is_waiting(11_000)); // Wake alone does not open it.
+        assert!(wake_first.is_waiting(30_000));
+        std::fs::write(&hmi_ready, b"1\n").unwrap();
+        assert!(!wake_first.is_waiting(30_001));
+        // Wake left by an earlier bridge session of this boot: 3 s after this gate starts.
+        let mut later_session = gate_at(100_000);
+        assert!(later_session.is_waiting(100_000));
+        assert!(later_session.is_waiting(102_999));
+        assert!(!later_session.is_waiting(103_000));
+        let _ = std::fs::remove_file(&hmi_ready);
+
+        // Wake alone, no marker (older jar): flag or fallback as before.
+        let mut wake_only = gate_at(10_000);
+        assert!(wake_only.is_waiting(30_000));
+        assert!(wake_only.is_waiting(44_999));
+        assert!(!wake_only.is_waiting(45_000));
+        let _ = std::fs::remove_file(&bt_wake);
+
+        // Fallback opens at started_ms + 35_000 ms if nothing ever appears.
+        let mut fallback_gate = gate_at(10_000);
         assert!(fallback_gate.is_waiting(44_999));
         assert!(!fallback_gate.is_waiting(45_000));
 
         // Explicit manual HMI tap opens the gate immediately.
-        let mut manual_gate = HmiStartupGate::new(flag, 10_000);
+        let mut manual_gate = gate_at(10_000);
         assert!(manual_gate.is_waiting(12_000));
         manual_gate.mark_ready("manual HMI tap");
         assert!(!manual_gate.is_waiting(12_001));
@@ -5048,5 +5439,813 @@ mod tests {
 
         let _ = std::fs::remove_file(&policy_path);
         let _ = std::fs::remove_file(&fallback_path);
+    }
+
+    // ---- Android Auto yield of an idle iAP2 link / uap0 presence re-offer ----
+
+    // An iPhone and an Android phone as in the 2026-12 head-unit logs (dummy addresses).
+    const YIELD_IPHONE_SDK: [u8; 6] = [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE];
+    const YIELD_IPHONE_KEY: &str = "bt:02:AA:BB:CC:DD:EE";
+    const YIELD_ANDROID_MAC: &str = "5C:51:88:12:34:56";
+    const YIELD_ANDROID_SDK: [u8; 6] = [0x56, 0x34, 0x12, 0x88, 0x51, 0x5C];
+
+    /// Graft double: scripted inbound bytes, every outbound frame recorded
+    /// with its service byte.
+    #[derive(Clone, Default)]
+    struct GraftDouble {
+        inbound: std::sync::Arc<std::sync::Mutex<VecDeque<u8>>>,
+        outbound: std::sync::Arc<std::sync::Mutex<Vec<(u8, BridgeFrame)>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl GraftDouble {
+        fn push(&self, kind: u8, generation: u32, data: &[u8]) {
+            let frame = BridgeFrame {
+                kind,
+                generation,
+                data: data.to_vec(),
+            };
+            self.inbound.lock().unwrap().extend(frame.encode().unwrap());
+        }
+
+        fn position(&self, wanted: impl Fn(u8, &BridgeFrame) -> bool) -> Option<usize> {
+            self.outbound
+                .lock()
+                .unwrap()
+                .iter()
+                .position(|(service, frame)| wanted(*service, frame))
+        }
+
+        fn sent(&self, wanted: impl Fn(u8, &BridgeFrame) -> bool) -> bool {
+            self.position(wanted).is_some()
+        }
+
+        fn dump(&self) -> String {
+            format!("{:?}", self.outbound.lock().unwrap())
+        }
+    }
+
+    impl Read for GraftDouble {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let mut q = self.inbound.lock().unwrap();
+            if !q.is_empty() {
+                let n = buf.len().min(q.len());
+                for slot in &mut buf[..n] {
+                    *slot = q.pop_front().unwrap();
+                }
+                return Ok(n);
+            }
+            drop(q);
+            if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(0);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        }
+    }
+
+    impl Write for GraftDouble {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if let Ok(frames) = FrameDecoder::default().feed_with_service(buf) {
+                self.outbound.lock().unwrap().extend(frames);
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn is_carplay_dial(service: u8, frame: &BridgeFrame) -> bool {
+        service == SERVICE_CARPLAY && frame.kind == TYPE_CONNECT_REQUEST
+    }
+
+    fn is_android_dial(service: u8, frame: &BridgeFrame) -> bool {
+        service == SERVICE_AA && frame.kind == TYPE_CONNECT_REQUEST && frame.data == YIELD_ANDROID_SDK
+    }
+
+    fn is_gen3_disconnect(service: u8, frame: &BridgeFrame) -> bool {
+        service == SERVICE_CARPLAY && frame.kind == TYPE_DISCONNECTED && frame.generation == 3
+    }
+
+    /// The daemon took RFCOMM gen 3 (its iAP2 marker went out), so the link-up
+    /// time is stamped before a test moves the clock.
+    fn wait_gen3_up(graft: &GraftDouble) {
+        assert!(
+            wait_until(Duration::from_secs(3), || graft.sent(|s, f| {
+                s == SERVICE_CARPLAY && f.kind == TYPE_DATA && f.generation == 3
+            })),
+            "RFCOMM gen 3 never came up: {}",
+            graft.dump()
+        );
+    }
+
+    /// Ends the link loop even when a driver assertion panics.
+    struct StopLoop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for StopLoop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Real-time wait for `done`; false on timeout.
+    fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if done() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Receiver whose phase the test scripts; counts STARTs, serves manual taps.
+    struct ScriptedReceiver {
+        phase: std::sync::Arc<std::sync::Mutex<receiver_control::ReceiverPhase>>,
+        starts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        manual: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl receiver_control::ReceiverControl for ScriptedReceiver {
+        fn start(&mut self, _: u32) -> io::Result<()> {
+            self.starts.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            Ok(())
+        }
+        fn stop(&mut self, _: u32) -> io::Result<()> {
+            Ok(())
+        }
+        fn pairing_identity(&mut self, _: u32) -> io::Result<String> {
+            Ok("id-123".into())
+        }
+        fn poll(&mut self) -> io::Result<receiver_control::ReceiverPhase> {
+            Ok(*self.phase.lock().unwrap())
+        }
+        fn take_manual_connect(&mut self) -> Option<u32> {
+            self.manual
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+                .then_some(1)
+        }
+    }
+
+    /// DNS-SD resolves, the phone never answers; counts same-peer probes.
+    #[derive(Clone, Default)]
+    struct UnreachableOps {
+        probes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl carplay_control::ConnectorOps for UnreachableOps {
+        fn discover(
+            &self,
+            _: &str,
+            _: Duration,
+            _: &std::sync::atomic::AtomicBool,
+        ) -> Result<carplay_control::Controller, String> {
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(carplay_control::Controller {
+                address: "127.0.0.1:9".parse().unwrap(),
+                host_name: "iphone.local.".into(),
+            })
+        }
+        fn reach(&self, _: &carplay_control::Controller) -> io::Result<()> {
+            self.probes.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+        }
+        fn connect(
+            &self,
+            _: &carplay_control::Controller,
+            _: u64,
+            _: &str,
+            _: &std::sync::atomic::AtomicBool,
+        ) -> io::Result<u16> {
+            Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+        }
+    }
+
+    /// iPhone at the far end of RFCOMM generation 3: completes the iAP2 link,
+    /// accepts identification and MFi authentication and reports wireless
+    /// CarPlay available (0x4300). Counts the start requests (0x4301) it gets.
+    struct IPhoneDouble {
+        link: LinkEngine,
+        csm: control::CsmReader,
+        offered: bool,
+        seen: usize,
+        start_requests: usize,
+        t0: Instant,
+    }
+
+    impl IPhoneDouble {
+        fn new() -> Self {
+            let mut link = LinkEngine::new(LinkConfig {
+                max_outgoing: 4,
+                control_version: 2,
+                zero_ack: true,
+                ..LinkConfig::default()
+            });
+            link.start(false, 0);
+            Self {
+                link,
+                csm: control::CsmReader::default(),
+                offered: false,
+                seen: 0,
+                start_requests: 0,
+                t0: Instant::now(),
+            }
+        }
+
+        fn pump(&mut self, graft: &GraftDouble) {
+            use iap2_csm::CsmMessage;
+            use iap2_csm::messages::car_play::{
+                CarPlayAvailability, CarPlayAvailabilityWirelessAttributes,
+            };
+            let now = self.t0.elapsed().as_millis() as u64;
+            let incoming: Vec<Vec<u8>> = {
+                let out = graft.outbound.lock().unwrap();
+                let fresh = out[self.seen..]
+                    .iter()
+                    .filter(|(service, f)| {
+                        *service == SERVICE_CARPLAY && f.kind == TYPE_DATA && f.generation == 3
+                    })
+                    .map(|(_, f)| f.data.clone())
+                    .collect();
+                self.seen = out.len();
+                fresh
+            };
+            for bytes in incoming {
+                self.link.feed(&bytes, now);
+            }
+            self.link.advance_time(now);
+            while let Some(event) = self.link.poll_event() {
+                if let Event::Control(bytes) = event {
+                    for frame in self.csm.push(&bytes).unwrap() {
+                        if control::message_id(&frame) == Ok(0x4301) {
+                            self.start_requests += 1;
+                        }
+                    }
+                }
+            }
+            if self.link.state() == LinkState::Normal && !self.offered {
+                self.offered = true;
+                let available = CarPlayAvailability {
+                    wired_attributes: None,
+                    wireless_attributes: Some(CarPlayAvailabilityWirelessAttributes {
+                        available: Some(true),
+                        bluetooth_transport_identifier: None,
+                    }),
+                }
+                .encode();
+                let identified = vec![0x40, 0x40, 0, 6, 0x1D, 0x02];
+                let authenticated = vec![0x40, 0x40, 0, 6, 0xAA, 0x05];
+                for message in [identified, authenticated, available] {
+                    self.link.send(CONTROL_SESSION_ID, message, now);
+                }
+            }
+            for chunk in self.link.take_output().chunks(MAX_DATA) {
+                graft.push(TYPE_DATA, 3, chunk);
+            }
+        }
+    }
+
+    /// Temp dir with the yield/presence runtime files; `fallback` puts the
+    /// iPhone in Bluetooth fallback, as an exhausted or declined link does.
+    fn yield_fixture(tag: &str, policy: &str, fallback: bool) -> (std::path::PathBuf, LoopFiles) {
+        let dir = std::env::temp_dir().join(format!("mhi2q-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("wireless_policy.conf"), policy).unwrap();
+        std::fs::write(dir.join("leases"), "lease 0\n").unwrap();
+        let mut bt_runtime = recovery::BtRuntimeState::new_with_ready(
+            dir.join("fallback"),
+            dir.join("rfcomm"),
+            dir.join("ready"),
+        );
+        if fallback {
+            assert!(bt_runtime.add_fallback(YIELD_IPHONE_KEY));
+        }
+        let files = LoopFiles {
+            bt_runtime,
+            uap_watcher: uap_watch::UapWatcher::with_paths(vec![dir.join("leases")]),
+            aa_probe: aa_wireless::AaProbeWatch::new(dir.join("aa_probe")),
+        };
+        (dir, files)
+    }
+
+    fn write_aa_probe(dir: &std::path::Path, seq: u32) {
+        std::fs::write(
+            dir.join("aa_probe"),
+            format!("{YIELD_ANDROID_MAC} 1700000000000 {seq}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn aa_yield_hold_off_starts_only_for_an_idle_yielded_link() {
+        let mut y = AaYield::default();
+        assert!(!y.link_gone(Some(3), false, 0)); // Nothing yielded.
+        y.generation = Some(3);
+        assert!(y.is_yielding(Some(3)));
+        assert!(!y.is_yielding(Some(4)) && !y.is_yielding(None));
+        assert!(!y.link_gone(Some(4), false, 0)); // Another link.
+        assert!(y.link_gone(Some(3), false, 1_000));
+        assert!(!y.is_yielding(Some(3)));
+        assert!(y.holds(1_000 + AA_YIELD_HOLDOFF_MS - 1));
+        assert!(!y.holds(1_000 + AA_YIELD_HOLDOFF_MS));
+        // A session started on the yielded link meanwhile: an ordinary loss.
+        y.generation = Some(5);
+        assert!(!y.link_gone(Some(5), true, 2_000));
+        assert!(!y.is_yielding(Some(5)));
+        assert!(y.clear(2_000)); // Manual tap ends the running hold-off.
+        assert!(!y.holds(2_000));
+        assert!(!y.clear(2_000));
+    }
+
+    #[test]
+    fn manual_carplay_dial_waits_for_idle_android_channel_to_release() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        let policy = format!("wireless=1\nauto=0\nknown={YIELD_IPHONE_KEY}\n");
+        let (dir, files) = yield_fixture("manual-aa-release", &policy, false);
+        let manual = Arc::new(AtomicBool::new(false));
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: Arc::new(Mutex::new(receiver_control::ReceiverPhase::Ended)),
+            starts: Arc::new(AtomicUsize::new(0)),
+            manual: manual.clone(),
+        });
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECT_READY, 0, &[]);
+        let push_aa = |graft: &GraftDouble, kind, data: Vec<u8>| {
+            let frame = BridgeFrame { kind, generation: 11, data };
+            graft.inbound.lock().unwrap().extend(aa_wireless::encode_aa_frame(&frame).unwrap());
+        };
+        push_aa(&graft, TYPE_CONNECTED, YIELD_ANDROID_SDK.to_vec());
+        let driver = {
+            let graft = graft.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                assert!(wait_until(Duration::from_secs(3), || graft.sent(|s, f|
+                    s == SERVICE_AA && f.kind == TYPE_DATA)));
+                manual.store(true, Ordering::Release);
+                assert!(wait_until(Duration::from_secs(4), || graft.sent(|s, f|
+                    s == SERVICE_AA && f.kind == TYPE_DISCONNECTED && f.generation == 11)));
+                assert!(!graft.sent(is_carplay_dial));
+                push_aa(&graft, TYPE_DISCONNECTED, vec![]);
+                assert!(wait_until(Duration::from_secs(3), || graft.sent(|s, f|
+                    is_carplay_dial(s, f) && f.data == YIELD_IPHONE_SDK)), "{}", graft.dump());
+            })
+        };
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        // The HMI marker may not exist on a host. Advance beyond the startup fallback.
+        let ticks = std::cell::Cell::new(0);
+        serve_stream_files(
+            &mut bridge,
+            || {
+                ticks.set(ticks.get() + 1);
+                t0.elapsed().as_millis() as u64 + if ticks.get() > 10 { 31_000 } else { 0 }
+            },
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        ).unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_aa_probe_takes_slot_from_fallback_iphone_and_holds_off_its_redial() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        let policy = format!("wireless=1\nauto=1\nlast_used={YIELD_IPHONE_KEY}\n");
+        let (dir, files) = yield_fixture("aa-yield", &policy, true);
+        write_aa_probe(&dir, 1);
+
+        let manual = Arc::new(AtomicBool::new(false));
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: Arc::new(Mutex::new(receiver_control::ReceiverPhase::Ended)),
+            starts: Arc::new(AtomicUsize::new(0)),
+            manual: manual.clone(),
+        });
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECT_READY, 0, &[]);
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+        let clock = Arc::new(AtomicU64::new(0));
+
+        let driver = {
+            let graft = graft.clone();
+            let clock = clock.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                // A link still coming up keeps the slot, even with its iPhone in fallback.
+                wait_gen3_up(&graft);
+                clock.store(AA_YIELD_MIN_LINK_AGE_MS - 1_000, Ordering::Release);
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(
+                    !graft.sent(is_gen3_disconnect),
+                    "a link younger than the minimum age must not be yielded: {}",
+                    graft.dump()
+                );
+                // No offer after 15 s (iOS declined wireless CarPlay): yielded.
+                clock.store(AA_YIELD_MIN_LINK_AGE_MS, Ordering::Release);
+                assert!(
+                    wait_until(Duration::from_secs(3), || graft.sent(is_gen3_disconnect)),
+                    "idle fallback iAP2 link must be yielded to the pending AA probe: {}",
+                    graft.dump()
+                );
+                assert!(!graft.sent(|s, _| s == SERVICE_AA), "AA dial before the slot is free");
+                graft.push(TYPE_DISCONNECTED, 3, &[]);
+                assert!(
+                    wait_until(Duration::from_secs(3), || graft.sent(is_android_dial)),
+                    "AA probe must be dialled once the graft reports the link gone: {}",
+                    graft.dump()
+                );
+                // Well inside the hold-off: receiver heartbeats and every BT/DNS-SD
+                // backoff had time to re-dial the iPhone had anything re-armed it.
+                clock.store(AA_YIELD_MIN_LINK_AGE_MS + 30_000, Ordering::Release);
+                std::thread::sleep(Duration::from_millis(2_500));
+                let aa = graft.position(is_android_dial).unwrap();
+                let frames = graft.outbound.lock().unwrap().clone();
+                assert!(
+                    !frames[aa..].iter().any(|(s, f)| is_carplay_dial(*s, f)),
+                    "no CarPlay dial may race the AA handshake during the hold-off: {frames:?}"
+                );
+                // A manual tap still dials the iPhone, ending the hold-off.
+                manual.store(true, Ordering::Release);
+                assert!(
+                    wait_until(Duration::from_secs(5), || graft.sent(|s, f| is_carplay_dial(s, f)
+                        && f.data == YIELD_IPHONE_SDK)),
+                    "manual tap must dial the iPhone during the hold-off: {}",
+                    graft.dump()
+                );
+            })
+        };
+
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut bridge,
+            || t0.elapsed().as_millis() as u64 + clock.load(Ordering::Acquire),
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wake_signal_during_aa_hold_off_is_applied_once_it_ends() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        let policy = format!("wireless=1\nauto=1\nlast_used={YIELD_IPHONE_KEY}\n");
+        let (dir, files) = yield_fixture("aa-yield-wake", &policy, true);
+        write_aa_probe(&dir, 1);
+
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: Arc::new(Mutex::new(receiver_control::ReceiverPhase::Ended)),
+            starts: Arc::new(AtomicUsize::new(0)),
+            manual: Arc::new(AtomicBool::new(false)),
+        });
+        let wake = receiver.policy_sender();
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECT_READY, 0, &[]);
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+        let clock = Arc::new(AtomicU64::new(0));
+
+        let driver = {
+            let graft = graft.clone();
+            let clock = clock.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                wait_gen3_up(&graft);
+                clock.store(AA_YIELD_MIN_LINK_AGE_MS, Ordering::Release);
+                assert!(wait_until(Duration::from_secs(3), || graft.sent(is_gen3_disconnect)));
+                graft.push(TYPE_DISCONNECTED, 3, &[]);
+                assert!(wait_until(Duration::from_secs(3), || graft.sent(is_android_dial)));
+                // Ignition on while the Android phone is still being set up.
+                wake.wake();
+                std::thread::sleep(Duration::from_millis(400));
+                assert!(
+                    !graft.sent(is_carplay_dial),
+                    "wake must not re-dial the iPhone inside the hold-off: {}",
+                    graft.dump()
+                );
+                clock.store(
+                    AA_YIELD_MIN_LINK_AGE_MS + AA_YIELD_HOLDOFF_MS + 1_000,
+                    Ordering::Release,
+                );
+                assert!(
+                    wait_until(Duration::from_secs(3), || graft.sent(|s, f| is_carplay_dial(s, f)
+                        && f.data == YIELD_IPHONE_SDK)),
+                    "the held wake re-dials the iPhone once the hold-off ends: {}",
+                    graft.dump()
+                );
+            })
+        };
+
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut bridge,
+            || t0.elapsed().as_millis() as u64 + clock.load(Ordering::Acquire),
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_aa_probe_never_disconnects_iphone_that_is_not_in_fallback() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        let policy = format!("wireless=1\nauto=1\nlast_used={YIELD_IPHONE_KEY}\n");
+        let (dir, files) = yield_fixture("aa-no-yield", &policy, false);
+        write_aa_probe(&dir, 1);
+
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: Arc::new(Mutex::new(receiver_control::ReceiverPhase::Ended)),
+            starts: Arc::new(AtomicUsize::new(0)),
+            manual: Arc::new(AtomicBool::new(false)),
+        });
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECT_READY, 0, &[]);
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+        let clock = Arc::new(AtomicU64::new(0));
+        let driver = {
+            let graft = graft.clone();
+            let clock = clock.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                wait_gen3_up(&graft);
+                // Old enough to yield, were the iPhone in fallback.
+                clock.store(AA_YIELD_MIN_LINK_AGE_MS + 1_000, Ordering::Release);
+                std::thread::sleep(Duration::from_millis(500));
+            })
+        };
+
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut bridge,
+            || t0.elapsed().as_millis() as u64 + clock.load(Ordering::Acquire),
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !graft.sent(is_gen3_disconnect) && !graft.sent(|s, _| s == SERVICE_AA),
+            "an iPhone still on its CarPlay attempts keeps the slot: {}",
+            graft.dump()
+        );
+    }
+
+    #[test]
+    fn pending_aa_probe_waits_for_starting_carplay_session_then_takes_parked_link() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        let (dir, files) = yield_fixture("aa-yield-session", "wireless=1\nauto=0\n", true);
+
+        // Unknown: the session stays in AwaitingMedia without the receiver
+        // reporting media, so only the session itself holds the link.
+        let phase = Arc::new(Mutex::new(receiver_control::ReceiverPhase::Unknown));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: phase.clone(),
+            starts: starts.clone(),
+            manual: Arc::new(AtomicBool::new(false)),
+        });
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECT_READY, 0, &[]);
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+
+        let driver = {
+            let graft = graft.clone();
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                let mut phone = IPhoneDouble::new();
+                assert!(
+                    wait_until(Duration::from_secs(5), || {
+                        phone.pump(&graft);
+                        starts.load(Ordering::Acquire) == 1 && phone.start_requests == 1
+                    }),
+                    "CarPlay offer must start: {}",
+                    graft.dump()
+                );
+                // Past the first receiver heartbeat: media no longer active.
+                wait_until(Duration::from_millis(2_300), || {
+                    phone.pump(&graft);
+                    false
+                });
+                write_aa_probe(&dir, 1);
+                wait_until(Duration::from_millis(500), || {
+                    phone.pump(&graft);
+                    false
+                });
+                assert!(
+                    !graft.sent(is_gen3_disconnect),
+                    "a starting CarPlay session must never be yielded: {}",
+                    graft.dump()
+                );
+                // The phone never joins Wi-Fi: Ended parks the link -> yielded.
+                *phase.lock().unwrap() = receiver_control::ReceiverPhase::Ended;
+                assert!(
+                    wait_until(Duration::from_secs(5), || {
+                        phone.pump(&graft);
+                        graft.sent(is_gen3_disconnect)
+                    }),
+                    "parked fallback link must be yielded to the pending AA probe: {}",
+                    graft.dump()
+                );
+            })
+        };
+
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut bridge,
+            || t0.elapsed().as_millis() as u64,
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uap0_activity_reoffers_parked_rfcomm_with_doubling_cooldown_and_cap() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        // No AA probe is pending, but hold the guard: the AA TCP session flag is global.
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        aa_wireless::set_wireless_aa_enabled(true);
+        // The parked iPhone of the log is in Bluetooth fallback too.
+        let (dir, files) = yield_fixture("uap-presence", "wireless=1\nauto=0\n", true);
+
+        // Every start ends without media: the phone never joins Wi-Fi.
+        let starts = Arc::new(AtomicUsize::new(0));
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: Arc::new(Mutex::new(receiver_control::ReceiverPhase::Ended)),
+            starts: starts.clone(),
+            manual: Arc::new(AtomicBool::new(false)),
+        });
+        let ops = UnreachableOps::default();
+        let probes = ops.probes.clone();
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+        let clock = Arc::new(AtomicU64::new(0));
+
+        let driver = {
+            let graft = graft.clone();
+            let clock = clock.clone();
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                let pump_until = |phone: &mut IPhoneDouble,
+                                  what: &str,
+                                  timeout_ms: u64,
+                                  done: &dyn Fn(&IPhoneDouble) -> bool| {
+                    assert!(
+                        wait_until(Duration::from_millis(timeout_ms), || {
+                            phone.pump(&graft);
+                            done(&*phone)
+                        }),
+                        "{what}: {}",
+                        graft.dump()
+                    );
+                };
+                // Ended -> AwaitPeer: a fresh same-peer DNS-SD probe (finding nothing).
+                let parked_again = |phone: &mut IPhoneDouble| {
+                    let before = probes.load(Ordering::Acquire);
+                    pump_until(phone, "parked again", 6_000, &|_| {
+                        probes.load(Ordering::Acquire) > before
+                    });
+                };
+                // A new DHCP lease on uap0, `advance_ms` later.
+                let lease = |count: usize, advance_ms: u64| {
+                    let text: String = (0..=count).map(|i| format!("lease {i}\n")).collect();
+                    std::fs::write(dir.join("leases"), text).unwrap();
+                    clock.fetch_add(advance_ms, Ordering::AcqRel);
+                };
+                let quiet = |phone: &mut IPhoneDouble, expected: usize, why: &str| {
+                    wait_until(Duration::from_millis(400), || {
+                        phone.pump(&graft);
+                        false
+                    });
+                    assert_eq!(starts.load(Ordering::Acquire), expected, "{why}");
+                };
+                let mut phone = IPhoneDouble::new();
+                pump_until(&mut phone, "first CarPlay offer", 5_000, &|p| {
+                    starts.load(Ordering::Acquire) == 1 && p.start_requests == 1
+                });
+                pump_until(&mut phone, "parked link probes", 6_000, &|_| {
+                    probes.load(Ordering::Acquire) >= 1
+                });
+                // First re-offer at once.
+                lease(1, 4_000);
+                pump_until(&mut phone, "uap0 activity must re-offer CarPlay", 4_000, &|p| {
+                    starts.load(Ordering::Acquire) == 2 && p.start_requests == 2
+                });
+                parked_again(&mut phone);
+                lease(2, 4_000);
+                quiet(&mut phone, 2, "no re-offer inside the first 90 s");
+                // Second one 90 s after the first.
+                lease(3, recovery::PRESENCE_RETRY_COOLDOWN_MS);
+                pump_until(&mut phone, "re-offer after 90 s", 4_000, &|p| {
+                    starts.load(Ordering::Acquire) == 3 && p.start_requests == 3
+                });
+                parked_again(&mut phone);
+                lease(4, 100_000);
+                quiet(&mut phone, 3, "no re-offer inside the doubled 180 s");
+                // Third one 180 s after the second.
+                lease(5, 100_000);
+                pump_until(&mut phone, "re-offer after 180 s", 4_000, &|p| {
+                    starts.load(Ordering::Acquire) == 4 && p.start_requests == 4
+                });
+                // Budget used up: a phone that never comes back is left alone.
+                parked_again(&mut phone);
+                lease(6, 10 * recovery::PRESENCE_RETRY_COOLDOWN_MS);
+                quiet(&mut phone, 4, "at most three presence re-offers per generation");
+            })
+        };
+
+        let mut bridge = graft.clone();
+        let mut tunnel = iap_tunnel::TunnelServer::<control::UnavailableAuth>::default();
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut bridge,
+            || t0.elapsed().as_millis() as u64 + clock.load(Ordering::Acquire),
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(ops),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        assert!(
+            !graft.sent(is_gen3_disconnect),
+            "no AA probe pending: the parked link is never yielded"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

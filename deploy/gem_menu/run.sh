@@ -10,7 +10,8 @@
 # Only these actions need the SD card, and they find it themselves:
 #   install      - the release (libcarplay_hook.so ...) in <card>/mod/carplay/
 #                  or <card>/carplay/, i.e. a staged install_MoreIncredibleBash
-#   logs, lsd    - any writable card/USB stick for the output folder
+#   logs, lsd,   - any writable card/USB stick for the output folder
+#   aa_extract
 #   safearea     - <card>/carplay_safearea.conf (wide VC map),
 #                  <card>/carplay_safearea_small.conf (classic small map) and/or
 #                  <card>/carplay_safearea_sport.conf (Sport small map), x=/y=/w=/h=
@@ -137,8 +138,8 @@ status_page() {
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
     echo "cluster map choice (long roller press): $map"
-    for m in cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
-             aa_cluster.uiconfig_legacy aa_cluster.insets \
+    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
+             aa_cluster.uiconfig_legacy aa_cluster.insets aa_cluster.wireless_1080p aa_cluster.720p \
              mibr-carplay111-view.animation mibr-carplay111-viewareas.single; do
         [ -e "$RD/$m" ] && echo "set: $RD/$m"
     done
@@ -170,6 +171,12 @@ case $ACT in
         export CP_CARD
         [ "$ACT" = logs ] && run_action logging
         run_action extract_lsd
+        ;;
+    aa_extract)
+        C=$(writable_card) || { echo "FAILED: no writable SD card or USB stick found"; exit 1; }
+        CP_CARD=$C
+        export CP_CARD
+        run_action aa_extract
         ;;
     safearea)
         # carplay_safearea.conf = wide VC map (ViewArea 0),
@@ -303,6 +310,11 @@ case $ACT in
     status)
         status_page
         ;;
+    rgd_per_route)
+        marker_toggle /mnt/app/root/carplay_rgd_per_route \
+            "CarPlay takes over guidance only during phone routes. Reconnect to apply." \
+            "CarPlay takes over guidance at connection (default). Reconnect to apply."
+        ;;
     pause_hidden)
         # Opt-in, both phone types: while the cockpit shows no phone map (another VC tab, or the
         # Audi map picked with a long roller press) the phone stops the cluster stream (CarPlay
@@ -383,7 +395,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

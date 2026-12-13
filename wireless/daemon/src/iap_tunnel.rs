@@ -212,6 +212,7 @@ impl<A: AuthProvider> ActiveTunnel<A> {
 pub struct TunnelServer<A: AuthProvider> {
     next_gen: u32,
     active: Option<ActiveTunnel<A>>,
+    present: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl<A: AuthProvider> Default for TunnelServer<A> {
@@ -219,6 +220,7 @@ impl<A: AuthProvider> Default for TunnelServer<A> {
         Self {
             next_gen: TUNNEL_GEN_BASE,
             active: None,
+            present: Default::default(),
         }
     }
 }
@@ -226,6 +228,12 @@ impl<A: AuthProvider> Default for TunnelServer<A> {
 impl<A: AuthProvider> TunnelServer<A> {
     pub fn generation(&self) -> Option<u32> {
         self.active.as_ref().map(|t| t.generation)
+    }
+
+    /// True while a Wi-Fi iAPChannel is connected, for a reader on another
+    /// thread (the Wi-Fi IE monitor). Updated by `poll()`.
+    pub fn presence_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        std::sync::Arc::clone(&self.present)
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -298,6 +306,8 @@ impl<A: AuthProvider> TunnelServer<A> {
                 }
             }
         }
+        self.present
+            .store(self.active.is_some(), std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -362,6 +372,36 @@ mod tests {
         out.extend_from_slice(&id.to_be_bytes());
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn presence_flag_follows_connected_wifi_iapchannel() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = ReceiverWorker::new(MockReceiver::default());
+        let cfg = crate::carplay_control::testing::config();
+        let mut server = TunnelServer::<MockAuth>::default();
+        let present = server.presence_flag();
+        let mut auth = || MockAuth;
+        server.poll(Some(&listener), 0, &cfg, &mut auth, &worker);
+        assert!(!present.load(std::sync::atomic::Ordering::Acquire));
+        let phone = TcpStream::connect(addr).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while server.generation().is_none() && std::time::Instant::now() < deadline {
+            server.poll(Some(&listener), 1, &cfg, &mut auth, &worker);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(server.generation().is_some());
+        assert!(present.load(std::sync::atomic::Ordering::Acquire));
+        drop(phone);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while server.generation().is_some() && std::time::Instant::now() < deadline {
+            server.poll(Some(&listener), 2, &cfg, &mut auth, &worker);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(server.generation().is_none(), "closed iAPChannel must be dropped");
+        assert!(!present.load(std::sync::atomic::Ordering::Acquire));
     }
 
     #[test]

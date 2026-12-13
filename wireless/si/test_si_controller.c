@@ -12,7 +12,7 @@
 static uint64_t g_fake_ms = 10000;
 static uint64_t fake_clock(void) { return g_fake_ms; }
 
-struct mock { struct si_native_status s; unsigned adds, removes, starts, stops, child_events; int child_alive; int fail_next_wired_start; uint32_t next_id; };
+struct mock { struct si_native_status s; unsigned adds, removes, starts, stops, child_events; int child_alive; int fail_next_wired_start; int async_stop; uint32_t next_id; };
 static int snap(void *v,struct si_native_status *s) { *s=((struct mock *)v)->s; return 1; }
 static int upsert(void *v,uint32_t *id,const char *key,const char *name) {
     struct mock *m=v; assert(*key && *name); ++m->adds;
@@ -28,6 +28,7 @@ static int start(void *v,uint32_t id,uint32_t app) {
 }
 static int stop(void *v,uint32_t id) {
     struct mock *m=v; assert(m->s.device==id); ++m->stops;
+    if (m->async_stop) return SI_OK;
     m->s.app=-1; m->s.state=0; m->s.device=0; return SI_OK;
 }
 static int alive(void *v,uint32_t pid) { assert(pid==1234||pid==1235); return ((struct mock *)v)->child_alive; }
@@ -276,7 +277,31 @@ static void unsolicited_connect_blocked_after_disconnect(void) {
     assert(snapshot(&m).manual_connect==1);
     puts("SI unsolicited connect guard: blocks post-DISCONNECTED auto-respawn, preserves idle manual tap PASS");
 }
+static void gal_remove_after_link_loss(void) {
+    struct mock m; init(&m);
+    struct si_request up=request(SI_UPSERT_PHONE), act=request(SI_ACTIVATE), remove=request(SI_REMOVE_PHONE);
+    strcpy(up.phone_key,"aa:11:22:33:44:55:66");
+    strcpy(act.phone_key,up.phone_key);
+    strcpy(remove.phone_key,up.phone_key);
+    up.flags=act.flags=remove.flags=SI_FLAG_APP_GAL;
+    assert(execute(&m,&up).result==SI_OK);
+    struct si_reply r=execute(&m,&act);
+    assert(r.result==SI_OK && m.s.app==1);
+    remove.session_generation=r.session_generation;
+    m.async_stop=1;
+    assert(execute(&m,&remove).result==SI_OK && m.stops==1 && !m.removes);
+    /* DISCONNECTED leaves the old id in the native snapshot. */
+    m.s.app=-1; m.s.state=0;
+    si_control_tick(&m);
+    assert(m.removes==1 && !si_control_prepare(r.device_id));
+    up.request_id=++serial; ++up.link_generation;
+    assert(execute(&m,&up).result==SI_OK);
+    act.request_id=++serial; ++act.link_generation;
+    assert(execute(&m,&act).result==SI_OK && m.starts==2 && m.removes==1);
+    puts("SI wireless GAL: remove after asynchronous stop with retained id, then reconnect PASS");
+}
 int main(void) {
+    gal_remove_after_link_loss();
     child_state_lifetime();
     wired_release();
     manual_connect_wakeup();

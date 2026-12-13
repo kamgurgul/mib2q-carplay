@@ -32,7 +32,7 @@ def main():
             '__builtin_offsetof(struct GraftState,dial_registered),'
             '__builtin_offsetof(struct GraftState,dial_cancelled),'
             '__builtin_offsetof(struct GraftState,local_published)};\n'
-            'void test_dial_begin(const u8 *p) { dial_begin(ST, p); }\n'
+            'void test_dial_begin(const u8 *p) { dial_begin(ST, p, BRIDGE_SERVICE_CARPLAY); }\n'
             'void test_dial_tick(void) { dial_tick(ST); }\n'
             'unsigned test_phone_channel(const u8 *p, unsigned n) { return phone_rfcomm_channel(p, n); }\n'
             'void test_cmgr_cb(void *h, u8 ev, int st) { graft_cmgr_callback(h, ev, st); }\n')
@@ -166,7 +166,7 @@ def diagnostics(code,base,fn,worker,channel,local_published):
             out+=byte
     def slog(m):
         fmt=text(m.reg_read(UC_ARM_REG_R2));sp=m.reg_read(UC_ARM_REG_SP)
-        values=[m.reg_read(UC_ARM_REG_R3)]+list(struct.unpack('<12I',m.mem_read(sp,48)))
+        values=[m.reg_read(UC_ARM_REG_R3)]+list(struct.unpack('<24I',m.mem_read(sp,96)))
         out='';i=0
         while i<len(fmt):
             if fmt[i]!='%':out+=fmt[i];i+=1;continue
@@ -215,7 +215,8 @@ def diagnostics(code,base,fn,worker,channel,local_published):
     out=work(8)                             # Eight idle connect retries.
     refused=[line for line in out if 'rfcomm open REJECT' in line]
     assert [line.split('rejects=')[1] for line in refused]==['9']*5,out  # 1,2,3,4,8 of 9
-    assert all('bridge=0 overflow=0 rc=2' in line for line in refused)
+    assert all('svc=carplay bridge=0 overflow=0 busy=0 rc=2' in line
+               for line in refused),refused
     assert out.count('[cp-graft] bridge waiting for daemon on 127.0.0.1:57342; rfcomm opens refused')==1
     assert len(out)==6,out                  # The outage itself is one line.
     # Daemon back: one line for the bridge, then accept/connect/disconnect.
@@ -231,8 +232,9 @@ def diagnostics(code,base,fn,worker,channel,local_published):
     # more "bridge up"), drains the ring, and then loses the daemon socket.
     world['poll']=-1
     out=work(1)
-    assert out==['[cp-graft] rfcomm open accept bridge=1 overflow=0 rc=2 accepts=1 rejects=9',
-                 '[cp-graft] rfcomm connected gen=1 peer=01:23:45:67:89:ab id=1 queued',
+    assert out==['[cp-graft] rfcomm open accept svc=carplay'
+                 ' bridge=1 overflow=0 busy=0 rc=2 accepts=1 rejects=9',
+                 '[cp-graft] rfcomm connected gen=1 id=1 queued',
                  '[cp-graft] rfcomm disconnected gen=1 status=7 detail=258 reason=19',
                  '[cp-graft] bridge up channel=0 gen=2 linked=0 rejects=9',
                  '[cp-graft] bridge down cause=2 linked=0; rfcomm idle'],out
@@ -248,8 +250,18 @@ def diagnostics(code,base,fn,worker,channel,local_published):
     for _ in range(20):event(2,peer);event(4)
     out=work(1)
     assert '[cp-graft] 24 rfcomm events not recorded (ring full)' in out,out
+    # An open refused because the slot is busy names the phone that tried and says so.
+    world['seconds']+=10
+    event(2,peer)
+    for _ in range(7):event(1,peer)        # Refusals 10..16: only the 16th is a sparse line.
+    out=work(1)
+    busy=[line for line in out if 'rfcomm open REJECT' in line]
+    assert busy==['[cp-graft] rfcomm open REJECT svc=carplay'
+                  ' bridge=0 overflow=0 busy=1 rc=2 accepts=1 rejects=16'],out
+    event(4)
     print('graft diagnostics ARM: open accept/reject, connect, disconnect, bridge up/down/waiting, '
-          'sparse rejects, 24-line window, ring overflow; no line from data events PASS')
+          'sparse rejects, 24-line window, ring overflow, busy refusal with peer; '
+          'no line from data events PASS')
 
 def outbound(code, base, callback, begin, tick, parse, layout):
     server, queue, _, stride, _, _, _, ready, client, handler, phase, registered, cancelled, _ = layout

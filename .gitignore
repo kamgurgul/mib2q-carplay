@@ -13,6 +13,9 @@
 # and contain the owner's device logs. Keep them local.
 /logs/
 /carplay_logs/
+/aa_extract/
+/aa_extract_phones.txt
+._*
 
 # Obsidian MCP transaction journal + per-user workspace state
 .obsidian-mcp/

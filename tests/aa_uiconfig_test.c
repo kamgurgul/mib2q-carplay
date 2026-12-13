@@ -15,7 +15,9 @@
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
+int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     (void)fmt;
 }
@@ -23,8 +25,11 @@ static int daynight;          /* aa_cluster.daynight present */
 static int legacy;            /* aa_cluster.uiconfig_legacy present */
 static int turncard_off;      /* aa_cluster.turncard_off present */
 static int rgd_off, rgd_off_tmp;   /* /mnt/app/carplay_rgd.disabled, /tmp/carplay_rgd.disabled */
+static int force_720p, wireless_1080p;   /* aa_cluster.720p, aa_cluster.wireless_1080p */
 int aa_marker(const char *path) {
-    return (daynight && !strcmp(path, AA_MARKER_DAYNIGHT)) || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
+    return (force_720p && !strcmp(path, AA_MARKER_720P)) ||
+           (wireless_1080p && !strcmp(path, AA_MARKER_WIRELESS_1080P)) ||
+           (daynight && !strcmp(path, AA_MARKER_DAYNIGHT)) || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
            (turncard_off && !strcmp(path, AA_MARKER_TURNCARD_OFF)) || (rgd_off && !strcmp(path, AA_MARKER_RGD_OFF)) ||
            (rgd_off_tmp && !strcmp(path, AA_MARKER_RGD_OFF_TMP));
 }
@@ -458,6 +463,85 @@ int main(void) {
     }
     unlink(AA_VIEW_PATH);
 
+    /* Stream geometry: 1080p over USB, 720p over wireless (or with aa_cluster.720p), 1080p
+     * kept on wireless by aa_cluster.wireless_1080p; the record for altscreen_render follows. */
+    {
+        char rec[64];
+        unsigned char p[96], want[64];
+        unsigned n, wn;
+        FILE *f;
+        /* Save 035: the stream must work without creating or renaming a staging file. */
+        assert(mkdir(AA_STREAM_PATH ".new", 0700) == 0);
+        unsetenv("AA_WIRELESS_MODE");
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_1080P && aa_geometry()->stream_w == 1920 &&
+               aa_geometry()->view_w == 1440 && aa_geometry()->view_h == 540);
+        f = fopen(AA_STREAM_PATH, "r");
+        assert(f && fgets(rec, sizeof(rec), f) && !strcmp(rec, "1920 1080 1440 540\n"));
+        fclose(f);
+        assert(aa_dpi() == 125);
+        setenv("AA_WIRELESS_MODE", "1", 1);
+        wireless_1080p = 1;
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_1080P);
+        wireless_1080p = 0;
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_720P && aa_geometry()->stream_w == 1280 &&
+               aa_geometry()->stream_h == 720 && aa_geometry()->view_w == 1280 && aa_geometry()->view_h == 480);
+        f = fopen(AA_STREAM_PATH, "r");
+        assert(f && fgets(rec, sizeof(rec), f) && !strcmp(rec, "1280  720 1280 480\n"));
+        assert(fgetc(f) == EOF);
+        fclose(f);
+        /* Density and insets are sent at 8/9: the same panel area after the 9/8 enlargement.
+         * The frame around the viewport is 120 rows above and below, nothing at the sides. */
+        assert(aa_dpi() == 111);
+        put(AA_FILE_DPI, "160\n");
+        assert(aa_dpi() == 142);
+        unlink(AA_FILE_DPI);
+        geo_dx = -476;
+        geo_y = 26;
+        n = aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK);
+        wn = 0;
+        wn += enc_insets(want + wn, 0x0a, 120, 120, 0, 0);
+        wn += enc_insets(want + wn, 0x12, 86, 156, 311, 329);
+        wn += enc_insets(want + wn, 0x1a, 86, 156, 311, 329);
+        want[wn++] = 0x20;
+        want[wn++] = UI_THEME_DARK;
+        if (conn_turncard) {
+            want[wn++] = 0x28;
+            want[wn++] = 5;
+        }
+        assert(n == 4 + wn && p[0] == 0x80 && p[1] == 0x09 && p[2] == 0x0a && p[3] == wn && !memcmp(p + 4, want, wn));
+        /* The connect-time UiConfig goes on the 720p configuration, not on a 1080p one. */
+        {
+            unsigned char vconf[0x40] = {0};
+            wr(vconf, 0x28, AA_CODEC_RES_1080P);
+            apply(vconf, "test");
+            assert(rd(vconf, 0x18) == 0);
+            wr(vconf, 0x28, AA_CODEC_RES_720P);
+            apply(vconf, "test");
+            assert(rd(vconf, 0x18) != 0 && new_buf[0] == 0x5a);
+        }
+        unsetenv("AA_WIRELESS_MODE");
+        force_720p = 1;
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_720P);
+        force_720p = 0;
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_1080P);
+        f = fopen(AA_STREAM_PATH, "r");
+        assert(f && fgets(rec, sizeof(rec), f) && !strcmp(rec, "1920 1080 1440 540\n"));
+        fclose(f);
+        unlink(AA_STREAM_PATH);
+        assert(rmdir(AA_STREAM_PATH ".new") == 0);
+        assert(mkdir(AA_STREAM_PATH, 0700) == 0);
+        setenv("AA_WIRELESS_MODE", "1", 1);
+        aa_geometry_init();
+        assert(aa_geometry()->codec_res == AA_CODEC_RES_1080P); /* real write failure */
+        assert(rmdir(AA_STREAM_PATH) == 0);
+        unsetenv("AA_WIRELESS_MODE");
+    }
+
     /* Wireless AA caps cluster FPS to 30 even when AA_FILE_FPS requests 60. */
     put(AA_FILE_FPS, "60\n");
     unsetenv("AA_WIRELESS_MODE");
@@ -467,9 +551,9 @@ int main(void) {
     unsetenv("AA_WIRELESS_MODE");
     unlink(AA_FILE_FPS);
 
-    printf(
-        "aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect "
-        "UiConfig, view record with layout geometry (Q7, #53), density, frame rate, insets file, day/night theme, no "
-        "mid-session theme change (#19), turn-card flag with route guidance, opt-out, at connect only (#56) PASS\n");
+    printf("aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect "
+           "UiConfig, view record with layout geometry (Q7, #53), density, frame rate, 720p geometry, insets file, "
+           "day/night theme, no "
+           "mid-session theme change (#19), turn-card flag with route guidance, opt-out, at connect only (#56) PASS\n");
     return 0;
 }

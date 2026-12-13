@@ -7,8 +7,10 @@ Pair the phone once over Bluetooth; after that it connects over the MMI's Wi-Fi 
 A USB cable or a wireless adapter (HW301, AAWireless, MA1, etc.) keeps working as before: wired
 sessions always take priority.
 
-**Status: bench-tested only, car test pending.** Everything below builds, and the host tests
-pass, but no car has run this fork's wireless build yet.
+**In-car validation on P5152.** Save 036 confirmed both wireless Android Auto cluster
+channels and 3,720 frames decoded in hardware with no damaged frames. The capture did
+not exercise a CarPlay session or phone deletion across a reboot. See the
+[Android Auto stream details](../android-auto/overview.md#wireless-720p-cluster-stream).
 
 ## What is on the unit
 
@@ -29,7 +31,7 @@ Every patcher reads the unit's own binary and patches it on the unit, so the sam
 fits the supported trains. A layout a patcher does not know is skipped: the installer prints
 `wireless CarPlay skipped` and leaves wired CarPlay installed. Upstream checked US P5087,
 ER P5092 and JP P1017 (all three pass); CN K1004 and P1404 have a different AirPlay receiver
-and are skipped; P5145 and P5152 are unverified.
+and are skipped. P5145 remains unverified. P5152 ran the wireless Android Auto test above.
 
 ## Differences from upstream
 
@@ -40,7 +42,7 @@ and are skipped; P5145 and P5152 are unverified.
   method 1 with the MFi signature over SHA-1 of the HKDF challenge), Pair-Verify (X25519,
   Ed25519), HKDF-SHA-512 keys, and the 1024-byte ChaCha20-Poly1305 records of the control
   channel. The pairing store keeps upstream's file format. `tests/test_wireless_pairing.py`
-  checks it against an independent client written from the RFCs (71 checks, also under
+  checks it against an independent client written from the RFCs (73 checks, also under
   ASan/UBSan). One open question only a car can answer: SRP padding follows HomeKit ADK and
   fast-srp-hap (padded `A`, `B`, `S`); if iOS used unpadded values, about 1 pairing attempt in
   256 would fail and succeed on retry.
@@ -56,8 +58,11 @@ and are skipped; P5145 and P5152 are unverified.
   TerminalMode bytecode patch (`tools/java/TransportDevicePatch.java`), which is pinned to
   upstream's stock class hashes, and the fork's `base.jar` classes differ. USB CarPlay (and the
   HW301 dongle) therefore stays on; the daemon always gets `usb_carplay=1`.
-- **No Connection Manager transport icons** and no deleting of inactive Wi-Fi phones, for the
-  same reason.
+- **Saved wireless phones.** Connection Manager retains the stock icons. Disconnect
+  projection and use Delete in Audi Smartphone Interface or Connection Manager. The HMI
+  removes the selected entry and sends its wireless identifier to the daemon to clear
+  reconnect policy. If a previously deleted entry is still visible, delete it once after
+  updating. The phone’s Bluetooth pairing remains available.
 - **No calls on the cluster phone tab during a wireless session yet.** Over Wi-Fi the stock
   DSI carries no call states; upstream feeds them from iAP2 `0x4155` (`EVT_TEL_CALLS`), which is
   not ported. Recents, favorites, battery and signal still arrive.
@@ -96,7 +101,7 @@ The normal install mod installs wireless after the wired files are in place. It 
 MicroPython (`apps/sbin/beta/micropython` on the M.I.B. card). On the first wireless install
 the stock CarPlay device list and the Bluetooth pairings are cleared, as upstream does: an
 iPhone paired before the Bluetooth graft has no CarPlay record of the car. Put a file named
-`keep_pairings` in `mod/` (or in `carplay/`) to keep them, or `reset_pairings` to force the reset
+`keep_pairings` in `carplay/` to keep them, or `reset_pairings` to force the reset
 on a later install. If any wireless step fails, the installer undoes the wireless part (stock SI
 first, then btstack, Wi-Fi driver, pf, autostart) and ends with *wired CarPlay only*.
 

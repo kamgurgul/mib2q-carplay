@@ -13,6 +13,12 @@ pub const SYNTHETIC_START_TIMEOUT_MS: u64 = 30_000;
  * under QEMU TCG or cold iOS join) while staying under SI's 55 s idle-teardown. */
 pub const AWAITING_MEDIA_TIMEOUT_MS: u64 = 25_000;
 pub const MAX_CONNECT_ATTEMPTS: u8 = 3;
+/// Gap after the first uap0-presence re-offer on one parked RFCOMM link; it
+/// doubles after each further one (90 s, 180 s, ...).
+pub const PRESENCE_RETRY_COOLDOWN_MS: u64 = 90_000;
+/// uap0-presence re-offers per RFCOMM generation: a busy hotspot must not
+/// re-run SI START on a phone that never comes back.
+pub const MAX_PRESENCE_RETRIES: u8 = 3;
 const MAX_SI_BUSY_RETRIES: u8 = 5;
 #[cfg(any(test, target_os = "nto"))]
 const RFCOMM_PROBE_RETRY_MS: u64 = 5_000;
@@ -115,6 +121,10 @@ impl BtRuntimeState {
         }
         self.write_fallback();
         true
+    }
+
+    pub fn is_fallback(&self, peer_key: &str) -> bool {
+        canonical_mac_from_peer_key(peer_key).is_some_and(|mac| self.fallback_macs.contains(&mac))
     }
 
     pub fn clear_all_fallback(&mut self) -> bool {
@@ -941,6 +951,17 @@ pub fn manual_peer_path() -> PathBuf {
 /// matching the exact `manual_connect` sequence number (`<seq> <key>`) so a
 /// stale file from an earlier tap can never misdirect a later manual connect.
 pub fn read_manual_connect_peer(path: &Path, expected_seq: u32) -> Option<String> {
+    read_manual_connect_key(path, expected_seq).filter(|key| valid_bt_peer_key(key))
+}
+
+/// The wireless Android Auto phone (`aa:XX:...`) the HMI asked SI to connect, for the same
+/// sequenced file. The stock HMI sends that connect after the user accepts the Android Auto
+/// disclaimer (head-unit save 027); it is no CarPlay tap.
+pub fn read_manual_connect_aa_peer(path: &Path, expected_seq: u32) -> Option<String> {
+    read_manual_connect_key(path, expected_seq).filter(|key| key.starts_with("aa:"))
+}
+
+fn read_manual_connect_key(path: &Path, expected_seq: u32) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let line = text.lines().next()?.trim();
     let mut parts = line.split_whitespace();
@@ -950,7 +971,7 @@ pub fn read_manual_connect_peer(path: &Path, expected_seq: u32) -> Option<String
         return None;
     }
     let file_seq: u32 = seq_str.parse().ok()?;
-    (file_seq == expected_seq && valid_bt_peer_key(key)).then(|| key.to_string())
+    (file_seq == expected_seq).then(|| key.to_string())
 }
 
 /// Peers eligible for an explicit manual HMI connect tap. Respects global
@@ -1030,6 +1051,9 @@ pub struct Recovery {
     busy_retries: u8,
     last_start_failed: bool,
     awaiting_media_since: u64,
+    presence_retries: u8,
+    last_presence_retry: Option<u64>,
+    presence_exhausted_noted: bool,
 }
 impl Default for Recovery {
     fn default() -> Self {
@@ -1045,6 +1069,9 @@ impl Default for Recovery {
             busy_retries: 0,
             last_start_failed: false,
             awaiting_media_since: 0,
+            presence_retries: 0,
+            last_presence_retry: None,
+            presence_exhausted_noted: false,
         }
     }
 }
@@ -1259,6 +1286,9 @@ impl Recovery {
                 self.connect_attempts = 0;
                 self.deferred = false;
                 self.last_start_failed = false;
+                self.presence_retries = 0;
+                self.last_presence_retry = None;
+                self.presence_exhausted_noted = false;
                 Stage::Streaming
             }
             ReceiverPhase::Draining => Stage::Draining,
@@ -1365,6 +1395,58 @@ impl Recovery {
         self.bound_reply = None;
         Some(reply)
     }
+    /// True while this live RFCOMM generation has offered no CarPlay session yet
+    /// (still identifying, or iOS declined wireless CarPlay in 0x4300).
+    pub fn is_dormant(&self, generation: u32) -> bool {
+        self.generation == Some(generation) && self.stage == Stage::Dormant
+    }
+    /// True while this live RFCOMM generation waits in `AwaitPeer`: no session
+    /// is starting or running, only the same-peer DNS-SD probe looks for it.
+    pub fn is_parked(&self, generation: u32) -> bool {
+        self.generation == Some(generation) && self.stage == Stage::AwaitPeer
+    }
+    /// uap0 client activity while this link is parked. The phone may be back
+    /// on the AP without publishing `_carplay-ctrl._tcp`, which it does only
+    /// after a fresh 0x4301, so re-offer as a manual tap would. The first one
+    /// goes right away, the next after 90 s, then 180 s; at most
+    /// `MAX_PRESENCE_RETRIES` per generation until a session streams.
+    pub fn presence_retry(&mut self, generation: u32, now: u64, available: bool) -> Option<Vec<u8>> {
+        if !available
+            || !self.is_parked(generation)
+            || self.presence_retries >= MAX_PRESENCE_RETRIES
+        {
+            return None;
+        }
+        if let Some(last) = self.last_presence_retry {
+            let cooldown =
+                PRESENCE_RETRY_COOLDOWN_MS << self.presence_retries.saturating_sub(1).min(8);
+            if now.saturating_sub(last) < cooldown {
+                return None;
+            }
+        }
+        let reply = self.template.clone()?;
+        self.presence_retries += 1;
+        self.last_presence_retry = Some(now);
+        self.stage = Stage::Starting;
+        self.deferred = false;
+        self.probing = false;
+        self.connect_attempts = 0;
+        self.busy_retries = 0;
+        self.bound_reply = None;
+        Some(reply)
+    }
+    /// True once per generation, when the link parks with every presence
+    /// re-offer used up.
+    pub fn take_presence_exhausted(&mut self, generation: u32) -> bool {
+        if !self.is_parked(generation)
+            || self.presence_retries < MAX_PRESENCE_RETRIES
+            || self.presence_exhausted_noted
+        {
+            return false;
+        }
+        self.presence_exhausted_noted = true;
+        true
+    }
     pub fn denied(&mut self, generation: u32) {
         if self.generation != Some(generation) {
             return;
@@ -1383,6 +1465,27 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_connect_file_separates_carplay_taps_from_android_auto_connects() {
+        let path =
+            std::env::temp_dir().join(format!("mhi2q-manual-peer-{}", std::process::id()));
+        std::fs::write(&path, "4 aa:02:11:22:33:44:55\n").unwrap();
+        assert_eq!(read_manual_connect_peer(&path, 4), None, "an AA key is no CarPlay tap");
+        assert_eq!(
+            read_manual_connect_aa_peer(&path, 4).as_deref(),
+            Some("aa:02:11:22:33:44:55")
+        );
+        assert_eq!(read_manual_connect_aa_peer(&path, 5), None, "stale sequence");
+        std::fs::write(&path, "6 bt:02:AA:BB:CC:DD:EE\n").unwrap();
+        assert_eq!(
+            read_manual_connect_peer(&path, 6).as_deref(),
+            Some("bt:02:AA:BB:CC:DD:EE")
+        );
+        assert_eq!(read_manual_connect_aa_peer(&path, 6), None);
+        std::fs::write(&path, "7 aa:02:11:22:33:44:55 extra\n").unwrap();
+        assert_eq!(read_manual_connect_aa_peer(&path, 7), None, "malformed line");
+        let _ = std::fs::remove_file(&path);
+    }
     #[test]
     fn unchanged_bt_waits_for_native_end_then_same_peer_probe() {
         let mut r = Recovery::default();
@@ -1781,5 +1884,100 @@ mod tests {
             r.awaiting_media_tick(5, 108_000, true),
             ConnectRetryAction::RetryConnect(_)
         ));
+    }
+
+    #[test]
+    fn presence_retry_reoffers_parked_link_with_doubling_cooldown_and_cap() {
+        let mut r = Recovery::default();
+        r.reset(Some(5));
+        assert_eq!(r.presence_retry(5, 0, true), None); // Dormant, no template.
+        assert!(r.offer(5, vec![0x43, 0x01]));
+        assert_eq!(r.presence_retry(5, 0, true), None); // Starting.
+        r.set_bound_reply(5, vec![0x43, 0x01, 0x99]);
+        r.started(5, true, 1_000);
+        assert_eq!(r.presence_retry(5, 2_000, true), None); // AwaitingMedia.
+        assert!(matches!(r.awaiting_media_tick(5, 26_000, true), ConnectRetryAction::RetryConnect(_)));
+        assert!(matches!(r.awaiting_media_tick(5, 51_000, true), ConnectRetryAction::BounceReceiver(_)));
+        r.started(5, true, 52_000);
+        assert_eq!(r.awaiting_media_tick(5, 77_000, true), ConnectRetryAction::Exhausted);
+        assert!(r.connect_attempts_exhausted());
+        assert!(r.is_parked(5));
+        assert!(!r.is_parked(4));
+        // A same-peer probe is in flight; the presence retry supersedes it.
+        assert_eq!(r.probe_due(82_000, true), Some(5));
+        assert_eq!(r.presence_retry(4, 83_000, true), None); // Wrong generation.
+        assert_eq!(r.presence_retry(5, 83_000, false), None); // Phone not available.
+        // First retry after exhaustion is allowed at once, like a manual tap.
+        assert_eq!(r.presence_retry(5, 83_000, true), Some(vec![0x43, 0x01]));
+        assert!(r.is_starting(5));
+        assert!(!r.is_probing());
+        assert!(!r.connect_attempts_exhausted());
+        assert_eq!(r.reachable(5, true), None); // The cancelled probe cannot start it twice.
+        assert_eq!(r.presence_retry(5, 83_001, true), None); // Starting.
+        r.started(5, true, 84_000);
+        // Fresh 3-attempt budget; the bound reply was dropped, the template is re-sent.
+        assert_eq!(
+            r.awaiting_media_tick(5, 109_000, true),
+            ConnectRetryAction::RetryConnect(vec![0x43, 0x01])
+        );
+        assert!(r.observe(5, ReceiverPhase::Ended, 110_000));
+        assert!(r.is_parked(5));
+        assert!(!r.take_presence_exhausted(5));
+        // Second re-offer 90 s after the first.
+        let second = 83_000 + PRESENCE_RETRY_COOLDOWN_MS;
+        assert_eq!(r.presence_retry(5, second - 1, true), None);
+        assert!(r.is_parked(5));
+        assert_eq!(r.presence_retry(5, second, true), Some(vec![0x43, 0x01]));
+        r.started(5, true, second + 1_000);
+        assert!(r.observe(5, ReceiverPhase::Ended, second + 2_000));
+        // Third re-offer 180 s after the second.
+        let third = second + 2 * PRESENCE_RETRY_COOLDOWN_MS;
+        assert_eq!(r.presence_retry(5, third - 1, true), None);
+        assert_eq!(r.presence_retry(5, third, true), Some(vec![0x43, 0x01]));
+        r.started(5, true, third + 1_000);
+        assert!(!r.take_presence_exhausted(5)); // Not parked: the third offer is running.
+        assert!(r.observe(5, ReceiverPhase::Ended, third + 2_000));
+        // Budget used up: no fourth, however long the phone stays away.
+        assert_eq!(MAX_PRESENCE_RETRIES, 3);
+        assert_eq!(r.presence_retry(5, third + 100 * PRESENCE_RETRY_COOLDOWN_MS, true), None);
+        assert!(r.take_presence_exhausted(5));
+        assert!(!r.take_presence_exhausted(5)); // Reported once.
+        // A manual tap still works, and a session that streams restores the budget.
+        assert_eq!(r.manual_connect(5, true), Some(vec![0x43, 0x01]));
+        r.started(5, true, third + 3_000);
+        assert!(r.observe(5, ReceiverPhase::Streaming, third + 4_000));
+        assert!(r.observe(5, ReceiverPhase::Ended, third + 5_000));
+        assert_eq!(r.presence_retry(5, third + 5_001, true), Some(vec![0x43, 0x01]));
+        // A new link generation starts without a cooldown.
+        r.reset(Some(5));
+        assert!(r.offer(5, vec![0x43, 0x02]));
+        r.started(5, false, 200_000); // SI busy -> AwaitPeer.
+        assert_eq!(r.presence_retry(5, 200_001, true), Some(vec![0x43, 0x02]));
+        // Blocked (wired owns SI) and policy-denied links are never re-offered.
+        r.reset(Some(6));
+        assert!(r.offer(6, vec![1]));
+        r.started(6, true, 0);
+        assert!(r.observe(6, ReceiverPhase::Blocked, 1));
+        assert!(!r.is_parked(6));
+        assert_eq!(r.presence_retry(6, 2, true), None);
+        r.reset(Some(7));
+        assert!(r.offer(7, vec![1]));
+        r.denied(7);
+        assert_eq!(r.presence_retry(7, 1, true), None);
+    }
+
+    #[test]
+    fn bt_fallback_membership_follows_add_and_clear() {
+        let fb = std::env::temp_dir().join(format!("mhi2q-fb-member-{}", std::process::id()));
+        let rf = std::env::temp_dir().join(format!("mhi2q-rf-member-{}", std::process::id()));
+        let mut bt = BtRuntimeState::new(fb.clone(), rf);
+        assert!(!bt.is_fallback("bt:06:05:04:03:02:01"));
+        assert!(bt.add_fallback("bt:06:05:04:03:02:01"));
+        assert!(bt.is_fallback("bt:06:05:04:03:02:01"));
+        assert!(!bt.is_fallback("bt:16:15:14:13:12:11"));
+        assert!(!bt.is_fallback("not-a-key"));
+        assert!(bt.clear_fallback("bt:06:05:04:03:02:01"));
+        assert!(!bt.is_fallback("bt:06:05:04:03:02:01"));
+        let _ = std::fs::remove_file(&fb);
     }
 }

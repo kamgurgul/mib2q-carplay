@@ -46,6 +46,14 @@ void aa_nav_translate(unsigned char channel, const void *shared) {
 void aa_nav_set_channel(unsigned channel) {
     (void)channel;
 }
+static const struct aa_geometry test_geometry = {AA_CODEC_RES_1080P, 1920, 1080, AA_VIEW_W, AA_VIEW_H};
+static int geometry_inits;
+void aa_geometry_init(void) {
+    geometry_inits++;
+}
+const struct aa_geometry *aa_geometry(void) {
+    return &test_geometry;
+}
 int aa_dpi(void) {
     return AA_DPI_DEFAULT;
 }
@@ -138,6 +146,21 @@ int main(void) {
     const struct aa_profile *p5152 = &profiles[1], *got;
     int pinned;
     unsigned char sink[0x50] = {0};
+
+    logfile = tmpfile();
+    assert(logfile);
+    aa_verbose = 0;
+    aa_debug("trace");
+    assert(ftell(logfile) == 0);
+    aa_log("error");
+    assert(ftell(logfile) > 0);
+    aa_verbose = 1;
+    long before = ftell(logfile);
+    aa_debug("trace");
+    assert(ftell(logfile) > before);
+    fclose(logfile);
+    logfile = NULL;
+    aa_verbose = 0;
 
     /* Validated combination: pinned, the exact profile. */
     load_receiver(p5152, 0x40000000u);

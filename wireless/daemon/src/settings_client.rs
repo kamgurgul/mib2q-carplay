@@ -161,7 +161,7 @@ pub fn start(policy: PolicySender) {
                     .and_then(|sa| TcpStream::connect_timeout(&sa, Duration::from_secs(2)).ok());
                 let Some(stream) = connected else {
                     if !logged_wait {
-                        eprintln!("[settings-client] waiting for Java settings server on {addr}");
+                        verbose_log!("[settings-client] waiting for Java settings server on {addr}");
                         logged_wait = true;
                     }
                     std::thread::sleep(Duration::from_millis(500));
@@ -174,7 +174,7 @@ pub fn start(policy: PolicySender) {
                     if !got_snapshot {
                         got_snapshot = true;
                         logged_wait = false;
-                        eprintln!("[settings-client] connected to {addr}");
+                        verbose_log!("[settings-client] connected to {addr}");
                     }
                     match event {
                         SettingsEvent::Snapshot(snap) => {
@@ -192,7 +192,7 @@ pub fn start(policy: PolicySender) {
                             policy.forget_peer(key);
                         }
                         SettingsEvent::Wake => {
-                            eprintln!("[settings-client] received wireless wake signal");
+                            verbose_log!("[settings-client] received wireless wake signal");
                             policy.wake();
                         }
                     }
@@ -200,7 +200,7 @@ pub fn start(policy: PolicySender) {
                 if got_snapshot {
                     eprintln!("[settings-client] disconnected from {addr}; reconnecting");
                 } else if !logged_wait {
-                    eprintln!("[settings-client] waiting for Java settings server on {addr}");
+                    verbose_log!("[settings-client] waiting for Java settings server on {addr}");
                     logged_wait = true;
                 }
                 std::thread::sleep(Duration::from_millis(500));

@@ -54,15 +54,32 @@ int altr_grid_rects(int width, int height, altr_rect_t *out, int max);
 typedef void (*altr_frame_cb)(void *user, const altr_frame_t *f);
 
 /* What the renderer shows of each decoded picture: the view_w x view_h rectangle
- * at (crop_x, crop_y), presented 1:1 in the cluster window. stream_w/h is the coded
- * size the hardware decoder is opened with. CarPlay AltScreen: stream = view, crop
- * 0,0. Android Auto: a 1920x1080 stream whose centred 1440x540 viewport is the
- * cockpit terminal. */
+ * at (crop_x, crop_y), presented in the out_w x out_h cluster window (0 = the view's
+ * own size, 1:1). stream_w/h is the coded size the hardware decoder is opened with.
+ * CarPlay AltScreen: stream = view, crop 0,0. Android Auto: a 1920x1080 stream whose
+ * centred 1440x540 viewport is the cockpit terminal, or (wireless) a 1280x720 stream
+ * whose centred 1280x480 viewport is enlarged to it. */
 typedef struct altr_view {
     int stream_w, stream_h;
     int crop_x, crop_y;
     int view_w, view_h;
+    int out_w, out_h;
 } altr_view_t;
+
+/* Window size a view is presented in. */
+static inline int altr_view_out_w(const altr_view_t *v) {
+    return v->out_w > 0 ? v->out_w : v->view_w;
+}
+static inline int altr_view_out_h(const altr_view_t *v) {
+    return v->out_h > 0 ? v->out_h : v->view_h;
+}
+
+/* The Android Auto hook's stream record, "<stream w> <stream h> <view w> <view h>": fills
+ * v with that stream's centred view for an out_w x out_h window and returns 1. Returns 0
+ * and leaves v alone for a record that is not four sane numbers: a view larger than its
+ * stream or than the window, odd sizes, a stream above 1920x1088, or a view of another
+ * shape than the window (it would be shown distorted). */
+int altr_view_from_record(const char *text, int out_w, int out_h, altr_view_t *v);
 
 /* out = the part of in that v shows, sharing in's planes (no copy). The crop is
  * clamped into the picture and kept on even (chroma) coordinates; a picture

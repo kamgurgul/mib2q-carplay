@@ -7,6 +7,7 @@
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
+int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     (void)fmt;
 }

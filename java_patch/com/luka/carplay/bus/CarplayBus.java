@@ -245,7 +245,9 @@ public final class CarplayBus {
         int generation;
         synchronized (lock) {
             if (!running || out == null) {
-                Log.w(TAG, "send dropped (no connection) type=0x" + Integer.toHexString(type));
+                // Android Auto can request sticky state before a CarPlay bus exists.
+                if (type == CMD_SYNC_REQ) Log.i(TAG, "Sync skipped while bus disconnected");
+                else Log.w(TAG, "send dropped (no connection) type=0x" + Integer.toHexString(type));
                 return false;
             }
             generation = connectionGeneration;

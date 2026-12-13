@@ -327,7 +327,9 @@ void si_control_tick(void *ctx) {
     for (unsigned i=0;i<SI_CONTROL_PHONES;++i) {
         struct phone *p=&control.phones[i];
         pthread_mutex_lock(&lock);
-        uint32_t id=p->removing && p->id!=state.device?p->id:0;
+        /* Idle SI can still report the last device id. Match native remove_phone's
+         * ownership check, or REMOVE stays pending and every new UPSERT is busy. */
+        uint32_t id=p->removing && (state.app==-1 || p->id!=state.device)?p->id:0;
         pthread_mutex_unlock(&lock);
         if (id && control.ops.remove(ctx,id)==SI_OK) {
             pthread_mutex_lock(&lock); p->present=0; p->removing=0; pthread_mutex_unlock(&lock);

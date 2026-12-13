@@ -60,6 +60,7 @@ public final class WirelessSettings {
             } catch (Throwable t) {
                 Log.w(TAG, "Bluetooth guard: " + t);
             }
+            if (Log.isInfoEnabled()) SmartphoneDeviceListLogger.start(fw);
         } catch (Throwable t) {
             Log.w(TAG, "boot: " + t);
         }
@@ -88,6 +89,11 @@ public final class WirelessSettings {
 
     public static boolean isWirelessAaEnabled() {
         return wirelessAa != 0;
+    }
+
+    /** Local projection can use WLAN without a phone or SIM providing an Internet uplink. */
+    public static boolean isProjectionHotspotOnly() {
+        return started && wifiInternet == 0 && (wireless != 0 || wirelessAa != 0);
     }
 
     public static boolean isWifiInternetEnabled() {

@@ -131,6 +131,8 @@ sh scripts/test_install_dio.sh
 
 printf '%-32s ' logging_mib_test
 sh scripts/test_logging_mib.sh
+printf '%-32s ' aa_extract_test
+sh scripts/test_aa_extract.sh
 printf '%-32s ' gem_menu_test
 sh scripts/test_gem_menu.sh
 
@@ -276,6 +278,7 @@ printf '%-32s ' aa_uiconfig_test
 cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
     "-DAA_VIEW_PATH=\"$OUT/aa_view\"" "-DAA_FILE_INSETS=\"$OUT/aa_insets\"" "-DAA_FILE_DPI=\"$OUT/aa_dpi\"" \
     "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" \
+    "-DAA_STREAM_PATH=\"$OUT/aa_stream\"" \
     tests/aa_uiconfig_test.c -ldl -o "$OUT/aa_uiconfig"
 "$OUT/aa_uiconfig"
 

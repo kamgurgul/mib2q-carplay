@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
+int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     (void)fmt;
 }

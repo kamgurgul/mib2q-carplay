@@ -11,6 +11,7 @@
  * Copyright (c) 2026 LuKa (@LuKa_dev)
  */
 
+#include "../common/render_log.h"
 #include "log_stamp.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,14 +125,10 @@ static void prepare_engine_scene(cr_scene_t *scene, const maneuver_state_t *m) {
     /* The canonical small composition paints the entire source in both stages. */
     view.compact = 1;
     render_get_layout_matrix(view.projection);
-    unsigned before = cr_scene_info(scene)->builds;
     if (!cr_scene_prepare(scene, &in, &view)) {
         fprintf(stderr, "scene: invalid input; ordinary maneuver fallback\n");
         return;
     }
-    const cr_scene_info_t *info = cr_scene_info(scene);
-    if (info->builds != before)
-        fprintf(stderr, "scene: kind=%d fallback=%d commands=%u\n", info->kind, info->fallback, info->command_count);
 }
 static void prepare_engine_scenes(void) {
     prepare_engine_scene(g_engine.current_scene, &g_engine.current);
@@ -447,7 +444,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 #endif
 
-    fprintf(stderr, "%s maneuver_render: starting %dx%d\n", log_stamp(), WINDOW_W, WINDOW_H);
+    render_debug("%s maneuver_render: starting %dx%d\n", log_stamp(), WINDOW_W, WINDOW_H);
 
 #ifdef PLATFORM_QNX
     /* Raise our scheduling priority to match native HMI graphics workers
@@ -463,7 +460,7 @@ int main(int argc, char **argv) {
     if (setprio(0, 15) < 0) {
         fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n", strerror(errno));
     } else {
-        fprintf(stderr, "maneuver_render: priority raised to 15\n");
+        render_debug("maneuver_render: priority raised to 15\n");
     }
 #endif
 
@@ -486,7 +483,7 @@ int main(int argc, char **argv) {
 
     int fb_w, fb_h;
     platform_get_framebuffer_size(&fb_w, &fb_h);
-    fprintf(stderr, "maneuver_render: framebuffer %dx%d\n", fb_w, fb_h);
+    render_debug("maneuver_render: framebuffer %dx%d\n", fb_w, fb_h);
 
     maneuver_scene_provider_t provider = {0};
     provider.handles = scene_handles;

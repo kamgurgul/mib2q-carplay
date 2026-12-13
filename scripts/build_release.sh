@@ -2,7 +2,7 @@
 # Build a complete, versioned release: release/mib2q-carplay-<version>/ and its .zip.
 #
 #   ./scripts/build_release.sh              # the newest docs/release/CHANGELOG-<version>.md, full build first
-#   VERSION=1.5 ./scripts/build_release.sh  # another version (its RELEASE_NOTES-<version>.md must exist)
+#   VERSION=1.6 ./scripts/build_release.sh  # explicit version (its RELEASE_NOTES-<version>.md must exist)
 #   NO_BUILD=1 ./scripts/build_release.sh   # reuse the current staged build
 #
 # Layout:
@@ -35,7 +35,7 @@ FFMPEG_LICENSE_URL="https://raw.githubusercontent.com/FFmpeg/FFmpeg/n6.1.5/COPYI
 [ -f "$NOTES" ] || { echo "ERROR: missing $NOTES (release notes for $VERSION; VERSION=x.y builds another release)"; exit 1; }
 
 if [ "${NO_BUILD:-0}" != 1 ]; then
-    bash "$PROJECT_DIR/scripts/build_all.sh"
+    CARPLAY_BUILD_ID="$VERSION" bash "$PROJECT_DIR/scripts/build_all.sh"
 fi
 
 RELEASE_FILES="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh
@@ -78,7 +78,7 @@ cp -R "$MODS/menu_install_MoreIncredibleBash/mod/carplay_menu" "$OUT/SD-CARD/mod
 
 # Extras: single M.I.B. mods (the setup covers install + menu)
 for m in uninstall logging altscreen_on altscreen_off rgd_enable rgd_disable \
-         altscreen_grid altscreen_safearea extract_lsd aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
+         altscreen_grid altscreen_safearea extract_lsd aa_extract aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
     src="$MODS/${m}_MoreIncredibleBash/mod"
     [ -s "$src/custom.sh" ] || { echo "ERROR: missing $src/custom.sh"; exit 1; }
     mkdir -p "$OUT/extras/MIB-mods/$m/mod"
@@ -96,8 +96,15 @@ cp "$NOTES" "$OUT/RELEASE_NOTES.md"
 cp "$PROJECT_DIR/docs/release/THIRD_PARTY_NOTICES.md" "$OUT/THIRD_PARTY_NOTICES.md"
 cp "$PROJECT_DIR/LICENSE" "$OUT/LICENSE"
 echo "$VERSION" > "$OUT/VERSION"
-curl -fsSL "$FFMPEG_LICENSE_URL" -o "$OUT/licenses/FFmpeg-COPYING.LGPLv2.1" \
-    || { echo "ERROR: could not fetch the FFmpeg LGPL text ($FFMPEG_LICENSE_URL)"; exit 1; }
+# Prefer the license from the same FFmpeg sources used by build_altscreen_render.sh.
+FFMPEG_TAR="$PROJECT_DIR/build/ffmpeg-6.1.5.tar.gz"
+FFMPEG_LICENSE="$OUT/licenses/FFmpeg-COPYING.LGPLv2.1"
+if [ -s "$FFMPEG_TAR" ]; then
+    tar -xOzf "$FFMPEG_TAR" ffmpeg-6.1.5/COPYING.LGPLv2.1 > "$FFMPEG_LICENSE"
+else
+    curl -fsSL "$FFMPEG_LICENSE_URL" -o "$FFMPEG_LICENSE"
+fi
+[ -s "$FFMPEG_LICENSE" ] || { echo "ERROR: missing FFmpeg LGPL text"; exit 1; }
 # Wireless CarPlay: Opus (built into libcarplay_hook.so), Monocypher (pairing), json-rust (daemon).
 [ -s "$PROJECT_DIR/build/opus-LICENSE.txt" ] && cp "$PROJECT_DIR/build/opus-LICENSE.txt" "$OUT/licenses/Opus-COPYING.txt"
 cp "$PROJECT_DIR/hook/wireless/monocypher/LICENCE.md" "$OUT/licenses/Monocypher-LICENCE.md"

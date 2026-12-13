@@ -246,7 +246,7 @@ void aa_tee_reset(const char *reason) {
     pthread_mutex_lock(&lock);
     reset_locked(0);
     pthread_mutex_unlock(&lock);
-    aa_log("tee.reset reason=%s", reason);
+    aa_debug("tee.reset reason=%s", reason);
 }
 
 void aa_tee_next_playback(const char *reason) {
@@ -255,7 +255,7 @@ void aa_tee_next_playback(const char *reason) {
     kept = codec_fresh && codec_size > 0;
     reset_locked(kept);
     pthread_mutex_unlock(&lock);
-    aa_log("tee.reset reason=%s%s", reason, kept ? " keep_codec=1" : "");
+    aa_debug("tee.reset reason=%s%s", reason, kept ? " keep_codec=1" : "");
 }
 
 /* ---- writer thread ---- */
@@ -323,11 +323,11 @@ static void kf_wait_served(struct kf_wait *w, uint64_t seq) {
     if (!w->since) return;
     ms = (unsigned long long)(tee_mono_ms() - w->since);
     if (w->had_none)
-        aa_log("tee.client keyframe after %llu ms (the tee had none: waited for the phone's next one)", ms);
+        aa_debug("tee.client keyframe after %llu ms (the tee had none: waited for the phone's next one)", ms);
     else if (seq < w->fresh_seq)
-        aa_log("tee.client keyframe after %llu ms (cached)", ms);
+        aa_debug("tee.client keyframe after %llu ms (cached)", ms);
     else
-        aa_log("tee.client keyframe after %llu ms (stream start)", ms);
+        aa_debug("tee.client keyframe after %llu ms (stream start)", ms);
     w->since = 0;
     w->had_none = 0;
 }
@@ -386,7 +386,7 @@ static void *writer(void *arg) {
                 pthread_mutex_unlock(&lock);
                 kw.since = tee_mono_ms();
                 kw.had_none = 0;
-                aa_log("tee.client connected");
+                aa_debug("tee.client connected");
             }
         }
         if (cfd < 0) continue;
@@ -405,7 +405,7 @@ static void *writer(void *arg) {
             if (r == 0) {
                 close(cfd);
                 cfd = -1;
-                aa_log("tee.client closed its end sent=%lu drops=%lu", sent_aus, drops);
+                aa_debug("tee.client closed its end sent=%lu drops=%lu", sent_aus, drops);
                 kf_wait_dropped(&kw);
                 continue;
             }
@@ -422,7 +422,7 @@ static void *writer(void *arg) {
             pthread_mutex_unlock(&lock);
             close(cfd);
             cfd = -1;
-            aa_log("tee.client closed (new stream)");
+            aa_debug("tee.client closed (new stream)");
             kf_wait_dropped(&kw);
             continue;
         }
@@ -507,6 +507,6 @@ int aa_tee_start(int port) {
     }
     pthread_detach(t);
     started = 1;
-    aa_log("tee.listen 127.0.0.1:%d", port);
+    aa_debug("tee.listen 127.0.0.1:%d", port);
     return 0;
 }

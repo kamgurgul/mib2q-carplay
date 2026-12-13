@@ -60,27 +60,36 @@ static int receiver_available(void) {
     return ok && (held.l_type==F_UNLCK ||
         (held.l_pid>1 && (uint32_t)held.l_pid==si_control_owner_pid()));
 }
+/* SI's own device-record method bits are not the DSI CONNECTIONMETHOD_* bits it publishes:
+ * the stock SI converts them for the HMI (0x170dfc in MU1316's smartphone_integrator):
+ * 0x1 MirrorLink -> 1, 0x2 CarPlay -> 4 (CARPLAYVERIFIED), 0x4 GAL -> 8, 0x8 CarLife -> 32.
+ * Writing DSI GAL (8) made a wireless Android Auto phone a CarLife device: the MMI offered it
+ * as Baidu CarLife and SI refused to start it as GAL (head-unit saves 024-026). */
+#define SI_RECORD_METHOD_CARPLAY 0x2u
+#define SI_RECORD_METHOD_GAL     0x4u
 static int upsert(void *ctx, uint32_t *id, const char *key, const char *name) {
     const struct si_cave_header *h=hdr();
     if (!h) return SI_UNAVAILABLE;
     void *dp=data(ctx);
     void *record=*id?find(dp,*id):NULL;
+    int is_gal = (key && strncmp(key, "aa:", 3) == 0);
     if (record) {
         if (get(record,28)!=2) return SI_DENIED;
+        /* A device announced by an older adapter build still carries the CarLife bit. */
+        if (is_gal && get(record,32)!=SI_RECORD_METHOD_GAL) put(record,32,SI_RECORD_METHOD_GAL);
         string_set((char *)record+36,name); publish(ctx); return SI_OK;
     }
     union { uint64_t alignment; unsigned char bytes[RECORD_SIZE]; } temporary;
     memset(&temporary,0,sizeof(temporary));
     ((void (*)(void *))(uintptr_t)h->record_ctor)(temporary.bytes);
     void *info=temporary.bytes+8;
-    int is_gal = (key && strncmp(key, "aa:", 3) == 0);
     if (is_gal) {
         *(uint16_t *)((char *)info+8)=0x18d1;  /* Google VID */
         *(uint16_t *)((char *)info+10)=0x2d00; /* AOAP PID */
-        put(info,20,2); put(info,24,8);        /* CONNECTIONTYPE_WLAN=2, CONNECTIONMETHOD_GAL=8 */
+        put(info,20,2); put(info,24,SI_RECORD_METHOD_GAL);     /* WLAN, GAL (published as 8) */
     } else {
         *(uint16_t *)((char *)info+8)=0x05ac;
-        put(info,20,2); put(info,24,2);
+        put(info,20,2); put(info,24,SI_RECORD_METHOD_CARPLAY); /* WLAN, CarPlay (published as 4) */
     }
     put(info,188,0); put(info,192,0);
     string_set((char *)info+28,name); string_set((char *)info+68,key);
@@ -205,7 +214,7 @@ int32_t si_native_connect(void *controller, uint32_t device, uint32_t app) {
     void *dp=data(&ctx), *r=find(dp,device);
     if (r && get(r,28)==2) {
         int expected = si_control_wireless_app(device);
-        if (expected < 0) expected = (get(r,32)==8) ? 1 : 0;
+        if (expected < 0) expected = (get(r,32) & SI_RECORD_METHOD_GAL) ? 1 : 0;
         if (app != (uint32_t)expected) return 1;
         return si_control_connect_wireless(&ctx, device) ? 0 : 1;
     }

@@ -27,6 +27,8 @@ final class RgdModule implements Module {
      * effect on the next phone reconnect — no reboot. Persistent marker survives a
      * reboot; the /tmp one does not. */
     private static final String[] DISABLE_MARKERS = {"/mnt/app/carplay_rgd.disabled", "/tmp/carplay_rgd.disabled"};
+    private static final File PER_ROUTE = new File("/mnt/app/root/carplay_rgd_per_route");
+    private boolean sessionTakeover;
     private RouteGuidance rg;
     private FrameworkRef.ServiceHandle naviHandle;
 
@@ -39,6 +41,15 @@ final class RgdModule implements Module {
             }
         }
         return false;
+    }
+
+    static boolean useSessionTakeover(int owner, File perRoute) {
+        if (owner != CarPlayApp.OWNER_CARPLAY) return false;
+        try {
+            return !perRoute.exists();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     public String name() {
@@ -70,23 +81,19 @@ final class RgdModule implements Module {
          * fresh BAPBridge each call → would re-wrap the gate every retry).  rg.start() is
          * idempotent (returns early if already running). */
         if (rg == null) {
-            RouteGuidance r = new RouteGuidance();
+            int owner = CarPlayApp.sessionOwner();
+            sessionTakeover = useSessionTakeover(owner, PER_ROUTE);
+            RouteGuidance r = new RouteGuidance(owner == CarPlayApp.OWNER_CARPLAY && !sessionTakeover);
             if (!r.init(navi)) {
                 /* BAPBridge init (ClusterService) not ready */
                 return false;
             }
             rg = r;
         }
-        /* REPLACE: don't report started until the RG gate is actually shut.  engageTakeover
-         * returns false while ClusterService isn't up yet → CarPlayApp keeps retrying, so a
-         * connected session with no CarPlay navigation still gets stock RG blocked.
-         * Android Auto takes over per phone route instead: BAPBridge.onStart() stops native
-         * guidance and shuts the gate for each route and onShutdown() reopens it, so Audi
-         * navigation keeps working while an Android phone is connected. */
-        if (CarPlayApp.sessionOwner() == CarPlayApp.OWNER_CARPLAY && !rg.engageTakeover()) {
-            return false;
-        }
-        if (!rg.isRunning()) rg.start(); /* subscribe only after gate is shut */
+        /* Keep the same policy across startup retries. In per-route mode onStart()
+         * claims guidance and onRouteEnd() returns it to Audi, as on Android Auto. */
+        if (sessionTakeover && !rg.engageTakeover()) return false;
+        if (!rg.isRunning()) rg.start();
         return true;
     }
 

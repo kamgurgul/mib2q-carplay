@@ -65,12 +65,19 @@
  * (0..540 / 0..1440) for full, classic, sport, in that order. Read at phone connect and sent
  * as written (measured on the owner's car, so not moved with the layout).
  *
+ * 720p geometry (aa_hook.h; the wireless default): the stream is 1280x720 with margins 0 x 240,
+ * a centred 1280x480 viewport that altscreen_render enlarges by 9/8 to the 1440x540 terminal.
+ * Presets, the insets file and the view record stay in 1440x540 panel pixels; each inset and
+ * the density are multiplied by 8/9 when they are sent, so the phone's layout lands on the
+ * same panel area. The frame around the viewport is then 120 120 0 0.
+ *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "aa_hook.h"
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,8 +90,78 @@
 #define UI_THEME_LIGHT       1u
 #define UI_THEME_DARK        2u
 #define UI_ELEMENT_TURN_CARD 5u   /* UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE */
-#define VP_OX                ((uint32_t)AA_MARGIN_W / 2u)
-#define VP_OY                ((uint32_t)AA_MARGIN_H / 2u)
+
+/* ---- stream geometry (aa_hook.h) ---- */
+
+static const struct aa_geometry geo_1080p = {AA_CODEC_RES_1080P, 1920, 1080, AA_VIEW_W, AA_VIEW_H};
+static const struct aa_geometry geo_720p = {AA_CODEC_RES_720P, 1280, 720, 1280, 480};
+static const struct aa_geometry *geo = &geo_1080p;
+
+const struct aa_geometry *aa_geometry(void) {
+    return geo;
+}
+
+static int wireless_mode(void) {
+    const char *wl = getenv("AA_WIRELESS_MODE");
+    return wl && wl[0] == '1' && wl[1] == '\0';
+}
+
+/* QNX /tmp is /dev/shmem (no rename, save 035). As for aa_trip, overwrite a
+ * fixed-size record without truncating. The tee listens only after this returns,
+ * and the renderer reads only after connect. */
+static int geometry_publish(const struct aa_geometry *g) {
+    char record[sizeof("1920 1080 1440 540\n")];
+    int len = snprintf(record, sizeof(record), "%4d %4d %4d %3d\n", g->stream_w, g->stream_h, g->view_w, g->view_h);
+    if (len != (int)sizeof(record) - 1) return EINVAL;
+    int fd = open(AA_STREAM_PATH, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return errno;
+    ssize_t n;
+    do { n = pwrite(fd, record, (size_t)len, 0); } while (n < 0 && errno == EINTR);
+    int err = n < 0 ? errno : (n == len ? 0 : EIO);
+    if (close(fd) != 0 && !err) err = errno;
+    return err;
+}
+
+void aa_geometry_init(void) {
+    int wl = wireless_mode();
+    const char *why;
+    if (aa_marker(AA_MARKER_720P)) {
+        geo = &geo_720p;
+        why = "aa_cluster.720p";
+    } else if (wl && !aa_marker(AA_MARKER_WIRELESS_1080P)) {
+        geo = &geo_720p;
+        why = "wireless";
+    } else {
+        geo = &geo_1080p;
+        why = wl ? "aa_cluster.wireless_1080p" : "default";
+    }
+    int err = geometry_publish(geo);
+    if (err) {
+        /* Without the record the renderer shows the 1080p viewport: stay on it, and leave no
+         * record of another session behind. */
+        unlink(AA_STREAM_PATH);
+        aa_log("geometry.publish_failed path=%s errno=%d wanted=%dx%d -> 1920x1080", AA_STREAM_PATH, err, geo->stream_w,
+               geo->stream_h);
+        geo = &geo_1080p;
+        why = "no_record";
+    }
+    aa_log("geometry stream=%dx%d viewport=%dx%d reason=%s", geo->stream_w, geo->stream_h, geo->view_w, geo->view_h,
+           why);
+}
+
+/* Viewport origin in the coded picture = half of each margin. */
+static uint32_t vp_ox(void) {
+    return (uint32_t)(geo->stream_w - geo->view_w) / 2u;
+}
+static uint32_t vp_oy(void) {
+    return (uint32_t)(geo->stream_h - geo->view_h) / 2u;
+}
+
+/* Panel pixels (1440x540) -> pixels of this session's viewport, rounded. Both axes share the
+ * factor: every geometry keeps the terminal's 8:3 shape. */
+static uint32_t px(uint32_t panel) {
+    return (panel * (uint32_t)geo->view_w + AA_VIEW_W / 2u) / AA_VIEW_W;
+}
 
 /* The layout the presets were measured on (LayoutMIB2HighB9 / B9Sport). */
 #define REF_MAP_Y    26
@@ -162,7 +239,7 @@ static void load_insets(void) {
     for (i = 0; i < 3; i++)
         for (j = 0; j < 4; j++) preset[i][j] = v[i * 4 + j];
     preset_file = 1;
-    aa_log("uiconfig.insets from file");
+    aa_debug("uiconfig.insets from file");
 }
 
 /* Cockpit view record from Java: 0 full, 1 classic, 2 sport; -1 unknown (no file yet /
@@ -285,17 +362,18 @@ static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigne
     if (max < UICONFIG_MAX) return 0;
     view_insets(view, geo_dx, geo_y, vi);
     if (conn_legacy) {
-        k = insets_field(ui + nu, max - nu, 0x12, vi[0] + VP_OY, vi[1] + VP_OY, vi[2] + VP_OX, vi[3] + VP_OX);
+        k = insets_field(ui + nu, max - nu, 0x12, px(vi[0]) + vp_oy(), px(vi[1]) + vp_oy(), px(vi[2]) + vp_ox(),
+                         px(vi[3]) + vp_ox());
         if (!k) return 0;
         nu += k;
     } else {
-        k = insets_field(ui + nu, max - nu, 0x0a, VP_OY, VP_OY, VP_OX, VP_OX);
+        k = insets_field(ui + nu, max - nu, 0x0a, vp_oy(), vp_oy(), vp_ox(), vp_ox());
         if (!k) return 0;
         nu += k;
-        k = insets_field(ui + nu, max - nu, 0x12, vi[0], vi[1], vi[2], vi[3]);
+        k = insets_field(ui + nu, max - nu, 0x12, px(vi[0]), px(vi[1]), px(vi[2]), px(vi[3]));
         if (!k) return 0;
         nu += k;
-        k = insets_field(ui + nu, max - nu, 0x1a, vi[0], vi[1], vi[2], vi[3]);
+        k = insets_field(ui + nu, max - nu, 0x1a, px(vi[0]), px(vi[1]), px(vi[2]), px(vi[3]));
         if (!k) return 0;
         nu += k;
     }
@@ -309,15 +387,22 @@ static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigne
     return nu;
 }
 
+/* Density for the 1440x540 panel (default or file), scaled like the insets: a smaller viewport
+ * shown enlarged needs a proportionally lower density for the same size on the panel. */
 int aa_dpi(void) {
-    int v, d = AA_DPI_DEFAULT;
+    int v, d = AA_DPI_DEFAULT, sent;
     FILE *f = fopen(AA_FILE_DPI, "r");
     if (f) {
         if (fscanf(f, "%d", &v) == 1 && v >= 80 && v <= 400) d = v;
         fclose(f);
     }
-    aa_log("uiconfig.dpi %d%s", d, d == AA_DPI_DEFAULT ? "" : " (file)");
-    return d;
+    sent = (int)px((uint32_t)d);
+    if (sent == d)
+        aa_debug("uiconfig.dpi %d%s", d, d == AA_DPI_DEFAULT ? "" : " (file)");
+    else
+        aa_debug("uiconfig.dpi %d%s -> %d for the %dx%d viewport", d, d == AA_DPI_DEFAULT ? "" : " (file)", sent,
+                 geo->view_w, geo->view_h);
+    return sent;
 }
 
 /* 30 unless the shared frame-rate file says 60 (read at phone connect). The cockpit captures
@@ -325,9 +410,8 @@ int aa_dpi(void) {
  * Auto, cap at 30 fps to protect Wi-Fi bandwidth for main-screen + cluster H.264 streams. */
 int aa_fps(void) {
     int v = 0, f = 30;
-    const char *wl = getenv("AA_WIRELESS_MODE");
-    if (wl && wl[0] == '1' && wl[1] == '\0') {
-        aa_log("uiconfig.fps 30 (wireless)");
+    if (wireless_mode()) {
+        aa_debug("uiconfig.fps 30 (wireless)");
         return 30;
     }
     FILE *file = fopen(AA_FILE_FPS, "r");
@@ -335,7 +419,7 @@ int aa_fps(void) {
         if (fscanf(file, "%d", &v) == 1 && v == 60) f = 60;
         fclose(file);
     }
-    aa_log("uiconfig.fps %d%s", f, f == 30 ? "" : " (file)");
+    aa_debug("uiconfig.fps %d%s", f, f == 30 ? "" : " (file)");
     return f;
 }
 
@@ -367,7 +451,7 @@ static void apply(void *vconf, const char *where) {
         aa_log("uiconfig.skipped where=%s reason=no_vconf", where);
         return;
     }
-    if (rd(vconf, 0x28) != AA_CODEC_RES_1080P) {
+    if (rd(vconf, 0x28) != (uint32_t)geo->codec_res) {
         aa_log("uiconfig.skipped where=%s reason=resolution res=%u", where, rd(vconf, 0x28));
         return;
     }
@@ -398,10 +482,10 @@ static void apply(void *vconf, const char *where) {
     wr(vconf, 0x18, n);
     wr(vconf, 0x1c, n);
     view_insets(view, geo_dx, geo_y, vi);
-    aa_log("uiconfig.set where=%s view=%d top=%u bottom=%u left=%u right=%u %s stage_dx=%d map_y=%d"
-           " theme=%s encoding=%s turncard=%s bytes=%u",
-           where, view, vi[0], vi[1], vi[2], vi[3], preset_file ? "file" : "preset", geo_dx, geo_y,
-           theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
+    aa_debug("uiconfig.set where=%s view=%d top=%u bottom=%u left=%u right=%u %s stage_dx=%d map_y=%d"
+             " theme=%s encoding=%s turncard=%s bytes=%u",
+             where, view, vi[0], vi[1], vi[2], vi[3], preset_file ? "file" : "preset", geo_dx, geo_y,
+             theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
 }
 
 void aa_uiconfig_sink(void *sink) {
@@ -446,9 +530,10 @@ static int relayout_send(void *sink, int view, unsigned theme) {
     {
         uint32_t vi[4];
         view_insets(view, geo_dx, geo_y, vi);
-        aa_log("relayout.sent view=%d top=%u bottom=%u left=%u right=%u stage_dx=%d map_y=%d"
-               " theme=%s channel=%u bytes=%u",
-               view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme), ((const unsigned char *)sink)[5], n);
+        aa_debug("relayout.sent view=%d top=%u bottom=%u left=%u right=%u stage_dx=%d map_y=%d"
+                 " theme=%s channel=%u bytes=%u",
+                 view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme), ((const unsigned char *)sink)[5],
+                 n);
     }
     return 1;
 }
@@ -519,13 +604,13 @@ void aa_relayout_tick(void *sink) {
     theme = aa_theme_state();
     if (theme != deferred_theme) {
         deferred_theme = theme;
-        aa_log("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
-               theme_name(conn_theme));
+        aa_debug("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
+                 theme_name(conn_theme));
     }
     turncard = aa_turncard_state();
     if (turncard != deferred_turncard) {
         deferred_turncard = turncard;
-        aa_log("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
-               turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
+        aa_debug("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
+                 turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
     }
 }

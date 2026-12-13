@@ -108,7 +108,7 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
         back_at = 0;
         if (!paused) {
             set_focus(sink, FOCUS_PROJECTED, 1);
-            aa_log("focus.refocus projected (key frame expected)");
+            aa_debug("focus.refocus projected (key frame expected)");
         }
     }
     if (now < next_check) return;
@@ -122,8 +122,8 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
         /* A resume restarts the stream with a key frame, like a bounce: no bounce on top of
          * it while the renderer still waits for that key frame (the request stands until then). */
         if (!paused) last_refocus = now;
-        aa_log("focus.%s cluster map %s", paused ? "pause" : "resume",
-               paused ? "hidden on the cockpit -> native" : "shown again -> projected");
+        aa_debug("focus.%s cluster map %s", paused ? "pause" : "resume",
+                 paused ? "hidden on the cockpit -> native" : "shown again -> projected");
     }
     /* The tee's request stands while the renderer still needs a key frame and clears once one
      * has reached it. It used to be a one-shot kept here until served: a request raised in the
@@ -143,9 +143,9 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
          * switch between Android Auto and the MMI restarts gal's main decoder, the cluster
          * decoder yields, and the cockpit map stands still for this whole wait. */
         if (new_wait)
-            aa_log("focus.keyframe_wanted (refocus off: %s present, waiting for the phone's next"
-                   " one; GEM 'Android Auto cluster key frame on demand' turns it back on)",
-                   AA_MARKER_REFOCUS_OFF);
+            aa_debug("focus.keyframe_wanted (refocus off: %s present, waiting for the phone's next"
+                     " one; GEM 'Android Auto cluster key frame on demand' turns it back on)",
+                     AA_MARKER_REFOCUS_OFF);
         return;
     }
     /* Inside the gap: if the renderer still waits when the gap is over, ask again. */
@@ -153,5 +153,5 @@ void aa_focus_tick(void *sink, aa_set_focus_fn set_focus) {
     last_refocus = now;
     back_at = now + REFOCUS_BACK_MS;
     set_focus(sink, FOCUS_NATIVE, 1);
-    aa_log("focus.refocus native for %u ms (renderer needs a key frame)", REFOCUS_BACK_MS);
+    aa_debug("focus.refocus native for %u ms (renderer needs a key frame)", REFOCUS_BACK_MS);
 }

@@ -27,6 +27,7 @@
 #include <math.h>
 #include <time.h>
 
+#include "../common/render_log.h"
 #include "gl_compat.h"
 #define GLPC_DIR "/mnt/persist/var/app/luka_carplay_maneuver"
 #include "gl_program_cache.h"
@@ -923,7 +924,7 @@ static int build_fxaa_program(void) {
     g_fxaa_attr_pos = glGetAttribLocation(g_fxaa_prog, "a_pos");
     g_fxaa_uni_tex = glGetUniformLocation(g_fxaa_prog, "u_tex");
     g_fxaa_uni_rcp = glGetUniformLocation(g_fxaa_prog, "u_rcp");
-    fprintf(stderr, "render: FXAA shader OK\n");
+    render_debug("render: FXAA shader OK\n");
     return 0;
 }
 
@@ -969,8 +970,8 @@ static void fbos_init(int w, int h) {
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     g_route_mask_ready = 0;
-    fprintf(stderr, "render: %d FBOs init %dx%d (mask half extents %.2f x %.2f)\n", FBO_COUNT, g_fbo_w, g_fbo_h,
-            g_mask_half_w, g_mask_half_h);
+    render_debug("render: %d FBOs init %dx%d (mask half extents %.2f x %.2f)\n", FBO_COUNT, g_fbo_w, g_fbo_h,
+                 g_mask_half_w, g_mask_half_h);
 }
 
 static void fbos_shutdown(void) {
@@ -1071,7 +1072,7 @@ int render_init(int fb_width, int fb_height) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
-    fprintf(stderr, "render: SSAA %dx%d -> %dx%d\n", g_ss_w, g_ss_h, fb_width, fb_height);
+    render_debug("render: SSAA %dx%d -> %dx%d\n", g_ss_w, g_ss_h, fb_width, fb_height);
 
     /* FXAA intermediate FBO (same resolution as SSAA) — QNX only */
 #if FXAA_ENABLED
@@ -1091,8 +1092,8 @@ int render_init(int fb_width, int fb_height) {
     if (build_fxaa_program() < 0) {
         fprintf(stderr, "render: FXAA init failed, continuing without\n");
     } else {
-        fprintf(stderr, "render: FXAA FBO %dx%d tex=%u fbo=%u attr=%d\n", g_ss_w, g_ss_h, g_fxaa_tex, g_fxaa_fbo,
-                g_fxaa_attr_pos);
+        render_debug("render: FXAA FBO %dx%d tex=%u fbo=%u attr=%d\n", g_ss_w, g_ss_h, g_fxaa_tex, g_fxaa_fbo,
+                     g_fxaa_attr_pos);
     }
 #endif
 
@@ -1110,7 +1111,7 @@ int render_init(int fb_width, int fb_height) {
     glBindTexture(GL_TEXTURE_2D, g_fbo_texs[0]);
     glUniform1i(g_uni_tex, 0);
 
-    fprintf(stderr, "render: init multi-layer %dx%d (default fbo=%d)\n", fb_width, fb_height, (int)g_default_fbo);
+    render_debug("render: init multi-layer %dx%d (default fbo=%d)\n", fb_width, fb_height, (int)g_default_fbo);
     return 0;
 }
 
@@ -1701,8 +1702,7 @@ int render_load_flag_atlas(const char *path, int frame_w, int frame_h, int frame
     g_flag_frame_count = frame_count;
 
     GLenum err = glGetError();
-    fprintf(stderr, "render: flag atlas loaded %dx%d (%d frames) tex=%u gl_err=0x%x\n", atlas_w, atlas_h, frame_count,
-            g_flag_tex, err);
+    if (err) fprintf(stderr, "render: flag atlas GL error 0x%x\n", err);
     return 0;
 }
 

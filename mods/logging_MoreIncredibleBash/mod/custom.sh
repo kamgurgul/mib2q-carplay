@@ -28,6 +28,7 @@ fi
 SRC=${CP_LOG_SRC:-/tmp}                  # override only for a host test
 CORE=${CP_CORE_DIR:-/mnt/ota/system/core}        # dumper's cores (persistent flash)
 ERRDUMP=${CP_ERRDUMP_DIR:-/mnt/ota/system/logs}  # the HMI's -DErrorDumpDir (persistent flash)
+BT_APPS=${CP_BT_APPS:-/mnt/app/eso/bin/apps/bluetooth /eso/bin/apps/bluetooth}  # stock BT app
 CARD=${CP_CARD:-${D%/mod}}               # this script sits in <card>/mod/ (GEM menu: CP_CARD)
 
 # The card may be mounted read-only: remount the mount point that holds it.
@@ -41,6 +42,8 @@ if ! can_write "$CARD"; then
 fi
 can_write "$CARD" || { echo "FAILED: card at $CARD is not writable"; exit 1; }
 
+verbose=off
+[ -e /mnt/app/carplay_verbose ] || [ -e "$SRC/carplay_verbose" ] && verbose=on
 BASE=$CARD/carplay_logs
 mkdir -p "$BASE" || { echo "FAILED mkdir $BASE"; exit 1; }
 # Next number = highest existing save + 1 (a deleted older folder is never reused).
@@ -66,13 +69,18 @@ run() {   # run <file> <command...>: best effort, output and errors into <file>
 {
     echo "save        $NN"
     echo "date        $(date 2>&1)"
-    echo "verbose     $( [ -e /mnt/app/carplay_verbose ] || [ -e "$SRC/carplay_verbose" ] && echo on || echo off) (before this run)"
+    echo "verbose     $verbose (before this run)"
     echo "card        $CARD"
     echo "script      $D/custom.sh"
 } > "$OUT/info.txt"
 # slog first: a wedged unit can stall the later commands (mount output cut at 10240 bytes, #22).
 run sloginfo_mmx.txt sloginfo
-run sloginfo_rcc.txt on -f rcc sloginfo
+run sloginfo_rcc.txt "${CP_ON:-on}" -f rcc sloginfo
+# Flag the RCC warning seen in #103 when saving logs. It can predate the freeze
+# and is not proof of a crash. Leave normal saves and the running unit quiet.
+if grep -q 'watchdog warning timeout of thread .* - Tuner] expired' "$OUT/sloginfo_rcc.txt" 2>/dev/null; then
+    echo "RCC         Tuner watchdog warning recorded in sloginfo_rcc.txt" >> "$OUT/info.txt"
+fi
 run uname.txt uname -a
 run pidin_ar.txt pidin ar
 run pidin_info.txt pidin info
@@ -173,9 +181,14 @@ if [ -f /mnt/persist/carplay/wireless_carplay.env ]; then
 fi
 [ -f /tmp/uaputl.cfg ] && sed -e 's/\([Pp]ass[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' \
     /tmp/uaputl.cfg > "$OUT/wireless/uaputl_cfg_redacted.txt" 2>&1
-for f in /mnt/persist/carplay/wireless_policy.conf /mnt/persist/carplay/wifi_internet \
+if [ "$verbose" = on ]; then
+    for f in /mnt/persist/carplay/wireless_policy.conf "$SRC/dhcpd.leases"; do
+        [ -f "$f" ] && cp "$f" "$OUT/wireless/" 2>/dev/null
+    done
+fi
+for f in /mnt/persist/carplay/wifi_internet \
          /mnt/app/root/rc.local /mnt/system/etc/boot/boot.sh /mnt/app/root/hooks/carplay_startup.sh \
-         /mnt/system/etc/pf.conf /mnt/system/etc/pf.mlan0.conf "$SRC/dhcpd.leases"; do
+         /mnt/system/etc/pf.conf /mnt/system/etc/pf.mlan0.conf; do
     [ -f "$f" ] && cp "$f" "$OUT/wireless/" 2>/dev/null
 done
 {
@@ -225,10 +238,14 @@ mkdir "$OUT/tmp"
 for f in "$SRC"/*.log "$SRC"/*.log.* "$SRC"/carplay_* "$SRC"/*.pid \
          "$SRC"/altscreen_render.* "$SRC"/altscreen111.log \
          "$SRC"/mibr-alt111* "$SRC"/mibr-carplay111.* "$SRC"/mibr-carplay111-* \
-         "$SRC"/aa_cluster_view "$SRC"/aa_cluster_theme "$SRC"/aa_cluster_hidden \
+         "$SRC"/aa_cluster_view "$SRC"/aa_cluster_theme "$SRC"/aa_cluster_hidden "$SRC"/aa_cluster_stream \
          "$SRC"/aa_cluster.unpinned "$SRC"/aa_lanes "$SRC"/aa_trip \
          "$SRC"/aa_supervisor.owner; do
     [ -f "$f" ] || continue
+    case ${f##*/} in
+        aa_trip|carplay_manual_peer|carplay_bdaddr|dnsmasq.log|dnsmasq.log.*)
+            [ "$verbose" = on ] || continue ;;
+    esac
     cp "$f" "$OUT/tmp/" 2>/dev/null || echo "copy failed: $f" >> "$OUT/info.txt"
 done
 
@@ -252,11 +269,32 @@ done
 # navigation process dumps and Elektrobit's freeze logs (30 rotating files, most of them
 # empty), plus the display manager / video decoder dumps of the videoCore hangs (#10, #14).
 # j9 is the HMI (our jar runs inside it): "black screen, MMI restarts" (#62) leaves a j9 core.
+# The stock Bluetooth application (eso/bin/apps/bluetooth, not btstack) crashed right after a
+# wireless CarPlay start and took a BT/Wi-Fi chip reset with it (first wireless car test).
 for f in "$CORE"/AppStartATF* "$CORE"/navStartup* \
          "$CORE"/PNavApp* "$CORE"/DRController* \
          "$CORE"/IconProviderApp* "$CORE"/EBNavFreezeLog.[0-9]* \
-         "$CORE"/displaymanager* "$CORE"/vidc* "$CORE"/j9*; do
+         "$CORE"/displaymanager* "$CORE"/vidc* "$CORE"/j9* \
+         "$CORE"/bluetooth.core* "$CORE"/bluetooth.[0-9]*.core*; do
     [ -f "$f" ] && [ -s "$f" ] && cp "$f" "$OUT/core/" 2>/dev/null
+done
+# With a Bluetooth app core, also the binary it belongs to (~1.3 MB, once per save, at most
+# 8 MB), so the fault address can be resolved off the unit.
+for f in "$OUT/core"/bluetooth.core* "$OUT/core"/bluetooth.[0-9]*.core*; do
+    [ -f "$f" ] || continue
+    for b in $BT_APPS; do
+        [ -f "$b" ] || continue
+        sz=$(wc -c < "$b" 2>/dev/null); sz=${sz##* }    # some wc pad with spaces
+        case $sz in ''|*[!0-9]*) continue ;; esac
+        if [ "$sz" -gt 8388608 ]; then
+            echo "bluetooth binary not copied: $b is $sz bytes" >> "$OUT/info.txt"
+        else
+            cp "$b" "$OUT/core/bluetooth.bin" 2>/dev/null ||
+                echo "copy failed: $b" >> "$OUT/info.txt"
+        fi
+        break
+    done
+    break
 done
 
 # ---- the HMI's own error dumps (j9 -DErrorDumpDir, persistent flash) ----

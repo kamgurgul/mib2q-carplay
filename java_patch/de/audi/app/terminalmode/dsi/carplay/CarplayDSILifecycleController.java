@@ -54,6 +54,7 @@ import org.dsi.ifc.carplay.TouchEvent;
 import com.luka.carplay.input.TouchpadController;
 import com.luka.carplay.input.ConsoleKeyCarPlay;
 import com.luka.carplay.connectivity.CarPlaySettingsUi;
+import com.luka.carplay.connectivity.HmiReadyMarker;
 import com.luka.carplay.core.SteeringWheelInputModule;
 import org.dsi.ifc.carplay.TrackData;
 import org.dsi.ifc.global.ResourceLocator;
@@ -127,6 +128,9 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 dsi.requestUI2(url);
             }
         });
+        /* startDSI() above registered the DSICarplay listener: let the wireless-daemon start its
+         * cold-boot connect now instead of waiting for startupFinishedFlag. Never throws. */
+        HmiReadyMarker.publish();
     }
 
     private static volatile boolean appStatePhoneOrSpeech;
@@ -177,6 +181,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
     }
 
     public void deinit() {
+        HmiReadyMarker.clear();
         /* Remove the touch sink installed at CarPlay start — the TouchpadController is a
          * long-lived singleton, so leaving it set would let post-session touchpad gestures
          * inject into the torn-down DSI proxy (stale-DSI injection) and accumulate across

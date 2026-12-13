@@ -28,6 +28,10 @@ typedef unsigned int u32;
 #define DIAG_OPEN 1u
 #define DIAG_CONNECTED 2u
 #define DIAG_DISCONNECTED 3u
+#define DIAG_DIAL 4u
+/* DIAG_OPEN b bits beyond bridge|overflow<<1. */
+#define DIAG_OPEN_BUSY 4u
+#define DIAG_OPEN_AA 8u
 #define SLOG_CODE 10000 /* _SLOG_SETCODE(_SLOGC_TEST, 0), QNX 6.5 sys/slogcodes.h */
 #define SLOG_WARNING 3
 #define SLOG_INFO 5
@@ -51,8 +55,23 @@ struct SdpRecord { u8 bytes[0x24]; } __attribute__((aligned(4)));
 struct BridgeFrame { u8 type, reserved; u16 length; u32 generation; u8 data[MAX_DATA]; };
 struct PollFd { int fd; short events, revents; };
 /* a: accepted/queued flag, b: bridge|overflow<<1 or SDK status, c: generation
- * or RF_ACCEPT result, d: SDK detail<<8|reason. */
-struct DiagEvent { u8 kind, a; u16 b; u32 c, d; u8 peer[6], peer_valid, reserved; };
+ * or RF_ACCEPT result, d: SDK detail<<8|reason. DIAG_OPEN adds busy/AA bits to b.
+ * DIAG_DIAL: a: DialEnd, b: SDK status or return code (NOT_STARTED: reason bits),
+ * c: detail (SDP event[0]|event[1]<<8, RFCOMM detail<<8|reason), d: service |
+ * DialCause<<8 | RFCOMM channel<<16, peer: the dialled peer. */
+struct DiagEvent { u8 kind, a; u16 b; u32 c, d; u8 peer_valid; };
+/* Where one outbound dial ended (one DIAG_DIAL record per dial). */
+enum DialEnd {
+    DIAL_END_CONNECTED = 1, DIAL_END_NOT_STARTED, DIAL_END_ACL_CREATE, DIAL_END_ACL,
+    DIAL_END_SDP_START, DIAL_END_SDP_STATUS, DIAL_END_SDP_ABORTED, DIAL_END_SDP_REMOTE,
+    DIAL_END_SDP_NO_CHANNEL, DIAL_END_RF_OPEN, DIAL_END_RFCOMM_REFUSED,
+    DIAL_END_RFCOMM_CLOSED, DIAL_END_PENDING_DROPPED, DIAL_END_COUNT
+};
+/* Why dial_cancelled was set or a dial never started (diagnostics only). */
+enum DialCause {
+    DIAL_CAUSE_NONE, DIAL_CAUSE_DAEMON, DIAL_CAUSE_DEADLINE, DIAL_CAUSE_BUSY,
+    DIAL_CAUSE_BRIDGE, DIAL_CAUSE_ACL, DIAL_CAUSE_REPLACED, DIAL_CAUSE_COUNT
+};
 struct SockAddrIn { u8 length, family, port_hi, port_lo, ip[4], zero[8]; };
 
 struct GraftState {
@@ -109,6 +128,8 @@ struct GraftState {
     struct SdpRecord aa_record;
     struct SdpAttribute aa_attributes[2];
     u8 aa_service_class[19], aa_protocol[14];
+    /* Outbound dial outcome diagnostics (appended only; never read by the dial logic). */
+    u8 dial_cause, dial_reported, dial_channel, reserved_dial;
 };
 
 typedef char check_event_size[(sizeof(struct RfEvent) == 16) ? 1 : -1];
@@ -328,7 +349,6 @@ static void diag_push(struct GraftState *s, u8 kind, u8 a, u16 b, u32 c, u32 d,
         struct DiagEvent *e = &s->diag[s->diag_write];
         e->kind = kind; e->a = a; e->b = b; e->c = c; e->d = d;
         e->peer_valid = peer != 0;
-        if (peer) bytes_copy(e->peer, peer, 6);
         s->diag_write = (s->diag_write + 1u) & (DIAG_SLOTS - 1u);
         ++s->diag_count;
     }
@@ -337,6 +357,34 @@ static void diag_push(struct GraftState *s, u8 kind, u8 a, u16 b, u32 c, u32 d,
 /* Repeated refusals (daemon down, phone retrying) are thinned to the first
  * four and then every power of two; the counter keeps the exact total. */
 static int diag_sparse(u32 n) { return n <= 4u || (n & (n - 1u)) == 0; }
+
+static int same_address(const u8 *a, const u8 *b);
+
+/* Outbound dial outcome records: SDK lock or SDK callback context, record only. */
+static void diag_dial(struct GraftState *s, u8 end, u8 service, const u8 *peer,
+                      int status, u32 detail, u8 cause, u8 channel) {
+    diag_push(s, DIAG_DIAL, end, (u16)status, detail,
+              (u32)service | ((u32)cause << 8) | ((u32)channel << 16), peer);
+}
+/* The current dial's single outcome record. */
+static void dial_report(struct GraftState *s, u8 end, int status, u32 detail) {
+    if (s->dial_reported) return;
+    s->dial_reported = 1;
+    diag_dial(s, end, s->dial_service, s->dial_peer, status, detail, s->dial_cause,
+              s->dial_channel);
+}
+static void dial_cancel(struct GraftState *s, u8 cause) {
+    if (!s->dial_cancelled) s->dial_cause = cause;
+    s->dial_cancelled = 1;
+}
+/* The queued dial is discarded: record it unless `peer`/`service` asks for it again. */
+static void dial_pending_drop(struct GraftState *s, u8 cause, const u8 *peer, u8 service) {
+    if (s->dial_pending &&
+        !(peer && service == s->dial_pending_service && same_address(peer, s->dial_pending_peer)))
+        diag_dial(s, DIAL_END_PENDING_DROPPED, s->dial_pending_service, s->dial_pending_peer,
+                  0, 0, cause, 0);
+    s->dial_pending = 0;
+}
 
 /* Worker side. At most DIAG_WINDOW_LINES lines per window reach slogger; the
  * number withheld is reported when the next window opens. */
@@ -358,6 +406,15 @@ static int diag_allow(struct DiagBudget *budget) {
     ++budget->lines;
     return 1;
 }
+/* Fixed-width names: no pointer tables, so no relocations in the PIC blob. */
+static const char dial_end_names[DIAL_END_COUNT][16] = {
+    "?", "connected", "not-started", "acl-create", "acl", "sdp-start", "sdp-failed",
+    "sdp-aborted", "sdp-remote", "sdp-no-channel", "rf-open", "rfcomm-refused",
+    "rfcomm-closed", "pending-dropped"
+};
+static const char dial_cause_names[DIAL_CAUSE_COUNT][9] = {
+    "none", "daemon", "deadline", "busy", "bridge", "acl", "replaced"
+};
 static void diag_flush(struct GraftState *s, struct DiagBudget *budget) {
     for (u32 n = 0; n < DIAG_SLOTS &&
                     __atomic_load_n(&s->diag_count, __ATOMIC_ACQUIRE); ++n) {
@@ -374,14 +431,24 @@ static void diag_flush(struct GraftState *s, struct DiagBudget *budget) {
         if (!diag_allow(budget)) continue;
         if (e.kind == DIAG_OPEN) {
             (void)SLOGF(SLOG_CODE, e.a ? SLOG_INFO : SLOG_WARNING,
-                        "[cp-graft] rfcomm open %s bridge=%u overflow=%u rc=%d accepts=%u rejects=%u",
-                        e.a ? "accept" : "REJECT", e.b & 1u, (e.b >> 1) & 1u, (int)e.c,
+                        "[cp-graft] rfcomm open %s svc=%s"
+                        " bridge=%u overflow=%u busy=%u rc=%d accepts=%u rejects=%u",
+                        e.a ? "accept" : "REJECT", (e.b & DIAG_OPEN_AA) ? "aa" : "carplay",
+                        e.b & 1u, (e.b >> 1) & 1u, (e.b & DIAG_OPEN_BUSY) ? 1u : 0u, (int)e.c,
                         s->open_accepts, s->open_rejects);
+        } else if (e.kind == DIAG_DIAL) {
+            u32 end = e.a < DIAL_END_COUNT ? e.a : 0u;
+            u32 cause = (e.d >> 8) & 0xffu;
+            (void)SLOGF(SLOG_CODE, end == DIAL_END_CONNECTED ? SLOG_INFO : SLOG_WARNING,
+                        "[cp-graft] dial svc=%s end=%s"
+                        " status=%d detail=0x%x ch=%u cause=%s",
+                        (e.d & 0xffu) == BRIDGE_SERVICE_AA ? "aa" : "carplay",
+                        dial_end_names[end], (int)(short)e.b, e.c, (e.d >> 16) & 0xffu,
+                        dial_cause_names[cause < DIAL_CAUSE_COUNT ? cause : 0u]);
         } else if (e.kind == DIAG_CONNECTED) {
             (void)SLOGF(SLOG_CODE, e.a ? SLOG_INFO : SLOG_WARNING,
-                        "[cp-graft] rfcomm connected gen=%u peer=%02x:%02x:%02x:%02x:%02x:%02x id=%u %s",
-                        e.c, e.peer[0], e.peer[1], e.peer[2], e.peer[3], e.peer[4], e.peer[5],
-                        e.peer_valid, e.a ? "queued" : "QUEUE-OVERFLOW");
+                        "[cp-graft] rfcomm connected gen=%u id=%u %s",
+                        e.c, e.peer_valid, e.a ? "queued" : "QUEUE-OVERFLOW");
         } else if (e.kind == DIAG_DISCONNECTED) {
             (void)SLOGF(SLOG_CODE, SLOG_INFO,
                         "[cp-graft] rfcomm disconnected gen=%u status=%u detail=%u reason=%u%s",
@@ -491,22 +558,42 @@ static void dial_sdp_callback(const u8 *event) {
     /* SDK clears remDev->activeQuery before dispatch. Retain the query
      * until this terminal callback, including when cancelled by the daemon. */
     s->dial_phase = DIAL_IDLE;
-    if (event[0] != 0x46 || event[1] != 0 || s->dial_cancelled ||
-        monotonic_seconds() >= s->dial_deadline ||
-        !s->bridge_ready || s->connected || s->active) return;
+    u32 sdp = (u32)event[0] | ((u32)event[1] << 8);
+    if (event[0] != 0x46 || event[1] != 0) {
+        dial_report(s, DIAL_END_SDP_STATUS, 0, sdp);
+        return;
+    }
+    if (s->dial_cancelled || monotonic_seconds() >= s->dial_deadline ||
+        !s->bridge_ready || s->connected || s->active) {
+        if (!s->dial_cancelled)
+            s->dial_cause = !s->bridge_ready ? DIAL_CAUSE_BRIDGE
+                          : (s->connected || s->active) ? DIAL_CAUSE_BUSY : DIAL_CAUSE_DEADLINE;
+        dial_report(s, DIAL_END_SDP_ABORTED, 0, sdp);
+        return;
+    }
     u8 *remote = CMGR_REMOTE(&s->dial_cmgr);
     if (!remote || remote != *(u8 **)(query + 8) ||
-        remote[0x26] != 3 || !same_address(remote + 13, s->dial_peer)) return;
+        remote[0x26] != 3 || !same_address(remote + 13, s->dial_peer)) {
+        dial_report(s, DIAL_END_SDP_REMOTE, 0, sdp);
+        return;
+    }
     unsigned channel = phone_rfcomm_channel(*(const u8 **)(query + 0x30),
                                              *(u16 *)(query + 0x34));
-    if (!channel) return;
+    if (!channel) {
+        dial_report(s, DIAL_END_SDP_NO_CHANNEL, 0, sdp);
+        return;
+    }
+    s->dial_channel = (u8)channel;
 
     bytes_zero(s->client.bytes, sizeof(s->client));
     *(void (**)(void *,const struct RfEvent *))(s->client.bytes + 8) = graft_rf_callback;
     *(u16 *)(s->client.bytes + 12) = 512;
     s->dial_phase = DIAL_OPEN;
-    if (RF_OPEN(remote, (u8)channel, &s->client, 4) != 2)
+    u8 rc = RF_OPEN(remote, (u8)channel, &s->client, 4);
+    if (rc != 2) {
         s->dial_phase = DIAL_IDLE;
+        dial_report(s, DIAL_END_RF_OPEN, rc, sdp);
+    }
 }
 
 static void dial_cmgr_callback(void *handler, u8 event, int status) {
@@ -515,7 +602,7 @@ static void dial_cmgr_callback(void *handler, u8 event, int status) {
     /* The worker reads CMGR_REMOTE under the SDK lock. On ACL loss the
      * SDK removes the handler before any new attempt may reuse it. */
     if (event == 3u || (event == 1u && ST->dial_cmgr.bytes[0x10] != 0)) {
-        ST->dial_cancelled = 1;
+        dial_cancel(ST, DIAL_CAUSE_ACL);
     }
 }
 
@@ -525,10 +612,18 @@ static void dial_cmgr_callback(void *handler, u8 event, int status) {
  * peer with its arrival-anchored deadline so total queued+active lifetime never
  * exceeds the daemon's REQUEST_LIFETIME_MS contract. */
 static void dial_start_with_deadline(struct GraftState *s, const u8 *address, u8 service, u32 deadline) {
-    if (!s->dial_registered || !s->bridge_ready || s->active ||
-        !valid_address(address) ||
-        same_address(address, s->local_address) ||
-        monotonic_seconds() >= deadline) return;
+    /* NOT_STARTED status bits: 1 not registered, 2 bridge down, 4 slot busy,
+     * 8 invalid or own address, 16 deadline passed. */
+    u32 refused = (s->dial_registered ? 0u : 1u) | (s->bridge_ready ? 0u : 2u) |
+                  (s->active ? 4u : 0u) |
+                  (!valid_address(address) || same_address(address, s->local_address) ? 8u : 0u) |
+                  (monotonic_seconds() >= deadline ? 16u : 0u);
+    if (refused) {
+        diag_dial(s, DIAL_END_NOT_STARTED, service, address, (int)refused, 0,
+                  (refused & 4u) ? DIAL_CAUSE_BUSY : (refused & 2u) ? DIAL_CAUSE_BRIDGE
+                  : (refused & 16u) ? DIAL_CAUSE_DEADLINE : DIAL_CAUSE_NONE, 0);
+        return;
+    }
     if (s->dial_held && s->dial_phase == DIAL_IDLE) {
         /* Prior attempt already terminated (e.g. dial_sdp_callback / RFCOMM event 4)
          * and was only awaiting dial_tick cleanup; release it before starting anew. */
@@ -537,24 +632,31 @@ static void dial_start_with_deadline(struct GraftState *s, const u8 *address, u8
     }
     if (s->dial_held || s->dial_phase != DIAL_IDLE) {
         if (s->dial_cancelled || !same_address(address, s->dial_peer) || s->dial_service != service) {
+            dial_pending_drop(s, DIAL_CAUSE_REPLACED, address, service);
             bytes_copy(s->dial_pending_peer, address, 6);
             s->dial_pending_deadline = deadline;
             s->dial_pending_service = service;
             s->dial_pending = 1;
         } else {
-            s->dial_pending = 0;
+            dial_pending_drop(s, DIAL_CAUSE_REPLACED, address, service);
         }
         return;
     }
-    s->dial_pending = 0;
+    dial_pending_drop(s, DIAL_CAUSE_REPLACED, address, service);
     bytes_copy(s->dial_peer, address, 6);
     s->dial_service = service;
     s->dial_cancelled = 0;
+    s->dial_cause = DIAL_CAUSE_NONE;
+    s->dial_reported = 0;
+    s->dial_channel = 0;
     s->dial_deadline = deadline;
     s->dial_phase = DIAL_ACL;
     int rc = CMGR_CREATE_LINK(&s->dial_cmgr, address);
     s->dial_held = rc == 0 || rc == 2;
-    if (!s->dial_held) s->dial_phase = DIAL_IDLE;
+    if (!s->dial_held) {
+        s->dial_phase = DIAL_IDLE;
+        dial_report(s, DIAL_END_ACL_CREATE, rc, 0);
+    }
 }
 
 static void dial_begin(struct GraftState *s, const u8 *address, u8 service) {
@@ -565,7 +667,8 @@ static void dial_tick(struct GraftState *s) {
     u32 now = monotonic_seconds();
     if (s->dial_pending &&
         (!s->bridge_ready || s->active || now >= s->dial_pending_deadline))
-        s->dial_pending = 0;
+        dial_pending_drop(s, !s->bridge_ready ? DIAL_CAUSE_BRIDGE
+                             : s->active ? DIAL_CAUSE_BUSY : DIAL_CAUSE_DEADLINE, 0, 0);
 
     if (!s->dial_held) {
         if (s->dial_pending && s->dial_phase == DIAL_IDLE) {
@@ -580,11 +683,14 @@ static void dial_tick(struct GraftState *s) {
     }
     if (s->active != &s->client &&
         (!s->bridge_ready || s->active || now >= s->dial_deadline))
-        s->dial_cancelled = 1;
+        dial_cancel(s, !s->bridge_ready ? DIAL_CAUSE_BRIDGE
+                       : s->active ? DIAL_CAUSE_BUSY : DIAL_CAUSE_DEADLINE);
 
     if (s->dial_phase == DIAL_ACL) {
         if (s->dial_cancelled) {
             s->dial_phase = DIAL_IDLE;
+            /* ACL never reported up for SDP: cause says daemon/deadline/busy/bridge/acl. */
+            dial_report(s, DIAL_END_ACL, 0, 0);
         } else {
             u8 *remote = CMGR_REMOTE(&s->dial_cmgr);
             if (remote && remote[0x0c] == 1 && remote[0x26] == 3 &&
@@ -599,7 +705,11 @@ static void dial_tick(struct GraftState *s) {
                 *(u16 *)(query + 0x14) = qlen;
                 *(void (**)(const u8 *))(query + 0x18) = dial_sdp_callback;
                 s->dial_phase = DIAL_SDP;
-                if (SDP_QUERY(query, 0) != 2) s->dial_phase = DIAL_IDLE;
+                u8 rc = SDP_QUERY(query, 0);
+                if (rc != 2) {
+                    s->dial_phase = DIAL_IDLE;
+                    dial_report(s, DIAL_END_SDP_START, rc, 0);
+                }
             }
         }
     }
@@ -635,32 +745,42 @@ void graft_rf_callback(void *channel, const struct RfEvent *event) {
         u32 bridge = __atomic_load_n(&s->bridge_ready, __ATOMIC_ACQUIRE);
         u32 overflow = __atomic_load_n(&s->overflow, __ATOMIC_ACQUIRE);
         if (outbound) return;
-        int ready = bridge && !overflow && !s->active;
+        int busy = s->active != 0;
+        int ready = bridge && !overflow && !busy;
         int result = RF_ACCEPT(channel, ready);
-        if (ready && service == BRIDGE_SERVICE_CARPLAY && (result == 0 || result == 2) && event->data != 0) {
-            u8 peer[6];
-            bytes_copy(peer, (const u8 *)event->data + 13, 6);
+        /* Event 1 carries BtRemoteDevice*, address at +13 (as the accept path reads it). */
+        u8 peer[6];
+        int peer_valid = event->data != 0;
+        if (peer_valid) bytes_copy(peer, (const u8 *)event->data + 13, 6);
+        if (ready && service == BRIDGE_SERVICE_CARPLAY && (result == 0 || result == 2) && peer_valid)
             graft_hold_acl(s, peer);
-        }
         u32 count = __atomic_add_fetch(ready ? &s->open_accepts : &s->open_rejects,
                                        1u, __ATOMIC_RELAXED);
-        if (ready || diag_sparse(count))
-            diag_push(s, DIAG_OPEN, (u8)ready, (u16)((bridge ? 1u : 0u) | (overflow ? 2u : 0u)),
-                      (u32)result, 0, 0);
+        /* Every Android Auto open is recorded; CarPlay refusals stay thinned. */
+        if (ready || service == BRIDGE_SERVICE_AA || diag_sparse(count))
+            diag_push(s, DIAG_OPEN, (u8)ready,
+                      (u16)((bridge ? 1u : 0u) | (overflow ? 2u : 0u) |
+                            (busy ? DIAG_OPEN_BUSY : 0u) |
+                            (service == BRIDGE_SERVICE_AA ? DIAG_OPEN_AA : 0u)),
+                      (u32)result, 0, peer_valid ? peer : 0);
         return;
     }
     if (event->code == 2u) {
         if (event->status || s->active ||
             (outbound && (s->dial_phase != DIAL_OPEN || s->dial_cancelled ||
                           monotonic_seconds() >= s->dial_deadline || !s->bridge_ready))) {
+            if (outbound && s->dial_phase == DIAL_OPEN)
+                dial_report(s, DIAL_END_RFCOMM_REFUSED, event->status,
+                            ((u32)event->detail << 8) | event->reason);
             if (s->active != channel) (void)RF_DISCONNECT(channel);
             return;
         }
-        s->dial_pending = 0;
+        dial_pending_drop(s, DIAL_CAUSE_BUSY, 0, 0);
         if (outbound) {
             s->dial_phase = DIAL_IDLE;
+            dial_report(s, DIAL_END_CONNECTED, 0, 0);
         } else if (s->dial_held) {
-            s->dial_cancelled = 1;
+            dial_cancel(s, DIAL_CAUSE_BUSY);
         }
         u8 peer[6];
         int peer_valid = event->data != 0;
@@ -692,6 +812,10 @@ void graft_rf_callback(void *channel, const struct RfEvent *event) {
         return;
     }
     if (event->code == 4u) {
+        /* Closed before it ever connected: the end of this dial. */
+        if (outbound && s->dial_phase == DIAL_OPEN)
+            dial_report(s, DIAL_END_RFCOMM_CLOSED, event->status,
+                        ((u32)event->detail << 8) | event->reason);
         guard_lock(s);
         if (outbound) s->dial_phase = DIAL_IDLE;
         if (s->active != channel) {
@@ -1118,8 +1242,8 @@ static void *graft_worker(void *ignored) {
                     if (kind == FRAME_CONNECT_CANCEL) {
                         if (s->dial_registered) {
                             SDK_LOCK();
-                            s->dial_pending = 0;
-                            if (s->active != &s->client) s->dial_cancelled = 1;
+                            dial_pending_drop(s, DIAL_CAUSE_DAEMON, 0, 0);
+                            if (s->active != &s->client) dial_cancel(s, DIAL_CAUSE_DAEMON);
                             dial_tick(s);
                             SDK_UNLOCK();
                         }
@@ -1154,8 +1278,8 @@ bridge_broken:
 #ifndef MHI2Q_GRAFT_QEMU_SYNTHETIC
         if (s->dial_registered) {
             SDK_LOCK();
-            s->dial_pending = 0;
-            if (s->active != &s->client) s->dial_cancelled = 1;
+            dial_pending_drop(s, DIAL_CAUSE_BRIDGE, 0, 0);
+            if (s->active != &s->client) dial_cancel(s, DIAL_CAUSE_BRIDGE);
             dial_tick(s);
             SDK_UNLOCK();
         }

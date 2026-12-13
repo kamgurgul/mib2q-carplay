@@ -360,7 +360,7 @@ static void lanes_publish(const unsigned char *body, unsigned n) {
         lanes_seq++;
         lanes_last_n = k;
         strcpy(lanes_last, text);
-        if (lanes_logged++ < 64) aa_log("navxlate.lanes seq=%u lanes=%d %s", lanes_seq, k, text);
+        if (lanes_logged++ < 64) aa_debug("navxlate.lanes seq=%u lanes=%d %s", lanes_seq, k, text);
     }
     close(fd);
 }
@@ -387,25 +387,13 @@ void aa_nav_translate(unsigned char ch, const void *shared) {
     if (aa_marker(AA_MARKER_NAVXLATE_OFF)) return;
     aa_trip_update(id, p + 2, n - 2);
     if (id == 0x8003) return;                         /* status still reaches stock unchanged */
-    if (logged < 6) {                                 /* raw sample to check the parser against real data */
-        char hex[3 * 96 + 1];
-        unsigned i, k = n < 96 ? n : 96;
-        for (i = 0; i < k; i++) {
-            static const char d[] = "0123456789abcdef";
-            hex[3 * i] = d[p[i] >> 4];
-            hex[3 * i + 1] = d[p[i] & 15];
-            hex[3 * i + 2] = ' ';
-        }
-        hex[3 * k] = 0;
-        aa_log("navxlate.raw id=0x%04x bytes=%u %s", id, n, hex);
-    }
     if (id == 0x8006) lanes_publish(p + 2, n - 2);    /* reads the body before the rewrite below */
     if (id == 0x8007)
         m = aa_nav_position_to_legacy(p + 2, n - 2, tmp, sizeof(tmp), current_road, sizeof(current_road));
     else
         m = aa_nav_state_to_legacy(p + 2, n - 2, tmp, sizeof(tmp), current_road[0] ? current_road : NULL);
     if (m <= 0 || (unsigned)m + 2 > n) {
-        if (logged++ < 32) aa_log("navxlate.skip id=0x%04x bytes=%u result=%d", id, n, m);
+        if (logged++ < 32) aa_debug("navxlate.skip id=0x%04x bytes=%u result=%d", id, n, m);
         return;
     }
     p[0] = 0x80;
@@ -413,6 +401,6 @@ void aa_nav_translate(unsigned char ch, const void *shared) {
     memcpy(p + 2, tmp, (size_t)m);
     wr(io, 12, off + 2 + (uint32_t)m);
     if (logged++ < 32)
-        aa_log("navxlate id=0x%04x->0x%04x bytes=%u->%u", id, id == 0x8006 ? 0x8004 : 0x8005, n, (unsigned)m + 2);
+        aa_debug("navxlate id=0x%04x->0x%04x bytes=%u->%u", id, id == 0x8006 ? 0x8004 : 0x8005, n, (unsigned)m + 2);
 }
 #endif

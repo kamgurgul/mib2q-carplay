@@ -13,6 +13,9 @@
 #ifndef SI_STARTUP_DIR
 #error SI_STARTUP_DIR must name the installed candidate directory
 #endif
+#ifndef SI_VERBOSE_MARKER
+#define SI_VERBOSE_MARKER "/tmp/carplay_verbose"
+#endif
 #ifndef SI_STARTUP_LOG
 #define SI_STARTUP_LOG "/tmp/si-startup.log"
 #endif
@@ -48,9 +51,10 @@ static int configure(void) {
         free(name);
         if (result) return -1;
     }
+    int verbose = access(SI_VERBOSE_MARKER, F_OK) == 0 || access("/mnt/app/carplay_verbose", F_OK) == 0;
     return setenv("LD_PRELOAD", SI_STARTUP_DIR "/libsi_adapter.so", 1) ||
            setenv("CARPLAY_SI_HOOK", "1", 1) ||
-           setenv("CARPLAY_SI_HOOK_VERBOSE", "1", 1) ||
+           setenv("CARPLAY_SI_HOOK_VERBOSE", verbose ? "1" : "0", 1) ||
            setenv("CARPLAY_SI_HOOK_TRACK_JOBS", "1", 1) ||
            setenv("CARPLAY_SI_HOOK_WIRELESS", SI_STARTUP_STAGE2 ? "1" : "0", 1);
 }

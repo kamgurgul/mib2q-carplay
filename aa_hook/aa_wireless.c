@@ -379,6 +379,8 @@ static void *conn_monitor_thread(void *arg) {
     pthread_mutex_lock(&conn->mu);
     if (conn->stop) {
         pthread_mutex_unlock(&conn->mu);
+        /* gal disconnected while the bridge connect was in flight: its USB mode-switch
+         * check opens a connection, attaches and disconnects without a transfer. */
         close(fd);
         conn_release(conn);
         return NULL;
@@ -386,7 +388,7 @@ static void *conn_monitor_thread(void *arg) {
     conn->sock_fd = fd;
     pthread_mutex_unlock(&conn->mu);
 
-    aa_log("wireless.usbdi connected 127.0.0.1:%u -> synthetic AOAP 0x18D1:0x2D00", (unsigned)conn->port);
+    aa_debug("wireless.usbdi connected 127.0.0.1:%u -> synthetic AOAP 0x18D1:0x2D00", (unsigned)conn->port);
 
     if ((!conn->has_ident || ident_matches_aoap(&conn->ident)) && conn->funcs.insertion) {
         usbd_device_instance_t inst = conn->inst;
@@ -451,7 +453,7 @@ static void *conn_monitor_thread(void *arg) {
         }
         pthread_mutex_unlock(&conn->mu);
         if (fire_removal) {
-            aa_log("wireless.usbdi tcp closed -> firing removal");
+            aa_debug("wireless.usbdi tcp closed -> firing removal");
             conn->funcs.removal(conn, &inst);
         }
     }

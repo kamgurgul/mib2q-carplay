@@ -11,6 +11,8 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 > Use it only on a unit you own, back up every file you change, and accept that
 > you do it at your own risk.
 
+[Release notes for 1.6](docs/release/RELEASE_NOTES-1.6.md) · [Full changelog](docs/release/CHANGELOG-1.6.md)
+
 ## Contents
 
 - [Features](#features)
@@ -32,7 +34,11 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 The base install needs no settings. Plug in the phone and the cluster features follow
 CarPlay or Android Auto automatically.
 
-- **Wireless CarPlay without a dongle (from 1.6, car test pending).** Ported from luka-dev's
+- **Wireless Android Auto without a dongle (from 1.6).** On supported firmware the phone
+  connects over the car’s Bluetooth and Wi-Fi. On P5152 the Virtual Cockpit received a
+  1280×720 wireless stream. USB keeps its 1920×1080 stream. To forget a wireless phone,
+  disconnect projection and delete the phone in Audi Smartphone Interface or Connection Manager.
+- **Wireless CarPlay without a dongle (from 1.6).** Ported from luka-dev's
   MHI2Q-2026-12-06 release: pair the iPhone once over Bluetooth and CarPlay connects over the
   MMI's own Wi-Fi hotspot from then on. The installer patches the unit's own Bluetooth stack,
   `smartphone_integrator` and Wi-Fi driver, and skips wireless cleanly on firmware it does not
@@ -242,7 +248,7 @@ This runs every build below in order, then replaces
 To package a versioned release (the layout of the GitHub release zips) instead:
 
 ```sh
-./scripts/build_release.sh              # full build, then release/mib2q-carplay-1.5/ and .zip
+./scripts/build_release.sh              # full build, then release/mib2q-carplay-1.6/ and .zip
 NO_BUILD=1 ./scripts/build_release.sh   # package the build that is already staged
 ```
 
@@ -290,6 +296,12 @@ files (`libaa_cluster_hook.so`, `aa_startup.sh`, `aa_child.json`) and
 child of `smartphone_integrator.json` is replaced too.
 
 ## Install
+
+> [!IMPORTANT]
+> On supported units the **first wireless installation clears the saved CarPlay list and
+> Bluetooth pairings by default**. Put an empty file named `keep_pairings` in the card’s
+> `carplay/` folder to preserve them. An existing iPhone pairing may need to be renewed for
+> wireless CarPlay. See the [wireless guide](docs/wireless/README.md).
 
 **From a release zip (recommended):** one M.I.B. run installs CarPlay and the
 [CarPlay-RGI menu](#carplay-rgi-menu-green-engineering-menu).
@@ -366,6 +378,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Save logs to SD (+ verbose on) | collect all logs, then turn on verbose logging (logging mod) | yes: any writable card or USB stick |
 | Cluster video (AltScreen) ON / OFF | AltScreen advertisement on/off (next phone connect) | no |
 | Route guidance ON / OFF | turn route guidance on/off at runtime | no |
+| CarPlay guidance only during phone routes ON / OFF | With *Route guidance* on, keep Audi guidance on the HUD and cluster until a phone route starts ([#67](https://github.com/kamgurgul/mib2q-carplay/issues/67)). Default OFF. Reconnect after changing this setting. Ending the phone route lets you start Audi guidance again. | no |
 | Calibration grid ON / OFF | toggle the calibration grid over the cluster video | no |
 | Apply SafeArea from SD | apply `carplay_safearea.conf` (wide VC map), `carplay_safearea_small.conf` (classic small map) and/or `carplay_safearea_sport.conf` (Sport skin small map) from the card root | yes |
 | Reset SafeArea to built-in | drop both custom SafeAreas | no |

@@ -107,8 +107,9 @@ flowchart LR
 
 **Native**
 - `aa_hook/` (`libaa_cluster_hook.so`, preloaded into `gal` only): registers a second H.264
-  sink (1920x1080, margins 480x540 -> a centred 1440x540 viewport) and an input endpoint
-  for display 1. It requests protocol 4.3 and tells the 2016 receiver 1.7, drops the receiver's
+  sink (1920x1080, margins 480x540 -> a centred 1440x540 viewport; over wireless Android Auto
+  1280x720, margins 0x240 -> a centred 1280x480 viewport, see *Wireless: 720p cluster stream*)
+  and an input endpoint for display 1. It requests protocol 4.3 and tells the 2016 receiver 1.7, drops the receiver's
   "unexpected message" reply, translates the new navigation messages to the legacy pair, and
   sends the dark theme and the view's safe area (0x8009 on every view change). Frames go to a
   loopback tee that keeps the AUs since the last keyframe, so a renderer that connects late
@@ -184,6 +185,8 @@ the same files.
 | `/mnt/app/root/aa_cluster.turncard_off` | no menu (1.6, issue #56): the navigation app keeps its own turn card on the cluster map during route guidance too, next to the car's arrow. Without it, while route guidance is on (no `carplay_rgd.disabled`), the UiConfig lists the turn card as drawn by the car (field 5 = `[5]`, `UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE`) and the app leaves its card out. Read at phone connect and kept for the session; `uiconfig.set ... turncard=car|phone` in `aa_cluster_hook.log`. The 1.5 opt-in marker `aa_cluster.turncard` is no longer read |
 | `/mnt/app/root/aa_cluster.keyframe_refocus_off` | key frame on demand OFF (GEM *Android Auto cluster key frame on demand*, default ON from 1.6, issue #79). By default, when the renderer needs a key frame the tee no longer holds (or one after a picture the tee had to drop), the cluster sink reports NATIVE and 200 ms later PROJECTED video focus, so the phone restarts the stream with a key frame; at most every 10 s, and again only while the renderer still has none. #79 log 001: map back ~4 s after a switch to the MMI instead of ~1 min, session kept. The 1.5 opt-in file `aa_cluster.keyframe_refocus` is no longer read; the 1.6 installer removes it |
 | `/mnt/app/root/cluster_video.pause_hidden` | opt-in, experimental (1.5), shared with CarPlay: NATIVE video focus while the cockpit shows no phone map (Java writes `/tmp/aa_cluster_hidden`), PROJECTED when it is back (GEM *Pause cluster map while hidden*, MMI *Pause Hidden Cluster Map*) |
+| `/mnt/app/root/aa_cluster.wireless_1080p` | no menu: keep the 1920x1080 cluster stream over wireless Android Auto (default there is 1280x720, see *Wireless: 720p cluster stream*). Read when `gal` starts for a phone |
+| `/mnt/app/root/aa_cluster.720p` | no menu: the 1280x720 cluster stream over USB too (to compare the two on one transport). Read when `gal` starts for a phone |
 | `/mnt/app/root/aa_cluster.dpi` | density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
 | `/mnt/app/root/mibr-carplay111-fps` | `60` = the cluster display is registered at 60 fps, anything else or no file = 30 (1.5; the CarPlay hook's file, MMI *Cluster Map Frame Rate*). The cockpit captures 30 fps either way; 60 doubles the 1080p decoder's work and is untested on the car |
 | `/mnt/app/root/aa_cluster.insets` | 12 numbers: top bottom left right for full, classic, sport, in viewport pixels. Sent as written: unlike the built-in values (`97 176 350 370  97 176 510 510  78 176 484 394` on a B9) they are not moved with the car's layout. `aa_cluster_hook.log` shows what was sent (`uiconfig.set`, `relayout.sent`) |
@@ -197,6 +200,44 @@ the same files.
 `/tmp/carplay_java.log` (tag `AA`), `/tmp/aa_cluster_hook.log`, `/tmp/aa_wrapper.log`,
 `/tmp/altscreen_render.log`. The logging mod collects them, and once per card it also copies
 `gal` and `libautoreceiver.so` to `carplay_logs/aa/` for [firmware-porting](firmware-porting.md).
+
+If the cockpit keeps the Audi map, check `cluster.at_main_start` and the frame count in
+`/tmp/altscreen_render.status`. For `channel.open role=cluster_video`, `cluster.start` and
+`cluster.frame`, enable verbose logging before connecting the phone. The hook checks
+`/tmp/carplay_verbose` and `/mnt/app/carplay_verbose` when `gal` starts. For SI startup
+diagnostics, enable the persistent marker before restarting the MMI.
+A zero at main-screen start is a snapshot. If the cluster video channel stays closed
+throughout the session, the renderer has no phone video to draw. On phones offering an
+instrument-cluster display preference in Android Auto, select full map, reconnect, and start
+a route. Compare wired and wireless on the same phone if the channel stays closed.
+
+## Wireless: 720p cluster stream
+
+Save 036 confirmed that the phone opened both cluster channels over Wi-Fi at
+1280x720. The renderer reported 3,720 hardware-decoded frames with zero damaged frames and
+no key-frame requests. The picture resumed after a main-screen video change.
+
+Earlier saves 030–033 showed the Pixel 6 opening both channels over USB but leaving the
+1920x1080 cluster display closed over the unit’s 2.4 GHz hotspot. The main screen used
+1280x720 on Wi-Fi. The phone’s exact selection criteria remain unknown.
+
+For wireless sessions (`AA_WIRELESS_MODE=1`) the hook registers the cluster sink as 1280x720
+with margins 0 x 240: a centred 1280x480 viewport, the terminal's 8:3 shape. It sends the density
+and every inset multiplied by 8/9 (`uiconfig.dpi 125 -> 111 for the 1280x480 viewport`; presets,
+`aa_cluster.insets` and the view record stay in 1440x540 panel pixels) and writes
+`/tmp/aa_cluster_stream` (`1280  720 1280 480`) before its tee listens. Save 035 showed
+that the hook previously fell back to 1080p on every connection because publication failed. QNX maps
+`/tmp` to shared memory without rename support. The hook now overwrites a fixed-width
+record at offset zero, as it does for `aa_trip`. `altscreen_render` reads
+that record at each Android Auto tee connection, crops the viewport and enlarges it by 9/8 to the
+1440x540 window: the hardware blitter scales, and if it refuses, the renderer falls back to
+software decode, where OpenGL scales. USB sessions keep 1920x1080 shown 1:1.
+
+`aa_cluster_hook.log` shows the choice (`geometry stream=1280x720 viewport=1280x480
+reason=wireless`) and, in verbose mode, `altscreen_render.log` shows the view (`android-auto stream 1280x720 view 1280x480
+at 0,120 shown as 1440x540`). If the phone still leaves the channel closed over Wi-Fi, the
+resolution was not the reason: `aa_cluster.wireless_1080p` restores the old stream, and the
+phone's own log (`adb logcat` during a wireless session) is the next thing to read.
 
 ## ⚠️ Known limits
 

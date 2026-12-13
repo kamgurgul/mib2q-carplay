@@ -10,6 +10,7 @@
 
 #ifdef PLATFORM_QNX
 
+#include "../common/render_log.h"
 #include "log_stamp.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,7 +117,7 @@ static int create_window_and_egl_surface(void) {
             fprintf(stderr, "platform_qnx: native swap interval request failed errno=%d\n", errno);
         else {
             screen_get_window_property_iv(cluster_surface_window(g_cs), SCREEN_PROPERTY_SWAP_INTERVAL, &actual);
-            fprintf(stderr, "platform_qnx: native swap interval requested=2 readback=%d\n", actual);
+            render_debug("platform_qnx: native swap interval requested=2 readback=%d\n", actual);
         }
     }
     g_egl_surface = eglCreateWindowSurface(g_egl_display, g_egl_config, native_window, NULL);
@@ -278,26 +279,16 @@ int platform_init(int width, int height) {
     /* Force line-buffered stderr so output isn't lost on crash */
     setvbuf(stderr, NULL, _IOLBF, 0);
 
-    fprintf(stderr, "platform_qnx: displayable=%d context=%d display=%d\n", g_displayable_id, g_context_id,
-            g_display_id);
-    fprintf(stderr, "platform_qnx: LD_LIBRARY_PATH=%s\n",
-            getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "(unset)");
-    fprintf(stderr, "platform_qnx: IPL_CONFIG_DIR=%s\n",
-            getenv("IPL_CONFIG_DIR") ? getenv("IPL_CONFIG_DIR") : "(unset)");
-    {
-        char cwd[256];
-        fprintf(stderr, "platform_qnx: pid=%d ppid=%d cwd=%s\n", getpid(), getppid(),
-                getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
-    }
+    render_debug("platform_qnx: displayable=%d context=%d display=%d\n", g_displayable_id, g_context_id, g_display_id);
 
     /* Create the managed cluster window (→ screen_create_context) BEFORE eglGetDisplay.
      * The Qualcomm Adreno/GSL libEGL derefs a screen context that must already exist in
      * the process; without it eglGetDisplay SIGSEGVs.  This was masked when the HMI JVM
      * spawned us (inherited screen connection) but not standalone / as a framework service. */
-    fprintf(stderr, "platform_qnx: pre-EGL cluster window (screen_create_context)...\n");
+    render_debug("platform_qnx: pre-EGL cluster window (screen_create_context)...\n");
     if (ensure_cluster_window() != 0) return -1;
 
-    fprintf(stderr, "platform_qnx: eglGetDisplay...\n");
+    render_debug("platform_qnx: eglGetDisplay...\n");
     g_egl_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (g_egl_display == EGL_NO_DISPLAY) {
         fprintf(stderr, "platform_qnx: FAIL eglGetDisplay\n");
@@ -309,7 +300,7 @@ int platform_init(int width, int height) {
         fprintf(stderr, "platform_qnx: FAIL eglInitialize (err=0x%x)\n", eglGetError());
         return -1;
     }
-    fprintf(stderr, "%s platform_qnx: EGL %d.%d\n", log_stamp(), major, minor);
+    render_debug("%s platform_qnx: EGL %d.%d\n", log_stamp(), major, minor);
 
     /* No MSAA — FXAA post-process handles edge smoothing instead */
     EGLint config_attrs[] = {EGL_SURFACE_TYPE,
@@ -327,12 +318,12 @@ int platform_init(int width, int height) {
                              EGL_NONE};
 
     EGLint num_configs = 0;
-    fprintf(stderr, "platform_qnx: eglChooseConfig...\n");
+    render_debug("platform_qnx: eglChooseConfig...\n");
     if (!eglChooseConfig(g_egl_display, config_attrs, &g_egl_config, 1, &num_configs) || num_configs == 0) {
         fprintf(stderr, "platform_qnx: FAIL eglChooseConfig (err=0x%x)\n", eglGetError());
         return -1;
     }
-    fprintf(stderr, "platform_qnx: got %d config(s)\n", num_configs);
+    render_debug("platform_qnx: got %d config(s)\n", num_configs);
 
     /* screen_* are linked directly (-lscreen) via cluster_surface — no dlsym. */
 
@@ -341,33 +332,33 @@ int platform_init(int width, int height) {
      * and the same helper is reusable from the recreate-on-loss path. */
     EGLint ctx_attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     eglBindAPI(EGL_OPENGL_ES_API);
-    fprintf(stderr, "platform_qnx: eglCreateContext...\n");
+    render_debug("platform_qnx: eglCreateContext...\n");
     g_egl_context = eglCreateContext(g_egl_display, g_egl_config, EGL_NO_CONTEXT, ctx_attrs);
     if (g_egl_context == EGL_NO_CONTEXT) {
         fprintf(stderr, "platform_qnx: FAIL eglCreateContext (err=0x%x)\n", eglGetError());
         return -1;
     }
 
-    fprintf(stderr, "platform_qnx: display_create_window(%dx%d, disp=%d)...\n", width, height, g_displayable_id);
+    render_debug("platform_qnx: display_create_window(%dx%d, disp=%d)...\n", width, height, g_displayable_id);
     if (create_window_and_egl_surface() != 0) { return -1; }
     g_window_expected = 1;
 
-    /* Keep the live BSP capability strings in the renderer log.  They are the
+    /* Include the live BSP capability strings in verbose diagnostics.  They are the
      * authoritative answer for cross-process Screen/EGL buffer import support;
      * SDK headers alone only describe APIs that may not be implemented by this
      * APQ8064 image. */
-    fprintf(stderr, "platform_qnx: EGL vendor=%s version=%s extensions=%s\n", eglQueryString(g_egl_display, EGL_VENDOR),
-            eglQueryString(g_egl_display, EGL_VERSION), eglQueryString(g_egl_display, EGL_EXTENSIONS));
-    fprintf(stderr, "platform_qnx: GL vendor=%s renderer=%s version=%s extensions=%s\n",
-            (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
-            (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_EXTENSIONS));
+    render_debug("platform_qnx: EGL vendor=%s version=%s extensions=%s\n", eglQueryString(g_egl_display, EGL_VENDOR),
+                 eglQueryString(g_egl_display, EGL_VERSION), eglQueryString(g_egl_display, EGL_EXTENSIONS));
+    render_debug("platform_qnx: GL vendor=%s renderer=%s version=%s extensions=%s\n",
+                 (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
+                 (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_EXTENSIONS));
 
     /* Do NOT switch focus here.  Java waits for EVT_FRAME_READY and then
      * forces a real away->74 context transition so DisplayManager's
      * preContextSwitchHook updates the MOST encoder after our first frame
      * is already queued. */
 
-    fprintf(stderr, "platform_qnx: OK %dx%d (swap interval=2 requested; capture cadence independent)\n", width, height);
+    render_debug("platform_qnx: OK %dx%d (swap interval=2 requested; capture cadence independent)\n", width, height);
     return 0;
 }
 

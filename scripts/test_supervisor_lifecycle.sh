@@ -217,6 +217,45 @@ for case in ready off missing; do
 done
 rm -f "$H/nav_boost" $VERBOSE_MARKERS
 
+# Test one full initial and restart cycle for each combination. Disabled video
+# must also stay off during the wait for native navigation.
+cp "$H/maneuver_render" "$H/altscreen_render"
+MON_RGD_OFF=$TEST_DIR/rgd.disabled
+MON_RGD_TMP_OFF=$TEST_DIR/tmp.disabled
+for MON_VIDEO in 0 1; do
+    for guidance in on persistent_off temporary_off; do
+        rm -f "$MON_RGD_OFF" "$MON_RGD_TMP_OFF"
+        case $guidance in
+            persistent_off) : > "$MON_RGD_OFF" ;;
+            temporary_off) : > "$MON_RGD_TMP_OFF" ;;
+        esac
+        (
+            monitor_current() { [ "$ALIVE" = 1 ]; }
+            monitor_nav_boost() { :; }
+            monitor_boot_snapshot() { :; }
+            start_renderer() { echo "$1 $2"; }
+            sleep() { ALIVE=0; }
+            : > "$NAV_READY"
+            ALIVE=1
+            monitor_main
+        ) > "$TEST_DIR/starts"
+        for phase in initial restart; do
+            video=0; arrows=off
+            grep -q "^altscreen_render $phase$" "$TEST_DIR/starts" && video=1
+            grep -q "^maneuver_render $phase$" "$TEST_DIR/starts" && arrows=on
+            [ "$video" = "$MON_VIDEO" ] && [ "$arrows" = "${guidance##*_}" ] ||
+                gate_fail "$phase video=$MON_VIDEO guidance=$guidance: $(cat "$TEST_DIR/starts")"
+        done
+    done
+done
+(
+    MON_VIDEO=0; ALIVE=1; gate_reset
+    start_renderer() { gate_fail 'disabled video started at navigation gate'; }
+    sleep() { :; }
+    monitor_nav_gate
+)
+rm -f "$H/altscreen_render"
+
 # Runtime supervisor code must remain out of USB/OTG and dio ownership.
 if grep -E 'media-con-ctrl|reset port|start_stack|kill .*DIO_PID' \
     "$ROOT/deploy/smartphone_integrator/carplay_startup.sh" \

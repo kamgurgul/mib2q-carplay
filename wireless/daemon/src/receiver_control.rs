@@ -1024,7 +1024,7 @@ impl ReceiverWorker {
                                 forget_retry =
                                     std::time::Instant::now() + Duration::from_millis(500);
                                 eprintln!(
-                                    "[receiver-control] forget peer deferred for {key}: {error}"
+                                    "[receiver-control] forget peer deferred: {error}"
                                 );
                                 pending_forgets.push_back(key);
                             }
@@ -1315,6 +1315,11 @@ impl ReceiverWorker {
 
     pub fn is_media_active(&self) -> bool {
         self.media_active.load(Ordering::Acquire)
+    }
+
+    /// The same flag for a reader on another thread (the Wi-Fi IE monitor).
+    pub fn media_active_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.media_active)
     }
 
     pub fn is_streaming(&self) -> bool {

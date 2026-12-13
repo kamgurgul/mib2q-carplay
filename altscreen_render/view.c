@@ -7,6 +7,28 @@
  */
 #include "decode.h"
 
+#include <stdio.h>
+
+int altr_view_from_record(const char *text, int out_w, int out_h, altr_view_t *v) {
+    int sw, sh, vw, vh;
+    char extra;
+    if (!text || !v || out_w <= 0 || out_h <= 0) return 0;
+    if (sscanf(text, "%d %d %d %d %c", &sw, &sh, &vw, &vh, &extra) != 4) return 0;
+    if (vw < 16 || vh < 16 || sw < vw || sh < vh || sw > 1920 || sh > 1088) return 0;
+    if ((sw | sh | vw | vh) & 1) return 0;
+    if (vw > out_w || vh > out_h) return 0;
+    if ((long)vw * out_h != (long)vh * out_w) return 0;
+    v->stream_w = sw;
+    v->stream_h = sh;
+    v->view_w = vw;
+    v->view_h = vh;
+    /* Margins are split evenly, so the viewport is centred; kept on the chroma grid. */
+    v->crop_x = ((sw - vw) / 2) & ~1;
+    v->crop_y = ((sh - vh) / 2) & ~1;
+    v->out_w = out_w;
+    v->out_h = out_h;
+    return 1;
+}
 int altr_frame_crop(const altr_frame_t *in, const altr_view_t *v, altr_frame_t *out) {
     int x, y;
     *out = *in;

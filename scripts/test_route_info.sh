@@ -15,6 +15,7 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT
 CLASSPATH="$PATCH_JAR:$STOCK_JAR:$OSGI_LIBS"
 "$JDK_DIR/bin/javac" -encoding UTF-8 -cp "$CLASSPATH" -d "$TEST_DIR" \
+    "$PROJECT_DIR/tests/GuidancePolicyTest.java" \
     "$PROJECT_DIR/tests/NativeBapReplayTest.java" \
     "$PROJECT_DIR/tests/NativeBapHandoffTest.java" \
     "$PROJECT_DIR/tests/NativeBapStockListenerTest.java" \
@@ -60,6 +61,8 @@ CLASSPATH="$PATCH_JAR:$STOCK_JAR:$OSGI_LIBS"
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" ClusterKdkSyncTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" ClusterKdkBapChainTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" ClusterKdkRendererLifecycleTest
+
+"$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" com.luka.carplay.core.GuidancePolicyTest
 
 # Native BAP ownership: latest-state retention/replay, NavigationJobs handoff, actual stock listener.
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" com.luka.carplay.rgd.NativeBapReplayTest

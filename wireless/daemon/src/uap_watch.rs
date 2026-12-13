@@ -180,27 +180,49 @@ pub fn verify_wireless_ap(config: &crate::control::Config) -> std::io::Result<()
     }
 }
 
+// QNX 6.5 <net/if.h> `struct if_data` prefix (verified against QNX 6.5 sysroot).
+#[cfg(target_os = "nto")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // Layout-only fields.
+struct QnxIfData {
+    ifi_type: u8,
+    ifi_addrlen: u8,
+    ifi_hdrlen: u8,
+    ifi_link_state: i32,
+    ifi_mtu: u64,
+    ifi_metric: u64,
+    ifi_baudrate: u64,
+    ifi_ipackets: u64,
+    ifi_ierrors: u64,
+    ifi_opackets: u64,
+}
+
 #[cfg(target_os = "nto")]
 fn read_interface_rx_packets(iface_name: &str) -> Option<u64> {
-    use std::ffi::CStr;
+    read_link_if_data(iface_name).ok().flatten().map(|data| data.ifi_ipackets)
+}
 
-    // QNX 6.5 <net/if.h> `struct if_data` (verified against QNX 6.5 sysroot).
-    #[repr(C)]
-    struct QnxIfData {
-        ifi_type: u8,
-        ifi_addrlen: u8,
-        ifi_hdrlen: u8,
-        ifi_link_state: i32,
-        ifi_mtu: u64,
-        ifi_metric: u64,
-        ifi_baudrate: u64,
-        ifi_ipackets: u64,
-    }
+/// Read-only `getifaddrs()` sample of an interface: `Ok(None)` when it is absent
+/// (e.g. while `devnp-mrvl_wlan` is reloaded), else its RX + TX packet count.
+/// `Err` when getifaddrs itself failed (no conclusion).
+#[cfg(target_os = "nto")]
+pub(crate) fn sample_interface_packets(iface_name: &str) -> Result<Option<u64>, ()> {
+    read_link_if_data(iface_name)
+        .map(|data| data.map(|d| d.ifi_ipackets.wrapping_add(d.ifi_opackets)))
+}
+
+#[cfg(target_os = "nto")]
+fn read_link_if_data(iface_name: &str) -> Result<Option<QnxIfData>, ()> {
+    use std::ffi::CStr;
 
     const AF_LINK: u8 = 18;
     let mut head: *mut IfAddrs = std::ptr::null_mut();
-    if unsafe { getifaddrs(&mut head) } != 0 || head.is_null() {
-        return None;
+    if unsafe { getifaddrs(&mut head) } != 0 {
+        return Err(());
+    }
+    if head.is_null() {
+        return Ok(None);
     }
     let mut found = None;
     let mut cur = head;
@@ -211,8 +233,7 @@ fn read_interface_rx_packets(iface_name: &str) -> Option<u64> {
                 if name == iface_name {
                     let sa = unsafe { std::slice::from_raw_parts(entry.ifa_addr as *const u8, 2) };
                     if sa[1] == AF_LINK {
-                        let data = unsafe { std::ptr::read_unaligned(entry.ifa_data as *const QnxIfData) };
-                        found = Some(data.ifi_ipackets);
+                        found = Some(unsafe { std::ptr::read_unaligned(entry.ifa_data as *const QnxIfData) });
                         break;
                     }
                 }
@@ -221,7 +242,7 @@ fn read_interface_rx_packets(iface_name: &str) -> Option<u64> {
         cur = entry.ifa_next;
     }
     unsafe { freeifaddrs(head) };
-    found
+    Ok(found)
 }
 
 pub struct UapWatcher {

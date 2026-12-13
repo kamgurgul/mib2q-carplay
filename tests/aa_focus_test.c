@@ -30,6 +30,7 @@ static char pause_path[512], refocus_off_path[512], hidden_path[512];
 #include "../aa_hook/aa_focus.c"
 
 static int wait_logs;
+int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     if (!strncmp(fmt, "focus.keyframe_wanted", 21)) wait_logs++;
 }

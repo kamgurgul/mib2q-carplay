@@ -924,7 +924,7 @@ impl ReceiverControl for SiReceiverControl {
     fn take_manual_connect(&mut self) -> Option<u32> {
         let mut wired = self.client.wired.lock().ok()?;
         let seq = wired.manual_pending.take()?;
-        eprintln!(
+        verbose_log!(
             "[si-control] manual HMI connect requested (SI seq #{seq}, epoch {:x})",
             wired.epoch
         );
@@ -1122,6 +1122,15 @@ pub struct SiGalClient {
     client: Client,
 }
 
+/// A wireless Android Auto phone admitted by SI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GalActivation {
+    pub epoch: u64,
+    pub session: u32,
+    /// SI_BUSY answers before it was admitted.
+    pub busy_retries: u32,
+}
+
 impl SiGalClient {
     pub fn new(path: PathBuf) -> io::Result<Self> {
         Ok(Self {
@@ -1134,30 +1143,188 @@ impl SiGalClient {
     }
 
     pub fn activate(&self, link_gen: u32, key: &str, name: &str) -> io::Result<(u64, u32)> {
+        self.activate_retrying(link_gen, key, name, Duration::ZERO, Duration::ZERO, || false)
+            .map(|a| (a.epoch, a.session))
+    }
+
+    /// HELLO + UPSERT, then ACTIVATE. A busy SI is asked again every `retry_every`
+    /// until `retry_for` has passed or `keep_trying` says the phone is gone: SI
+    /// answers busy for the first 6 s after any phone appears unless it is the
+    /// last-used one (SI_LAST_USED_GRACE_MS), and while another phone owns it.
+    /// A device that never activated is removed from SI again: left there, the
+    /// HMI offers it as an idle new device (the first car test asked whether to
+    /// start it as Baidu CarLife).
+    pub fn activate_retrying(
+        &self,
+        link_gen: u32,
+        key: &str,
+        name: &str,
+        retry_for: Duration,
+        retry_every: Duration,
+        mut keep_trying: impl FnMut() -> bool,
+    ) -> io::Result<GalActivation> {
         let peer = PeerIdentity {
             key: truncate_utf8(key, 31).to_string(),
             name: truncate_utf8(name, 95).to_string(),
         };
         let hello = self.client.call(HELLO, 0, link_gen, 0, &peer)?;
-        let _ = self.client.call_within_flags(
+        // Save 033: if a wired USB session (wired AA or wired CarPlay) already owns SI,
+        // refuse wireless GAL immediately without upserting a synthetic device or waiting
+        // 10 s fighting USB.
+        if hello.wired_active {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "SI busy (wired session active)",
+            ));
+        }
+        let started = Instant::now();
+        let mut busy_retries = 0u32;
+        // Save 030: if the phone reconnects TCP right after a drop while the
+        // previous gal process is still draining (~170 ms), SI answers UPSERT
+        // for the same phone with SI_BUSY until gal exits. Retry UPSERT in the
+        // same busy budget and never remove/forget when UPSERT never succeeded.
+        let upsert = loop {
+            match self.client.call_within_flags(
+                UPSERT,
+                FLAG_APP_GAL,
+                hello.epoch,
+                link_gen,
+                0,
+                &peer,
+                Duration::from_secs(5),
+            ) {
+                Ok(rep) => break rep,
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && started.elapsed().saturating_add(retry_every) <= retry_for
+                        && keep_trying() =>
+                {
+                    busy_retries += 1;
+                    std::thread::sleep(retry_every);
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        loop {
+            match self.client.call_within_flags(
+                ACTIVATE,
+                FLAG_APP_GAL,
+                hello.epoch,
+                link_gen,
+                0,
+                &peer,
+                Duration::from_secs(5),
+            ) {
+                Ok(act) => {
+                    return Ok(GalActivation {
+                        epoch: hello.epoch,
+                        session: act.session,
+                        busy_retries,
+                    });
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && started.elapsed().saturating_add(retry_every) <= retry_for
+                        && keep_trying() =>
+                {
+                    busy_retries += 1;
+                    std::thread::sleep(retry_every);
+                }
+                Err(error) => {
+                    // Save 033: use REMOVE (not FORGET_PEER) to clean up an idle upserted
+                    // device after a refused ACTIVATE. FORGET_PEER sets trip_suppressed=1
+                    // and wipes known=/last_used= in wireless_policy.conf, turning transient
+                    // SI_BUSY (e.g. wired USB active) into permanent SI_DENIED storms.
+                    if let Err(remove_error) =
+                        self.remove_upserted(hello.epoch, link_gen, upsert.session, &peer)
+                    {
+                        eprintln!(
+                            "[aa-wireless] SI_REMOVE(GAL) after refused admission failed for {}: {remove_error}",
+                            peer.key
+                        );
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    /// Remove a wireless Android Auto phone's device from SI, by key: SI's own device
+    /// list and its SI-side policy entry. UPSERT first, because SI looks the phone up in
+    /// its table and only knows phones announced since it started; that also rewrites a
+    /// device SI had turned into a CarLife one back to the Android Auto method. Returns
+    /// SI's device id. For `wireless-daemon --si-forget-aa`.
+    pub fn forget(&self, key: &str, name: &str) -> io::Result<u32> {
+        let peer = PeerIdentity {
+            key: truncate_utf8(key, 31).to_string(),
+            name: truncate_utf8(name, 95).to_string(),
+        };
+        let hello = self.client.call(HELLO, 0, 1, 0, &peer)?;
+        let upsert = self.client.call_within_flags(
             UPSERT,
             FLAG_APP_GAL,
             hello.epoch,
-            link_gen,
+            1,
             0,
             &peer,
             Duration::from_secs(5),
         )?;
-        let act = self.client.call_within_flags(
-            ACTIVATE,
+        self.forget_upserted(hello.epoch, &peer)?;
+        Ok(upsert.device)
+    }
+
+    fn forget_upserted(&self, epoch: u64, peer: &PeerIdentity) -> io::Result<()> {
+        self.client
+            .call_within(FORGET_PEER, epoch, 0, 0, peer, Duration::from_secs(5))
+            .map(|_| ())
+    }
+
+    fn remove_upserted(
+        &self,
+        epoch: u64,
+        link_gen: u32,
+        session: u32,
+        peer: &PeerIdentity,
+    ) -> io::Result<()> {
+        match self.client.call_within_flags(
+            REMOVE,
             FLAG_APP_GAL,
-            hello.epoch,
+            epoch,
             link_gen,
-            0,
-            &peer,
+            session,
+            peer,
             Duration::from_secs(5),
-        )?;
-        Ok((hello.epoch, act.session))
+        ) {
+            Ok(_) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                // Save 025: if ACTIVATE advanced SI's session before native activate failed,
+                // read the updated session via SNAPSHOT and remove with that session so the
+                // idle synthetic device is still cleaned up without calling FORGET_PEER.
+                let snap = self.client.call_within(
+                    SNAPSHOT,
+                    epoch,
+                    link_gen,
+                    0,
+                    peer,
+                    Duration::from_secs(5),
+                )?;
+                if snap.session == session {
+                    return Err(err);
+                }
+                self.client
+                    .call_within_flags(
+                        REMOVE,
+                        FLAG_APP_GAL,
+                        epoch,
+                        link_gen,
+                        snap.session,
+                        peer,
+                        Duration::from_secs(5),
+                    )
+                    .map(|_| ())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub fn cancel(
@@ -1172,9 +1339,13 @@ impl SiGalClient {
             key: truncate_utf8(key, 31).to_string(),
             name: truncate_utf8(name, 95).to_string(),
         };
+        // Save 033: send REMOVE (not CANCEL) when a wireless AA session ends so SI drops
+        // the synthetic WLAN device once gal exits. Leaving an idle WLAN GAL device in
+        // SI causes stock HMI to auto-connect it on USB unplug/replug and immediately
+        // call SI.disconnectDevice on the wired USB phone.
         self.client
             .call_within_flags(
-                CANCEL,
+                REMOVE,
                 FLAG_APP_GAL,
                 si_epoch,
                 link_gen,

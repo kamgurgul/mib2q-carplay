@@ -29,6 +29,7 @@ altscreen_on|altscreen_on|Cluster video (AltScreen) ON
 altscreen_off|altscreen_off|Cluster video (AltScreen) OFF
 rgd_enable|rgd_enable|Route guidance ON
 rgd_disable|rgd_disable|Route guidance OFF
+rgd_per_route|rgd_per_route|CarPlay guidance only during phone routes ON / OFF (next connect, default OFF)
 grid|grid|Calibration grid ON / OFF (toggle)
 safearea|safearea|Apply SafeArea from SD (carplay_safearea*.conf)
 safearea_reset|safearea_reset|Reset SafeArea to built-in
@@ -52,11 +53,12 @@ touchpad_dpad_off|touchpad_dpad_off|Touchpad as D-pad OFF (stock touchpad)
 siri_short|siri_short|Siri on short voice-key press ON / OFF (toggle, CarPlay, default OFF)
 omxprobe|omxprobe|HW decoder probe (OMX, logs only)
 lsd|lsd|Copy stock lsd.jxe to SD
+aa_extract|aa_extract|Copy SI, Android Auto and CarPlay files to SD + remove stuck Android Auto phone
 uninstall|uninstall|Uninstall CarPlay (restore stock)
 remove_menu|remove_menu|Remove this menu
 "
 # mod folders bundled as actions/<name>/custom.sh
-ACTIONS="install uninstall logging extract_lsd altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off"
+ACTIONS="install uninstall logging extract_lsd aa_extract altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off"
 
 echo "=== GEM menu: staging $OUT ==="
 rm -rf "$OUT"

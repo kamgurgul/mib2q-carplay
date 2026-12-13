@@ -12,8 +12,12 @@ for sh in $shells; do
     rm -rf "$T/card" "$T/src" "$T/core" "$T/errdump"; mkdir -p "$T/card" "$T/src" "$T/core" "$T/errdump"
     cp -R "$ROOT/mods/logging_MoreIncredibleBash/mod" "$T/card/"
     echo h > "$T/src/carplay_hook.log"; echo a > "$T/src/maneuver_render.log"; echo s > "$T/src/shmem_obj"
+    for private in aa_trip carplay_manual_peer carplay_bdaddr dnsmasq.log dhcpd.leases; do echo fixture > "$T/src/$private"; done
     # HMI crash evidence (#62): j9 cores and the HMI's ErrorDumpDir, capped at 1 MB per file.
     echo j > "$T/core/j9.core.gz"; echo b > "$T/core/btstack.core.gz"; echo o > "$T/core/radio_tuner.core.gz"
+    # Stock Bluetooth app crash (first wireless car test): its cores and, once, its binary.
+    echo c > "$T/core/bluetooth.core.gz"; echo c1 > "$T/core/bluetooth.1.core.gz"; echo BTBIN > "$T/btapp"
+    export CP_BT_APPS="$T/no-such-btapp $T/btapp"
     echo e > "$T/errdump/hmi_error_1.txt"
     dd if=/dev/zero of="$T/errdump/big.dump" bs=4096 count=300 2>/dev/null
     export CP_CORE_DIR=$T/core CP_ERRDUMP_DIR=$T/errdump CP_HOGS_WAIT=0 CP_PIDIN_WAIT=0
@@ -21,10 +25,13 @@ for sh in $shells; do
     mkdir -p "$T/bin"
     printf '#!/bin/sh\necho "hogs-stub $*"\nwhile :; do sleep 1; done\n' > "$T/bin/hogs"
     printf '#!/bin/sh\necho "pidin-stub $*"\n' > "$T/bin/pidin"
-    chmod 755 "$T/bin/hogs" "$T/bin/pidin"
-    CP_LOG_SRC=$T/src CP_HOGS=$T/bin/hogs CP_PIDIN=$T/bin/pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
+    printf '#!/bin/sh\necho "watchdog warning timeout of thread 8 [pid 151591 tid 20 - Tuner] expired"\n' > "$T/bin/on"
+    chmod 755 "$T/bin/hogs" "$T/bin/pidin" "$T/bin/on"
+    CP_ON=$T/bin/on CP_LOG_SRC=$T/src CP_HOGS=$T/bin/hogs CP_PIDIN=$T/bin/pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
     CP_LOG_SRC=$T/src CP_HOGS=$T/bin/no-hogs CP_PIDIN=$T/bin/no-pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 2"
     L=$T/card/carplay_logs
+    grep -q '^RCC .*Tuner watchdog warning' "$L/001/info.txt" || fail "$sh" "missed RCC warning"
+    if grep -q 'Tuner watchdog' "$L/002/info.txt"; then fail "$sh" "spurious RCC warning"; fi
     H=$L/001/hogs.txt
     grep -q '^=== hogs -n -s 1, stopped after 0 s' "$H" || fail "$sh" "hogs section missing"
     [ "$(grep -c '^pidin-stub times$' "$H")" = 2 ] && [ "$(grep -c '^=== pidin times sample' "$H")" = 2 ] \
@@ -33,8 +40,14 @@ for sh in $shells; do
     grep -q '^=== hogs not found' "$L/002/hogs.txt" && grep -q '^=== pidin not found' "$L/002/hogs.txt" \
         || fail "$sh" "missing samplers not reported"
     [ -f "$L/001/tmp/carplay_hook.log" ] && [ -f "$L/002/tmp/maneuver_render.log" ] || fail "$sh" "logs not copied"
+    for private in tmp/aa_trip tmp/carplay_manual_peer tmp/carplay_bdaddr tmp/dnsmasq.log wireless/dhcpd.leases; do
+        [ ! -e "$L/001/$private" ] && [ -f "$L/002/$private" ] || fail "$sh" "verbose selection: $private"
+    done
     [ ! -e "$L/001/tmp/shmem_obj" ] || fail "$sh" "shared-memory object copied"
     [ -f "$L/001/core/j9.core.gz" ] && [ -f "$L/001/core/btstack.core.gz" ] && [ ! -e "$L/001/core/radio_tuner.core.gz" ] || fail "$sh" "j9/btstack core not copied (or a foreign core was)"
+    [ -f "$L/001/core/bluetooth.core.gz" ] && [ -f "$L/001/core/bluetooth.1.core.gz" ] \
+        && [ "$(cat "$L/001/core/bluetooth.bin" 2>/dev/null)" = BTBIN ] \
+        || fail "$sh" "Bluetooth app cores or binary not copied"
     [ -f "$L/001/errdump/hmi_error_1.txt" ] && grep -q hmi_error_1 "$L/001/errdump_ls.txt" || fail "$sh" "HMI error dump not copied"
     [ "$(wc -c < "$L/001/errdump/big.dump" | tr -d ' ')" = 1048576 ] || fail "$sh" "error dump not capped at 1 MB"
     [ -e "$T/src/carplay_verbose" ] || fail "$sh" "no verbose marker"

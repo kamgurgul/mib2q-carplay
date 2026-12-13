@@ -197,6 +197,19 @@ start_renderer()
     monitor_lock_release "$MON_NAME"
 }
 
+# Only start or restart the renderers requested by this generation. An already
+# running renderer may be shared with another phone session, so leave it alone.
+monitor_video_enabled()
+{
+    [ "${MON_VIDEO:-1}" = 1 ] && [ -x "$H/altscreen_render" ]
+}
+
+monitor_guidance_enabled()
+{
+    [ ! -e "${MON_RGD_OFF:-/mnt/app/carplay_rgd.disabled}" ] &&
+        [ ! -e "${MON_RGD_TMP_OFF:-/tmp/carplay_rgd.disabled}" ]
+}
+
 # 0 = start the renderers now, 1 = this generation ended while waiting.  NAV_GATE holds the
 # seconds already waited this boot ("done" once released), so a replaced generation resumes the
 # wait instead of restarting it.  A running renderer or a later connect never waits.
@@ -213,7 +226,7 @@ monitor_nav_gate()
     echo "[monitor] holding renderers until native navigation is up (waited ${MON_WAITED}s, max ${NAV_WAIT_MAX_S}s)" >> "$WLOG"
     while [ ! -e "$NAV_READY" ] && [ "$MON_WAITED" -lt "$NAV_WAIT_MAX_S" ]; do
         monitor_current || return 1
-        if [ -x "$H/altscreen_render" ] && ! cp_renderer_running altscreen_render; then
+        if monitor_video_enabled && ! cp_renderer_running altscreen_render; then
             start_renderer altscreen_render restart
             monitor_current || return 1
             MON_WAITED=`expr "$MON_WAITED" + 5`
@@ -314,17 +327,22 @@ monitor_main()
     monitor_current || exit 0
     echo "[monitor] generation=$DIO_PID active" >> "$WLOG"
 
-    cp_seed_renderer_pid_files
     monitor_nav_boost
     monitor_boot_snapshot
-    [ -x "$H/altscreen_render" ] && start_renderer altscreen_render initial
-    monitor_nav_gate || exit 0
-    start_renderer maneuver_render initial
+    MON_GUIDANCE=0
+    monitor_guidance_enabled && MON_GUIDANCE=1
+    monitor_video_enabled || [ "$MON_GUIDANCE" = 1 ] || return 0
+    cp_seed_renderer_pid_files
+    monitor_video_enabled && start_renderer altscreen_render initial
+    if [ "$MON_GUIDANCE" = 1 ]; then
+        monitor_nav_gate || exit 0
+        start_renderer maneuver_render initial
+    fi
 
     MON_TICKS=0
     while monitor_current; do
-        start_renderer maneuver_render restart
-        [ -x "$H/altscreen_render" ] && start_renderer altscreen_render restart
+        [ "$MON_GUIDANCE" = 1 ] && start_renderer maneuver_render restart
+        monitor_video_enabled && start_renderer altscreen_render restart
         sleep 2
         MON_TICKS=`expr "$MON_TICKS" + 1`
         if [ `expr "$MON_TICKS" % 150` -eq 0 ]; then

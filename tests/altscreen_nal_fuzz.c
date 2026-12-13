@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+int aa_verbose = 0;
 void aa_log(const char *fmt, ...) {
     (void)fmt;
 }   /* aa_tee.c logging: silent */

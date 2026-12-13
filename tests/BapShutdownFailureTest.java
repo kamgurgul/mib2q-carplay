@@ -4,6 +4,9 @@ import com.luka.carplay.core.ScreenNavStatusGate;
 import com.luka.carplay.framework.Log;
 
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
+import de.audi.tghu.navi.app.cluster.ClusterService;
+
+import sun.misc.Unsafe;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -119,6 +122,7 @@ public final class BapShutdownFailureTest {
         field(ScreenNavStatusGate.class, "desiredRouteBlocked").setBoolean(null, true);
         String label =
                 "failure=" + failure + " linkage=" + linkageError + " preserve=" + preserve + " takeover=" + takeover;
+        if (preserve) bridge.onStop();
         if (preserve) bridge.onRouteEnd();
         else bridge.onShutdown();
         check(output.validationFailure == null, label + ": " + output.validationFailure);
@@ -142,13 +146,47 @@ public final class BapShutdownFailureTest {
         output.calls.clear();
         bridge.onShutdown();
         check(output.validationFailure == null, label + ": repeated " + output.validationFailure);
-        check(output.calls.equals(Arrays.asList(CALLS)), label + ": repeated shutdown skipped cleanup");
+        check(
+                takeover ? output.calls.equals(Arrays.asList(CALLS)) : output.calls.isEmpty(),
+                label + ": repeated shutdown wrote outside its ownership window");
         check(renderer.disposals == 1, label + ": repeated shutdown leaked or double-disposed renderer");
         cases++;
     }
 
+    private static void idleDisconnect() throws Exception {
+        BAPBridge bridge = new BAPBridge();
+        Output output = new Output();
+        Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        ClusterService cluster = (ClusterService) unsafe.allocateInstance(ClusterService.class);
+        Field valid = field(ClusterService.class, "rgiDataValid");
+        valid.setBoolean(cluster, true);
+        set(bridge, "csRef", cluster);
+        set(bridge, "initialized", Boolean.TRUE);
+        set(
+                bridge,
+                "appConnectorNavi",
+                Proxy.newProxyInstance(
+                        BapShutdownFailureTest.class.getClassLoader(),
+                        new Class[] {CombiBAPServiceNavi.class},
+                        output));
+        bridge.onStop();
+        bridge.onShutdown();
+        bridge.disengageTakeover();
+        check(output.calls.isEmpty(), "idle disconnect withdrew native guidance");
+        check(valid.getBoolean(cluster), "idle disconnect invalidated Audi guidance");
+        set(bridge, "clusterRouteOverride", Boolean.TRUE);
+        field(ClusterService.class, "carplayRgiActive").setBoolean(cluster, true);
+        bridge.onRouteEnd();
+        check(!valid.getBoolean(cluster), "phone route end retained old guidance");
+        valid.setBoolean(cluster, true);
+        bridge.onShutdown();
+        bridge.disengageTakeover();
+        check(valid.getBoolean(cluster), "disconnect after handback erased a new Audi route");
+    }
+
     public static void main(String[] args) throws Exception {
         Log.setLevel(-1);
+        idleDisconnect();
         for (int failure = -1; failure <= CALLS.length; failure++)
             for (int error = 0; error < 2; error++)
                 for (int preserve = 0; preserve < 2; preserve++)

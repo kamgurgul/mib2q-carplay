@@ -54,9 +54,12 @@ int main(void) {
                     with self.subTest(stage2=stage2, available=available):
                         log = root / ("log" if available else "missing/log")
                         pid = root / ("pid" if available else "missing/pid")
+                        marker = root / ("verbose" if available else "missing/verbose")
+                        if available: marker.touch()
                         binary = root / "launcher"
                         subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                                         f'-DSI_STARTUP_DIR="{root}"', f'-DSI_STARTUP_LOG="{log}"',
+                                        f'-DSI_VERBOSE_MARKER="{marker}"',
                                         f'-DSI_STARTUP_PID="{pid}"', f"-DSI_STARTUP_STAGE2={stage2}",
                                         str(SI / "si_startup.c"), "-o", str(binary)], check=True)
                         if log.exists(): log.unlink()
@@ -71,7 +74,7 @@ int main(void) {
                         self.assertEqual(state["factory"], "/factory/config")
                         self.assertEqual(state["nearby"], "retain")
                         self.assertEqual(state["hook"], {
-                            "CARPLAY_SI_HOOK": "1", "CARPLAY_SI_HOOK_VERBOSE": "1",
+                            "CARPLAY_SI_HOOK": "1", "CARPLAY_SI_HOOK_VERBOSE": str(int(available)),
                             "CARPLAY_SI_HOOK_TRACK_JOBS": "1", "CARPLAY_SI_HOOK_WIRELESS": str(stage2)})
                         if available: self.assertEqual(int(pid.read_text()), process.pid)
                         else: self.assertIn("optional log unavailable", stderr)

@@ -31,6 +31,8 @@
  *   ALTR_AA_TEE_PORT Android Auto tee (default 19821, 0 = off)
  *   ALTR_AA_STREAM_WIDTH / ALTR_AA_STREAM_HEIGHT  AA picture (default 1920x1080)
  *   ALTR_AA_CROP_X / ALTR_AA_CROP_Y  AA view origin (default: centred)
+ *   ALTR_AA_STREAM_FILE  the hook's stream record (default /tmp/aa_cluster_stream),
+ *                        read at each AA tee connection; replaces the three above
  *   ALTR_WIDTH      cluster surface width  (default 1440)   [QNX]
  *   ALTR_HEIGHT     cluster surface height (default 540)    [QNX]
  *   ALTR_DISPLAYABLE_ID (default 99)                         [QNX]
@@ -88,6 +90,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../common/render_log.h"
 #include "decode.h"
 #include "video_gles.h"
 #include "omx_probe.h"
@@ -434,8 +437,8 @@ static int gl_init(struct app *a, int displayable_id) {
         return -1;
     }
     a->have_gl = 1;
-    fprintf(stderr, "altscreen_render: GL up on displayable %d %dx%d (EGL %d.%d)\n", displayable_id, a->surface_w,
-            a->surface_h, maj, min);
+    render_debug("altscreen_render: GL up on displayable %d %dx%d (EGL %d.%d)\n", displayable_id, a->surface_w,
+                 a->surface_h, maj, min);
     return 0;
 }
 
@@ -888,6 +891,32 @@ static void omx_probe_poll(const struct app *a) {
 #endif
 }
 
+/* Android Auto stream geometry. The gal hook picks it per phone session (1080p over USB,
+ * 720p over wireless) and writes it before its tee listens; without a usable record the
+ * source keeps the start-up view (environment / 1920x1080). Returns 1 when the view
+ * changed: a decoder or frozen picture of the old geometry must go first. */
+static altr_view_t g_aa_default_view;
+
+static int aa_view_refresh(struct source *s, int surface_w, int surface_h) {
+    const char *path = env_s("ALTR_AA_STREAM_FILE", "/tmp/aa_cluster_stream");
+    altr_view_t v = g_aa_default_view;
+    char line[64] = {0};
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (!fgets(line, sizeof(line), f)) line[0] = 0;
+        fclose(f);
+        if (!altr_view_from_record(line, surface_w, surface_h, &v)) {
+            fprintf(stderr, "altscreen_render: %s stream record '%.40s' not usable; default view\n", s->name, line);
+            v = g_aa_default_view;
+        }
+    }
+    if (!memcmp(&v, &s->view, sizeof(v))) return 0;
+    s->view = v;
+    render_debug("altscreen_render: %s stream %dx%d view %dx%d at %d,%d shown as %dx%d\n", s->name, v.stream_w,
+                 v.stream_h, v.view_w, v.view_h, v.crop_x, v.crop_y, altr_view_out_w(&v), altr_view_out_h(&v));
+    return 1;
+}
+
 /* Defaults for the two tee sources. */
 static void sources_init(struct source *src, int *nsrc, int surface_w, int surface_h) {
     int sw, sh;
@@ -898,6 +927,8 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
     src[*nsrc].view.stream_w = src[*nsrc].view.view_w = surface_w;
     src[*nsrc].view.stream_h = src[*nsrc].view.view_h = surface_h;
     src[*nsrc].view.crop_x = src[*nsrc].view.crop_y = 0;
+    src[*nsrc].view.out_w = surface_w;
+    src[*nsrc].view.out_h = surface_h;
     src[*nsrc].live_timeout_ms = env_i("ALTR_LIVE_TIMEOUT_MS", 0);
     src[*nsrc].hw_off_marker = ALTR_HWDEC_OFF_MARKER;
     src[*nsrc].hw_off_boot = ALTR_HWDEC_OFF_BOOT;
@@ -933,6 +964,9 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
         src[*nsrc].view.crop_x = (sw - surface_w) / 2;
     if (src[*nsrc].view.crop_y < 0 || src[*nsrc].view.crop_y > sh - surface_h)
         src[*nsrc].view.crop_y = (sh - surface_h) / 2;
+    src[*nsrc].view.out_w = surface_w;
+    src[*nsrc].view.out_h = surface_h;
+    g_aa_default_view = src[*nsrc].view;
     src[*nsrc].live_timeout_ms = env_i("ALTR_AA_LIVE_TIMEOUT_MS", 0);
     src[*nsrc].hw_off_marker = ALTR_AA_HWDEC_OFF_MARKER;
     src[*nsrc].hw_off_boot = ALTR_AA_HWDEC_OFF_BOOT;
@@ -979,10 +1013,10 @@ int main(void) {
             av_force_cpu_flags(0);          /* every FFmpeg DSP table keeps its C functions */
         else if (!neon && (av_get_cpu_flags() & AV_CPU_FLAG_NEON))
             av_force_cpu_flags(av_get_cpu_flags() & ~AV_CPU_FLAG_NEON);
-        fprintf(stderr, "altscreen_render: CPU NEON %s; software decoder uses %s\n", neon ? "yes" : "not reported",
-                noasm                                     ? "plain C (altscreen_render.noasm)"
-                : (av_get_cpu_flags() & AV_CPU_FLAG_NEON) ? "NEON"
-                                                          : "ARM assembly without NEON");
+        render_debug("altscreen_render: CPU NEON %s; software decoder uses %s\n", neon ? "yes" : "not reported",
+                     noasm                                     ? "plain C (altscreen_render.noasm)"
+                     : (av_get_cpu_flags() & AV_CPU_FLAG_NEON) ? "NEON"
+                                                               : "ARM assembly without NEON");
     }
 #endif
     a.tee_fd = -1;
@@ -997,9 +1031,9 @@ int main(void) {
     a.surface_h = env_i("ALTR_HEIGHT", 540);
     sources_init(src, &nsrc, a.surface_w, a.surface_h);
     for (k = 0; k < nsrc; k++)
-        fprintf(stderr, "altscreen_render: source %s port %d stream %dx%d view %dx%d at %d,%d\n", src[k].name,
-                src[k].port, src[k].view.stream_w, src[k].view.stream_h, src[k].view.view_w, src[k].view.view_h,
-                src[k].view.crop_x, src[k].view.crop_y);
+        render_debug("altscreen_render: source %s port %d stream %dx%d view %dx%d at %d,%d\n", src[k].name, src[k].port,
+                     src[k].view.stream_w, src[k].view.stream_h, src[k].view.view_w, src[k].view.view_h,
+                     src[k].view.crop_x, src[k].view.crop_y);
 
 #ifdef PLATFORM_QNX
     a.dpy = EGL_NO_DISPLAY;
@@ -1017,7 +1051,7 @@ int main(void) {
         int any_hw = 0;
         for (k = 0; k < nsrc; k++) any_hw |= hw_wanted(&src[k]);
         if (any_hw) {
-            fprintf(stderr, "altscreen_render: hardware decode (default); GL window deferred\n");
+            render_debug("altscreen_render: hardware decode (default); GL window deferred\n");
         } else if (gl_init(&a, a.disp_id) != 0) {
             write_status("gl_error", 0, 0, 0);
             gl_shutdown(&a);
@@ -1037,8 +1071,8 @@ int main(void) {
         if (!decs[k])
             dec_ok = 0;
         else if (src[k].sw_threads > 1 || src[k].sw_fast)
-            fprintf(stderr, "altscreen_render: %s software decoder: %d frame thread(s)%s\n", src[k].name,
-                    src[k].sw_threads, src[k].sw_fast ? ", no deblocking" : "");
+            render_debug("altscreen_render: %s software decoder: %d frame thread(s)%s\n", src[k].name,
+                         src[k].sw_threads, src[k].sw_fast ? ", no deblocking" : "");
     }
     if (!dec_ok) {
         for (k = 0; k < nsrc; k++) altr_decode_destroy(decs[k]);
@@ -1056,6 +1090,7 @@ int main(void) {
     while (!g_stop) {
         const struct source *s = NULL;
         int fd = -1;
+        int view_changed = 0;       /* Android Auto: this session's stream has another geometry */
         int upgrade = 0;            /* planned reconnect from software to hardware decode */
         int dropped = 0;            /* waiting: stream discarded or decoder state lost, resume needs a reconnect */
         omx_probe_poll(&a);
@@ -1077,12 +1112,16 @@ int main(void) {
             sleep(1);
             continue;
         }
+        /* src[1] is Android Auto: its hook says which stream this phone session sends. */
+        if (s - src == 1) view_changed = aa_view_refresh(&src[1], a.surface_w, a.surface_h);
+        (void)view_changed;
 #ifdef PLATFORM_QNX
         /* A connection is not a new stream yet: the frozen picture of the same source stays
          * until that source sends bytes (then its decoder resumes on this window) or the
          * hold ends. Another phone type drops it at once. */
-        if (altr_freeze_on_connect(a.freeze_until_ms != 0, a.hw_src == s) == ALTR_FREEZE_CLOSE) hw_unfreeze(&a, 1);
-        if (a.hw && (a.hw_src != s || !hw_wanted(s))) {
+        if (altr_freeze_on_connect(a.freeze_until_ms != 0, a.hw_src == s && !view_changed) == ALTR_FREEZE_CLOSE)
+            hw_unfreeze(&a, 1);
+        if (a.hw && (a.hw_src != s || view_changed || !hw_wanted(s))) {
             fprintf(stderr, "altscreen_render: closing %s hardware decoder before %s session\n",
                     a.hw_src ? a.hw_src->name : "?", s->name);
             hw_close(&a);
@@ -1099,7 +1138,7 @@ int main(void) {
         a.errors_seen = (unsigned long)altr_decode_error_count(decs[s - src]);
         g_connections++;
         g_source_name = s->name;
-        fprintf(stderr, "altscreen_render: connected to %s tee %s:%d\n", s->name, host, s->port);
+        render_debug("altscreen_render: connected to %s tee %s:%d\n", s->name, host, s->port);
         g_hw_off_reason[0] = 0;
 #ifdef PLATFORM_QNX
         if (!hw_wanted(s)) {
@@ -1127,10 +1166,9 @@ int main(void) {
                 /* Stock is about to start or stop its main-screen decoder (the
                  * hook waits for us): free the video core now. The cockpit keeps
                  * the last picture until the main screen is quiet. */
-                fprintf(stderr,
-                        "altscreen_render: main screen video changing; %s hardware decoder "
-                        "suspended, last picture kept\n",
-                        s->name);
+                render_debug("altscreen_render: main screen video changing; %s hardware decoder "
+                             "suspended, last picture kept\n",
+                             s->name);
                 hw_suspend(&a);
                 a.hw_waiting = 1;
                 dropped = 1;                        /* mid-stream: resume only after a reconnect */
@@ -1143,10 +1181,9 @@ int main(void) {
                 if (dropped && !yield_until) {
                     /* The decoder needs SPS/PPS + IDR again: the tee replays from
                      * the last key frame on a new connection. */
-                    fprintf(stderr,
-                            "altscreen_render: main screen quiet; reconnecting %s for a "
-                            "key frame\n",
-                            s->name);
+                    render_debug("altscreen_render: main screen quiet; reconnecting %s for a "
+                                 "key frame\n",
+                                 s->name);
                     upgrade = 1;
                     a.live_hold_until_ms = hold_now + ALTR_UPGRADE_LIVE_HOLD_MS;
                     break;
@@ -1242,7 +1279,7 @@ int main(void) {
                             break;
                         }
                         wd_disarm();
-                        fprintf(stderr, "altscreen_render: %s hardware decoder resumed\n", hs->name);
+                        render_debug("altscreen_render: %s hardware decoder resumed\n", hs->name);
                     } else {
                         hw_active_mark(0);           /* the gate below claims it again */
                     }
@@ -1271,10 +1308,9 @@ int main(void) {
                     } else if (hw_yield_claim(&hw_defer_until) != 0) {
                         /* The main screen video changed moments ago: wait for the video
                          * core instead of a software start and a later swap. */
-                        fprintf(stderr,
-                                "altscreen_render: main screen video changed; %s waits %llu ms "
-                                "for the video core\n",
-                                s->name, (unsigned long long)(hw_defer_until - now_ms()));
+                        render_debug("altscreen_render: main screen video changed; %s waits %llu ms "
+                                     "for the video core\n",
+                                     s->name, (unsigned long long)(hw_defer_until - now_ms()));
                         a.hw_waiting = 1;
                         dropped = 1;
                         continue;
@@ -1427,7 +1463,7 @@ int main(void) {
         if (!upgrade) set_live(0);
         a.last_shown_ms = 0;
         write_status("tee_closed", a.last_w, a.last_h, a.frames);
-        fprintf(stderr, "altscreen_render: %s tee closed; frames so far=%llu\n", s->name, (unsigned long long)a.frames);
+        render_debug("altscreen_render: %s tee closed; frames so far=%llu\n", s->name, (unsigned long long)a.frames);
         a.src = NULL;
         g_source_name = "none";
     }

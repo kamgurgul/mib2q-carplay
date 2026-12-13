@@ -36,8 +36,8 @@ static altr_frame_t frame(int w, int h) {
 }
 
 int main(void) {
-    altr_view_t aa = {1920, 1080, 240, 270, 1440, 540};
-    altr_view_t cp = {1440, 540, 0, 0, 1440, 540};
+    altr_view_t aa = {1920, 1080, 240, 270, 1440, 540, 0, 0};
+    altr_view_t cp = {1440, 540, 0, 0, 1440, 540, 0, 0};
     altr_frame_t in, out;
 
     /* Android Auto: centred viewport, 1:1, planes offset by the crop. */
@@ -56,7 +56,7 @@ int main(void) {
 
     /* Odd crop origin snaps down to the chroma grid. */
     {
-        altr_view_t odd = {1920, 1080, 241, 271, 1440, 540};
+        altr_view_t odd = {1920, 1080, 241, 271, 1440, 540, 0, 0};
         in = frame(1920, 1080);
         altr_frame_crop(&in, &odd, &out);
         CHECK(out.y == Y + 270L * in.ystride + 240, "odd origin not snapped to even");
@@ -64,10 +64,41 @@ int main(void) {
 
     /* Crop past the picture edge is clamped inside it. */
     {
-        altr_view_t far = {1920, 1080, 900, 900, 1440, 540};
+        altr_view_t far = {1920, 1080, 900, 900, 1440, 540, 0, 0};
         in = frame(1920, 1080);
         altr_frame_crop(&in, &far, &out);
         CHECK(out.y == Y + 540L * in.ystride + 480, "crop not clamped into the picture");
+    }
+
+    /* The hook's stream record: wireless Android Auto sends 1280x720 whose centred
+     * 1280x480 viewport fills the 1440x540 window; USB keeps the 1:1 1080p view. */
+    {
+        altr_view_t v = {1, 2, 3, 4, 5, 6, 7, 8}, keep;
+        CHECK(altr_view_from_record("1280  720 1280 480\n", 1440, 540, &v) == 1, "720p record refused");
+        CHECK(v.stream_w == 1280 && v.stream_h == 720 && v.view_w == 1280 && v.view_h == 480 && v.crop_x == 0 &&
+                  v.crop_y == 120 && altr_view_out_w(&v) == 1440 && altr_view_out_h(&v) == 540,
+              "720p view");
+        in = frame(1280, 720);
+        CHECK(altr_frame_crop(&in, &v, &out) == 1 && out.width == 1280 && out.height == 480 &&
+                  out.y == Y + 120L * in.ystride && out.u == U + 60L * in.ustride,
+              "720p crop");
+        CHECK(altr_view_from_record("1920 1080 1440 540\n", 1440, 540, &v) == 1 && v.crop_x == 240 && v.crop_y == 270 &&
+                  v.view_w == 1440 && altr_view_out_w(&v) == 1440,
+              "1080p record");
+        keep = v;
+        CHECK(altr_view_from_record("", 1440, 540, &v) == 0, "empty record accepted");
+        CHECK(altr_view_from_record("1280 720 1280\n", 1440, 540, &v) == 0, "short record accepted");
+        CHECK(altr_view_from_record("1280 720 1280 480 9\n", 1440, 540, &v) == 0, "long record accepted");
+        CHECK(altr_view_from_record("1280 720 1280 540\n", 1440, 540, &v) == 0, "other shape accepted");
+        CHECK(altr_view_from_record("1280 720 1440 540\n", 1440, 540, &v) == 0, "view wider than stream accepted");
+        CHECK(altr_view_from_record("3840 2160 1440 540\n", 1440, 540, &v) == 0, "oversized stream accepted");
+        CHECK(altr_view_from_record("1920 1080 1920 720\n", 1440, 540, &v) == 0, "view larger than window accepted");
+        CHECK(altr_view_from_record("1281 720 1280 480\n", 1440, 540, &v) == 0, "odd size accepted");
+        CHECK(altr_view_from_record("-1280 720 -1280 480\n", 1440, 540, &v) == 0, "negative size accepted");
+        CHECK(v.stream_w == keep.stream_w && v.view_w == keep.view_w && v.crop_y == keep.crop_y,
+              "refused record changed the view");
+        /* A view without an output size (CarPlay) is presented 1:1. */
+        CHECK(altr_view_out_w(&cp) == 1440 && altr_view_out_h(&cp) == 540, "default output size");
     }
 
     /* A smaller picture than the view (phone fell back to 720p) is shown whole. */

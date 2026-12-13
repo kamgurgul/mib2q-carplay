@@ -69,7 +69,7 @@ int aa_hw_yield(const char *why) {
     }
     pid = active_pid();
     if (!pid) {
-        aa_log("hw.yield why=%s renderer=no_hw_decoder", why);
+        aa_debug("hw.yield why=%s renderer=no_hw_decoder", why);
         return AA_YIELD_NONE;
     }
     while (pid && mono_ms() - t0 < AA_HW_YIELD_WAIT_MS) {
@@ -81,6 +81,6 @@ int aa_hw_yield(const char *why) {
                (unsigned)AA_HW_YIELD_WAIT_MS);
         return AA_YIELD_TIMEOUT;
     }
-    aa_log("hw.yield why=%s renderer released the decoder in %llu ms", why, (unsigned long long)(mono_ms() - t0));
+    aa_debug("hw.yield why=%s renderer released the decoder in %llu ms", why, (unsigned long long)(mono_ms() - t0));
     return AA_YIELD_RELEASED;
 }

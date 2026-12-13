@@ -82,17 +82,44 @@
 #define AA_HW_YIELD_WAIT_MS 1500u                                    /* longest wait for the renderer */
 #endif
 
-/* Cluster stream: 1920x1080 (codec resolution 3) with width/height margins 480 x 540,
- * so the phone lays its UI out in the centred 1440x540 viewport = the cockpit terminal. */
+/* Cluster stream. The cockpit terminal is 1440x540 (AA_VIEW_*): every inset, preset and Java
+ * record is in those panel pixels. Two geometries carry it:
+ *   1080p  1920x1080 (codec resolution 3), margins 480 x 540: the phone lays its UI out in the
+ *          centred 1440x540 viewport, which altscreen_render shows 1:1. USB default.
+ *   720p   1280x720 (codec resolution 2), margins 0 x 240: a centred 1280x480 viewport, the
+ *          same 8:3 shape, which altscreen_render enlarges by 9/8 to the terminal. Density and
+ *          insets are scaled by 8/9, so the phone's layout covers the same panel area.
+ * 720p is the default for wireless Android Auto (saves 030-033: over the unit's 2.4 GHz
+ * hotspot the phone never opened the 1080p-only cluster sink, while the same phone opened it
+ * over USB in the same boot and took the main screen's 720p configuration over Wi-Fi). */
+#define AA_CODEC_RES_720P  2
 #define AA_CODEC_RES_1080P 3
-#define AA_STREAM_W        1920
-#define AA_STREAM_H        1080
 #define AA_VIEW_W          1440
 #define AA_VIEW_H          540
-#define AA_MARGIN_W        (AA_STREAM_W - AA_VIEW_W)
-#define AA_MARGIN_H        (AA_STREAM_H - AA_VIEW_H)
 #define AA_DPI_DEFAULT     125   /* the 12.3" 1440x540 panel is ~125 PPI: 1:1 physical size */
+#ifndef AA_MARKER_720P
+#define AA_MARKER_720P AA_MARKER_DIR "aa_cluster.720p"                      /* 720p on USB too */
+#endif
+#ifndef AA_MARKER_WIRELESS_1080P
+#define AA_MARKER_WIRELESS_1080P AA_MARKER_DIR "aa_cluster.wireless_1080p"  /* keep 1080p on Wi-Fi */
+#endif
+#ifndef AA_STREAM_PATH
+/* "<stream w> <stream h> <view w> <view h>\n" for altscreen_render, written before the tee
+ * listens (the renderer reads it at each tee connection). */
+#define AA_STREAM_PATH "/tmp/aa_cluster_stream"
+#endif
 
+struct aa_geometry {
+    int codec_res;            /* VideoCodecResolutionType of the one advertised configuration */
+    int stream_w, stream_h;   /* coded picture */
+    int view_w, view_h;       /* centred viewport the phone lays out = what the cockpit shows */
+};
+
+extern int aa_verbose;
+#define aa_debug(...)                        \
+    do {                                     \
+        if (aa_verbose) aa_log(__VA_ARGS__); \
+    } while (0)
 void aa_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int aa_marker(const char *path);
 
@@ -134,6 +161,10 @@ int aa_nav_state_lanes(const unsigned char *in, unsigned n, char *out);
 void aa_nav_set_channel(unsigned channel);
 
 /* aa_uiconfig.c */
+/* Picks this gal's geometry (transport and markers) and publishes AA_STREAM_PATH. Once, at
+ * load; before it the geometry is 1080p. */
+void aa_geometry_init(void);
+const struct aa_geometry *aa_geometry(void);
 int aa_dpi(void);
 int aa_fps(void);
 void aa_uiconfig_sink(void *sink);

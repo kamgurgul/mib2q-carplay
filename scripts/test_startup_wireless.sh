@@ -22,7 +22,7 @@ echo "$$|${LD_PRELOAD:-}|${CARPLAY_DIO_OWNER_MODE:-}|${CP_MDNS_MANAGED:-}|${CP_T
 SH
 cat > "$H/carplay_monitor.sh" <<'SH'
 #!/bin/sh
-echo "${LD_PRELOAD:-}|$1" > "$TEST_MONITOR"
+echo "${LD_PRELOAD:-}|$1|$MON_VIDEO" > "$TEST_MONITOR"
 SH
 # Stand-in for wireless/integration/dio_owner_exec.c: takes the locks (not here), marks the
 # claim and mode, publishes the generation when asked, and execs the script again.
@@ -47,7 +47,7 @@ export TEST_DIO TEST_MONITOR TEST_OWNER_EXEC
 start() {   # env assignments..., then runs the wrapper as SI does
     rm -f "$TEST_DIO" "$TEST_MONITOR" "$TEST_OWNER_EXEC" "$T/owner"
     env DIODIR=$APP H=$H WLOG=$T/startup.log OWNER_FILE=$T/owner CP_ENV_FILE=$T/wireless_carplay.env \
-        CP_WIRELESS_ALT_OFF=$T/carplay_wireless_alt.off \
+        CP_ALT_OFF=$T/noadvertise CP_WIRELESS_ALT_OFF=$T/carplay_wireless_alt.off \
         LD_LIBRARY_PATH=/stock/lib "$@" /bin/sh "$H/carplay_startup.sh" alpha beta || return $?
     sleep 1
 }
@@ -59,6 +59,12 @@ dio
 [ "$D_PRELOAD" = "$H/libcarplay_hook.so:$H/libaltscreen111_mhi2q.so" ] || fail A "preload $D_PRELOAD"
 [ "$D_LIB" = /stock/lib ] && [ "$D_ARGS" = "alpha beta" ] && [ ! -e "$TEST_OWNER_EXEC" ] || fail A "environment"
 [ "$(cat "$T/owner")" = "$D_PID" ] || fail A "owner file"
+
+[ "$(cut -d'|' -f3 "$TEST_MONITOR")" = 1 ] || fail A "missing video renderer"
+: > "$T/noadvertise"
+start || fail A "startup with video disabled"
+[ "$(cut -d'|' -f3 "$TEST_MONITOR")" = 0 ] || fail A "renderer enabled with video disabled"
+rm "$T/noadvertise"
 
 cp "$T/dio_owner_exec" "$H/dio_owner_exec"
 
@@ -79,10 +85,14 @@ dio
 [ "$D_ENV" = 1 ] && [ "$D_MDNS" = 1 ] || fail C "env file or mDNS"
 [ -s "$TEST_MONITOR" ] && [ -z "$(cut -d'|' -f1 "$TEST_MONITOR")" ] || fail C "monitor"
 
+[ "$(cut -d'|' -f3 "$TEST_MONITOR")" = 1 ] || fail C "missing wireless renderer"
+
 # C2: CP_WIRELESS_ALT=0 (diagnostics) keeps the AltScreen hook out of a wireless session.
 start CARPLAY_DIO_OWNER_MODE=wireless CP_SI_EPOCH=7 CP_WIRELESS_ALT=0 || fail C2 "startup failed"
 dio
 [ "$D_MODE" = wireless ] && [ "$D_PRELOAD" = "$H/libcarplay_hook.so" ] && [ "$D_ALT" = 0 ] || fail C2 "preload $D_PRELOAD"
+[ "$(cut -d'|' -f3 "$TEST_MONITOR")" = 0 ] || fail C2 "wireless video off"
+
 # C3: the persistent marker does the same (wireless_autoconf rewrites the env file).
 : > "$T/carplay_wireless_alt.off"
 start CARPLAY_DIO_OWNER_MODE=wireless CP_SI_EPOCH=7 || fail C3 "startup failed"

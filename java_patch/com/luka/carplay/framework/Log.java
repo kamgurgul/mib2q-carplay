@@ -60,6 +60,10 @@ public final class Log {
 
     private Log() {}
 
+    public static boolean isInfoEnabled() {
+        return level >= I;
+    }
+
     public static void setLevel(int l) {
         level = l;
     }

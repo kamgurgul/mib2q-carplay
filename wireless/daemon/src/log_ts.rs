@@ -56,6 +56,20 @@ macro_rules! ts_eprintln {
     };
 }
 
+pub fn verbose() -> bool {
+    std::path::Path::new("/tmp/carplay_verbose").exists()
+        || std::path::Path::new("/mnt/app/carplay_verbose").exists()
+}
+
+#[macro_export]
+macro_rules! verbose_log {
+    ($($arg:tt)*) => {{
+        if $crate::log_ts::verbose() {
+            $crate::ts_eprintln!($($arg)*);
+        }
+    }};
+}
+
 macro_rules! eprintln {
     ($($arg:tt)*) => {
         $crate::ts_eprintln!($($arg)*)

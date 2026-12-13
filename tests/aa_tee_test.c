@@ -32,6 +32,7 @@ static pthread_t writer_thread;
 static int writer_seen, clients_lost, clients_closed;
 static int kf_cached, kf_start, kf_phone, kf_gone, drop_logs;
 
+int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     pthread_mutex_lock(&seen_lock);
     if (!strncmp(fmt, "tee.client connected", 20)) {

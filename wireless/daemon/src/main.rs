@@ -1,4 +1,4 @@
-use wireless_daemon::ts_eprintln as eprintln;
+use wireless_daemon::{ts_eprintln as eprintln, verbose_log};
 #[cfg(not(target_os = "nto"))]
 use wireless_daemon::control::UnavailableAuth;
 #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
@@ -33,7 +33,13 @@ struct WifiIeGuard {
 
 #[cfg(target_os = "nto")]
 impl WifiIeGuard {
-    fn start(bt_mac: [u8; 6], device_id: [u8; 6]) -> std::io::Result<Self> {
+    /// `wifi_session_busy`: a Wi-Fi CarPlay or Android Auto session is up, so the
+    /// monitor must not run uaputl (re-applying after a uap0 driver reload waits).
+    fn start(
+        bt_mac: [u8; 6],
+        device_id: [u8; 6],
+        wifi_session_busy: impl Fn() -> bool + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (started, applied_internet) =
             match wifi_ie::install_on_qnx_with_bss_and_internet(bt_mac, device_id) {
                 Ok(state) => state,
@@ -64,6 +70,7 @@ impl WifiIeGuard {
                     &monitor_active,
                     Some(&monitor_bss),
                     applied_internet,
+                    &wifi_session_busy,
                 ) {
                     Ok(()) => {
                         // Clean shutdown requested via monitor_active=false.
@@ -116,6 +123,47 @@ impl Drop for WifiIeGuard {
     }
 }
 
+/// `wireless-daemon --si-forget-aa <phone>...`: remove wireless Android Auto phones from
+/// SI's device list (the aa_cleanup mod). A phone is its SI key (`aa:` + the address in
+/// Blue SDK byte order, as the daemon logs it) or its Bluetooth address as the phone shows
+/// it. Runs beside the daemon; prints one line per phone.
+#[cfg(unix)]
+fn si_forget_aa(phones: Vec<String>) -> std::io::Result<()> {
+    if phones.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "usage: wireless-daemon --si-forget-aa <aa:XX:XX:XX:XX:XX:XX | XX:XX:XX:XX:XX:XX>...",
+        ));
+    }
+    let socket = std::env::var("CP_SI_CONTROL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/tmp/carplay_si_control.sock".to_string());
+    let client = wireless_daemon::si_control::SiGalClient::new(socket.into())?;
+    let mut failed = 0;
+    for phone in phones {
+        let key = match wireless_daemon::aa_wireless::si_key_for_phone(&phone) {
+            Some(key) => key,
+            None => {
+                println!("skipped {phone}: not an aa: key or Bluetooth address");
+                failed += 1;
+                continue;
+            }
+        };
+        match client.forget(&key, "Android Auto") {
+            Ok(device) => println!("removed {key} from SI (device {device})"),
+            Err(error) => {
+                println!("FAILED to remove {key}: {error}");
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(std::io::Error::other(format!("{failed} phone(s) not removed")));
+    }
+    Ok(())
+}
+
 fn main() -> std::io::Result<()> {
     let argument = std::env::args().nth(1);
     #[cfg(target_os = "nto")]
@@ -143,6 +191,10 @@ fn main() -> std::io::Result<()> {
         #[cfg(not(target_os = "nto"))]
         let _ = config;
         return Ok(());
+    }
+    #[cfg(unix)]
+    if argument.as_deref() == Some("--si-forget-aa") {
+        return si_forget_aa(std::env::args().skip(2).collect());
     }
     if argument.is_some() {
         return Err(std::io::Error::new(
@@ -186,11 +238,11 @@ fn main() -> std::io::Result<()> {
     // daemon owns the port, startup fails without leaving a fresh Wi-Fi IE.
     let listener = TcpListener::bind("127.0.0.1:57342")?;
     let _ = listener.set_nonblocking(true);
-    eprintln!("[bridge] listening on 127.0.0.1:57342");
+    verbose_log!("[bridge] listening on 127.0.0.1:57342");
     let tunnel_listener = match TcpListener::bind(TUNNEL_ADDR) {
         Ok(l) => {
             let _ = l.set_nonblocking(true);
-            eprintln!("[iap-tunnel] listening on {TUNNEL_ADDR}");
+            verbose_log!("[iap-tunnel] listening on {TUNNEL_ADDR}");
             Some(l)
         }
         Err(error) => {
@@ -211,6 +263,8 @@ fn main() -> std::io::Result<()> {
     let mut tunnel = wireless_daemon::iap_tunnel::TunnelServer::<UnavailableAuth>::default();
     // Keep Wi-Fi IE + WMM/TX power tuning daemon-lifetime (once per process, never
     // torn down and re-applied mid-stream when btstack reconnects after iAP2 link dead).
+    // Only a uap0 driver reload, which wipes both, re-applies them, and only once no
+    // Wi-Fi CarPlay or Android Auto session is up (wifi_ie::UapReloadWatch).
     #[cfg(target_os = "nto")]
     let mut wifi_ie_guard: Option<WifiIeGuard> = None;
     loop {
@@ -233,7 +287,7 @@ fn main() -> std::io::Result<()> {
                     wireless_daemon::save_peer_name(&policy_path, &key, &name);
                 }
                 while let Some(key) = receiver.try_forgotten_peer() {
-                    eprintln!("[wireless] forgetting peer while idle: {key}");
+                    verbose_log!("[wireless] forgetting peer while idle: {key}");
                     wireless_daemon::remove_peer_name(&policy_path, &key);
                 }
                 while receiver.try_wake() {}
@@ -269,7 +323,14 @@ fn main() -> std::io::Result<()> {
             }
             let device_id =
                 wifi_ie::parse_mac(&config.device_id).map_err(std::io::Error::other)?;
-            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id)?);
+            let media_active = receiver.media_active_flag();
+            let tunnel_present = tunnel.presence_flag();
+            let wifi_session_busy = move || {
+                media_active.load(Ordering::Acquire)
+                    || tunnel_present.load(Ordering::Acquire)
+                    || wireless_daemon::aa_wireless::is_aa_session_active()
+            };
+            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id, wifi_session_busy)?);
         }
         #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
         let auth_factory = || MfiChip::with_shared_cache(mfi_bus.clone(), mfi_cert_cache.clone());

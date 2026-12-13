@@ -99,6 +99,7 @@ export IAP2_PHONE_BATTERY=on
 # the wireless module prepares stream-111 keys first). Absent file => plain RGI.
 # Validate wireless env and hook BEFORE spawning carplay_monitor.sh so a failed
 # preflight never starts background monitors/renderers unnecessarily.
+CP_VIDEO=0
 if [ "${CARPLAY_DIO_OWNER_MODE:-}" = wireless ]; then
     # Per-unit access point, Bluetooth and receiver identity (wireless_autoconf).
     CP_ENV=${CP_ENV_FILE:-${CP_CONFIG:-/mnt/persist/carplay/wireless_carplay.env}}
@@ -120,6 +121,7 @@ if [ "${CARPLAY_DIO_OWNER_MODE:-}" = wireless ]; then
     CP_PRELOAD="$WIRELESS_HOOK"
     if [ "${CP_WIRELESS_ALT:-1}" != 0 ] && [ -r "$H/libaltscreen111_mhi2q.so" ]; then
         CP_PRELOAD="$CP_PRELOAD:$H/libaltscreen111_mhi2q.so"
+        CP_VIDEO=1
         echo "[startup] wireless session: altscreen hook present; dual LD_PRELOAD" >> "$WLOG"
     else
         echo "[startup] wireless session: hook only (no AltScreen over Wi-Fi)" >> "$WLOG"
@@ -128,13 +130,15 @@ else
     CP_PRELOAD="$H/libcarplay_hook.so"
     if [ -r "$H/libaltscreen111_mhi2q.so" ]; then
         CP_PRELOAD="$CP_PRELOAD:$H/libaltscreen111_mhi2q.so"
+        CP_VIDEO=1
         echo "[startup] altscreen hook present; dual LD_PRELOAD" >> "$WLOG"
     fi
 fi
 
 # A wireless dio_manager outside SI (no CP_SI_EPOCH) is a bare receiver: no renderers.
 if [ "${CARPLAY_DIO_OWNER_MODE:-}" != wireless ] || [ -n "${CP_SI_EPOCH:-}" ]; then
-    LD_PRELOAD= "$H/carplay_monitor.sh" "$DIO_PID" </dev/null >>"$WLOG" 2>&1 &
+    [ -e "${CP_ALT_OFF:-/mnt/app/mibr-carplay111.noadvertise}" ] && CP_VIDEO=0
+    MON_VIDEO=$CP_VIDEO LD_PRELOAD= "$H/carplay_monitor.sh" "$DIO_PID" </dev/null >>"$WLOG" 2>&1 &
     MONITOR_PID=$!
 fi
 export LD_PRELOAD="$CP_PRELOAD"

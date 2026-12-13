@@ -8,7 +8,8 @@
  *
  * What it does, inside the stock 2016 libautoreceiver (no stock file is replaced):
  *   - registers a SECOND video sink (H.264, 1920x1080, margins 480x540 -> a centred
- *     1440x540 viewport) and an input endpoint for display 1, so the phone opens a cluster
+ *     1440x540 viewport; over wireless 1280x720, margins 0x240 -> 1280x480, see aa_hook.h)
+ *     and an input endpoint for display 1, so the phone opens a cluster
  *     display beside the centre screen. The sink uses a private vtable: setup, codec, data,
  *     start/stop and focus callbacks are ours; nothing reaches the stock renderer;
  *   - acknowledges every cluster frame and hands it to the loopback tee (aa_tee.c,
@@ -125,6 +126,8 @@ static unsigned input_channel = 256;
 static int enabled, registered, attempted, captured_session;
 static volatile int unpinned;        /* running under an unpinned gal, safety marker armed */
 static unsigned long frame_count, frame_bytes;
+int aa_verbose;
+static int reported_main_start;
 static unsigned long channel_messages[256];
 static const char *profile_name = "none";
 
@@ -230,7 +233,7 @@ static const unsigned char *payload(const void *shared, unsigned skip, unsigned 
 EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *, void *);
 
 static int secondary_setup(void *sink, int type) {
-    aa_log("cluster.setup service=%u channel=%u codec=%d", video_service, u8(sink, 5), type);
+    aa_debug("cluster.setup service=%u channel=%u codec=%d", video_service, u8(sink, 5), type);
     if (!registered || type != 3) return -8;   /* stock accepts H.264 (codec type 3) only */
     send_config(sink, 2);                      /* the verified stock handleSetup status value */
     set_focus(sink, 1, 1);
@@ -240,7 +243,7 @@ static int secondary_setup(void *sink, int type) {
 
 static int secondary_configuration(void *sink, int config) {
     /* +0x18 is the session set by MediaSinkBase::handleStart, not the config index. */
-    aa_log("cluster.configuration index=%d session=%u", config, u32(sink, 0x18));
+    aa_debug("cluster.configuration index=%d session=%u", config, u32(sink, 0x18));
     return config == 0 ? 0 : -8;
 }
 
@@ -248,19 +251,19 @@ static void secondary_start(void *sink, int session) {
     if (captured_session) aa_tee_next_playback("next_playback");
     captured_session = 1;
     frame_count = frame_bytes = 0;
-    aa_log("cluster.start session=%d service=%u channel=%u", session, video_service, u8(sink, 5));
+    aa_debug("cluster.start session=%d service=%u channel=%u", session, video_service, u8(sink, 5));
 }
 
 static void secondary_stop(void *sink, int session) {
     (void)sink;
     captured_session = 0;
-    aa_log("cluster.stop session=%d frames=%lu bytes=%lu", session, frame_count, frame_bytes);
+    aa_debug("cluster.stop session=%d frames=%lu bytes=%lu", session, frame_count, frame_bytes);
     aa_tee_reset("playback_stop");
 }
 
 static void secondary_codec(void *sink, void *data, unsigned size) {
     (void)sink;
-    aa_log("cluster.codec_config bytes=%u", size);
+    aa_debug("cluster.codec_config bytes=%u", size);
     aa_tee_codec(data, size);
 }
 
@@ -277,7 +280,7 @@ static void secondary_data(void *sink, uint64_t timestamp, const void *shared, u
         aa_tee_frame(p, size);
     }
     rc = ack_frames(sink, (int)u32(sink, 0x18), 1);
-    if (frame_count <= 3 || frame_count % 900 == 0)
+    if (aa_verbose && (frame_count <= 3 || frame_count % 900 == 0))
         aa_log("cluster.frame count=%lu bytes=%u total=%lu pts=%llu nal_mask=0x%x ack_rc=%d", frame_count, size,
                frame_bytes, (unsigned long long)timestamp, p ? aa_nal_types(p, size) : 0, rc);
 }
@@ -286,11 +289,11 @@ static int secondary_focus(void *sink, const void *request) {
     int mode = request ? (int)u32(request, 0x2c) : 0;
     int reply = mode;
     if (mode != 1 && mode != 2) {
-        aa_log("cluster.focus_request mode=%d", mode);
+        aa_debug("cluster.focus_request mode=%d", mode);
         return 0;
     }
     if (mode == 1 && aa_focus_is_paused(sink)) reply = 2;
-    aa_log("cluster.focus_request mode=%d reply=%d", mode, reply);
+    aa_debug("cluster.focus_request mode=%d reply=%d", mode, reply);
     set_focus(sink, reply, 0);
     return 1;
 }
@@ -304,6 +307,8 @@ static int secondary_closed(void *sink, unsigned char channel) {
 static void secondary_gone(void) {
     aa_tee_reset("sink_destructor");
     captured_session = 0;
+    reported_main_start = 0;
+    memset(channel_messages, 0, sizeof(channel_messages));
     registered = 0;
     attempted = 0;
     secondary = NULL;
@@ -328,8 +333,7 @@ static void input_discovery(void *endpoint, void *response) {
     (void)endpoint;
     if (!registered) return;
     input[3] = (unsigned char)input_service;
-    aa_log("discovery.input service=%u display_id=1 metadata_ok=%d", input_service,
-           unknown(response, input, sizeof(input)));
+    if (!unknown(response, input, sizeof(input))) aa_log("discovery.error input metadata");
 }
 
 static int input_route(void *endpoint, unsigned char channel, unsigned short id, const void *shared) {
@@ -338,7 +342,7 @@ static int input_route(void *endpoint, unsigned char channel, unsigned short id,
     if (id == 0x8002) {                 /* KeyBindingRequest -> success */
         unsigned char reply[4] = {0x80, 3, 8, 0};
         queue_encrypted((void *)(uintptr_t)u32(endpoint, 8), channel, reply, sizeof(reply));
-        aa_log("input.binding channel=%u response=ok", channel);
+        aa_debug("input.binding channel=%u response=ok", channel);
         return 0;
     }
     return -4;
@@ -352,6 +356,7 @@ static int input_route(void *endpoint, unsigned char channel, unsigned short id,
 static void build_sink(void *receiver, void *main_sink) {
     unsigned id;
     int cluster_fps;
+    const struct aa_geometry *g = aa_geometry();
     void *router = (void *)(uintptr_t)u32(main_sink, 8);
     if (attempted || !enabled) return;
     attempted = 1;
@@ -405,7 +410,8 @@ static void build_sink(void *receiver, void *main_sink) {
     put32(input_endpoint, 8, (uint32_t)(uintptr_t)router);
     ((unsigned char *)input_endpoint)[12] = (unsigned char)input_service;
     cluster_fps = aa_fps();
-    real_config(secondary, AA_CODEC_RES_1080P, cluster_fps, AA_MARGIN_W, AA_MARGIN_H, aa_dpi(), 3, 10000);
+    real_config(secondary, g->codec_res, cluster_fps, g->stream_w - g->view_w, g->stream_h - g->view_h, aa_dpi(), 3,
+                10000);
     if (u32(secondary, 0x44) - u32(secondary, 0x40) != 8) {
         aa_log("cluster.refused reason=configuration_vector");
         secondary = NULL;
@@ -425,7 +431,7 @@ static void build_sink(void *receiver, void *main_sink) {
         input_endpoint = NULL;
     }
     aa_log("cluster.register ok=%d video_service=%u input_service=%u codec=%dx%d@%d viewport=%dx%d", registered,
-           video_service, input_service, AA_STREAM_W, AA_STREAM_H, cluster_fps, AA_VIEW_W, AA_VIEW_H);
+           video_service, input_service, g->stream_w, g->stream_h, cluster_fps, g->view_w, g->view_h);
 }
 
 /* gal's navigation-status endpoint: its channel is where 0x8006/0x8007 are translated. */
@@ -435,7 +441,7 @@ static void learn_endpoint(void *e) {
     if (!vt || !dladdr((void *)(uintptr_t)(vt - 8), &info) || !info.dli_sname) return;
     if (strstr(info.dli_sname, "NavigationStatus")) {
         nav_service = u8(e, 12);
-        aa_log("endpoint.navigation service=%u class=%s", nav_service, info.dli_sname);
+        aa_debug("endpoint.navigation service=%u class=%s", nav_service, info.dli_sname);
     }
 }
 
@@ -458,7 +464,7 @@ EXPORT void _ZN9VideoSink25addSupportedConfigurationEiiiiiii(void *s, int a, int
 
 EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *sink, void *response) {
     void *service, *media;
-    unsigned char meta[4] = {0x30, 0, 0x38, 0};   /* display type / display id */
+    unsigned char meta[4] = {0x30, 0, 0x38, 0};   /* display id (6), display type (7) */
     if (secondary && sink == secondary && !registered) return;
     if (real_discovery) real_discovery(sink, response);
     if (!registered || !response || (sink != primary && sink != secondary)) return;
@@ -469,8 +475,7 @@ EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *si
     }
     media = (void *)(uintptr_t)u32(service, 0x2c);
     if (sink == secondary) meta[1] = meta[3] = 1;
-    aa_log("discovery.video service=%u cluster=%d metadata_ok=%d", u8(sink, 12), sink == secondary,
-           unknown(media, meta, 4));
+    if (!unknown(media, meta, 4)) aa_log("discovery.error video metadata");
     if (sink == secondary) aa_uiconfig_media(media);
 }
 
@@ -481,8 +486,7 @@ EXPORT void _ZN11InputSource16addDiscoveryInfoEP24ServiceDiscoveryResponse(void 
     if (!registered || !r) return;
     entry = last_service(r);
     if (entry && (u32(entry, 0x20) & 8))
-        aa_log("discovery.main_input display_id=0 metadata_ok=%d",
-               unknown((void *)(uintptr_t)u32(entry, 0x30), tag, 2));
+        if (!unknown((void *)(uintptr_t)u32(entry, 0x30), tag, 2)) aa_log("discovery.error main_input metadata");
 }
 
 /* Request protocol 4.3: Android Auto gates resizable cluster layouts (0x8009) on the
@@ -495,7 +499,7 @@ EXPORT void _ZN10Controller18sendVersionRequestEv(void *s) {
     }
     if (s && u8(s, 4)) {
         queue_plain((void *)(uintptr_t)u32(s, 8), (unsigned char)u8(s, 5), msg, sizeof(msg));
-        aa_log("version.sent major=4 minor=3");
+        aa_debug("version.sent major=4 minor=3");
     }
 }
 
@@ -508,13 +512,13 @@ EXPORT int _ZN10Controller21handleVersionResponseEPvj(void *self, void *data, un
     if (enabled && registered && p && len >= 4) {
         unsigned major = (unsigned)p[0] << 8 | p[1], minor = (unsigned)p[2] << 8 | p[3];
         if (major > 1u) {
-            aa_log("version.response major=%u minor=%u -> told gal 1.7", major, minor);
+            aa_debug("version.response major=%u minor=%u -> told gal 1.7", major, minor);
             p[0] = 0;
             p[1] = 1;
             p[2] = 0;
             p[3] = 7;
         } else {
-            aa_log("version.response major=%u minor=%u", major, minor);
+            aa_debug("version.response major=%u minor=%u", major, minor);
         }
     }
     return real_version_response ? real_version_response(self, data, len) : 0;
@@ -527,7 +531,7 @@ EXPORT void _ZN13MessageRouter21sendUnexpectedMessageEh(void *router, unsigned c
     static unsigned count;
     if (!real_unexpected) real_unexpected = (unexpected_fn)sym("_ZN13MessageRouter21sendUnexpectedMessageEh");
     if (enabled && registered) {
-        if (count++ < 64) aa_log("unexpected.suppressed channel=%u n=%u", channel, count);
+        if (count++ < 64) aa_debug("unexpected.suppressed channel=%u n=%u", channel, count);
         return;
     }
     if (real_unexpected) real_unexpected(router, channel);
@@ -540,6 +544,7 @@ EXPORT int _ZN13MessageRouter20handleChannelOpenReqEhRK18ChannelOpenRequest(void
     if (!enabled) return rc;
     if (registered && service == input_service && rc == 0) input_channel = ch;
     if (service == nav_service && rc == 0) aa_nav_set_channel(ch);
+    if (!aa_verbose && rc == 0) return rc;
     aa_log("channel.open role=%s service=%u channel=%u result=%d",
            registered && service == video_service   ? "cluster_video"
            : registered && service == input_service ? "cluster_input"
@@ -570,6 +575,11 @@ EXPORT int _ZN9VideoSink17handleCodecConfigEPvj(void *sink, void *data, unsigned
 }
 
 EXPORT int _ZN9VideoSink13playbackStartEi(void *sink, int session) {
+    if (enabled && registered && sink == primary && !reported_main_start) {
+        reported_main_start = 1;
+        aa_log("cluster.at_main_start video_open=%u input_open=%u", secondary && u8(secondary, 4) ? 1u : 0u,
+               input_channel < 256 ? 1u : 0u);
+    }
     main_video_change(sink, "start");
     return real_start ? real_start(sink, session) : 0;
 }
@@ -588,7 +598,7 @@ EXPORT int _ZN11GalReceiver15prepareShutdownEv(void *receiver) {
 
 EXPORT void _ZN13MessageRouter12routeMessageEhRK10shared_ptrI8IoBufferE(void *r, unsigned char ch, const void *shared) {
     if (enabled && registered) {
-        if (ch == input_channel || (secondary && ch == u8(secondary, 5))) {
+        if (aa_verbose && (ch == input_channel || (secondary && u8(secondary, 4) && ch == u8(secondary, 5)))) {
             unsigned n = 0;
             const unsigned char *p = payload(shared, 0, &n);
             if (channel_messages[ch]++ < 24 && p && n >= 2)
@@ -684,9 +694,10 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         aa_log("init disabled reason=symbols_missing (not the expected Android Auto receiver)");
         return;
     }
-    log_fingerprint();
+    aa_verbose = aa_marker("/tmp/carplay_verbose") || aa_marker("/mnt/app/carplay_verbose");
     p = match_profile((uintptr_t)dlsym(RTLD_DEFAULT, "_ZN3gal14CGALController10s_instanceE"),
                       (uintptr_t)dlsym(RTLD_DEFAULT, "_ZTVN3gal14CVideoSinkImplE"), &pinned);
+    if (!p || !pinned || aa_verbose) log_fingerprint();
     if (p) {
         profile_name = p->name;
         if (!pinned) aa_log("abi.unpinned receiver=%s, gal build not validated", p->name);
@@ -710,6 +721,8 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         }
         unpinned = 1;
     }
+    /* Before the tee listens: the renderer reads the record when it connects. */
+    aa_geometry_init();
     if (aa_tee_start(port && *port ? atoi(port) : AA_TEE_PORT_DEFAULT) != 0) {
         if (unpinned) {
             unpinned = 0;
@@ -719,7 +732,7 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         return;
     }
     enabled = 1;
-    aa_log("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");
+    aa_debug("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");
 }
 
 /* Normal gal exit (session end): an unpinned run that never got a frame did not crash either. */

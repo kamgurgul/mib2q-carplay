@@ -147,6 +147,8 @@ public class BAPBridge {
     /* REPLACE: true from CarPlay connect (engageTakeover) to disconnect (disengageTakeover);
      * keeps onShutdown from reopening the RG gate when CarPlay nav merely ends mid-session. */
     private volatile boolean takeoverEngaged = false;
+    /* onStop halts publication before shutdown withdraws the phone's last guidance. */
+    private boolean withdrawalPending = false;
     private boolean nativeStopAttempted = false;
     /* CarPlay RGI is announced to the cluster with ClusterService.setCarPlayRgiActive(),
      * never by forging DSIResponseContainer.setRgActive(true): the whole navigation app
@@ -164,6 +166,7 @@ public class BAPBridge {
     private boolean followSent = false;
 
     private ClusterService csRef;
+    private boolean clusterRouteOverride;
     private KOMOService komoService;
     private RendererServer rendererClient;
     private volatile PresentationListener presentationListener;
@@ -638,10 +641,13 @@ public class BAPBridge {
      * (refreshRGIValid), not in the navigation-wide DSIResponseContainer.
      */
     private void forceClusterRouteInfoState(boolean active) {
-        if (csRef == null) return;
+        /* updateRGIString(null) would invalidate the Audi maneuver even if the
+         * phone never owned it, or Audi started a new route after handback. */
+        if (csRef == null || (!active && !clusterRouteOverride)) return;
 
         try {
             csRef.setCarPlayRgiActive(active);
+            clusterRouteOverride = active;
         } catch (Throwable t) {
             Log.w(TAG, "setCarPlayRgiActive failed: " + t.getMessage());
         }
@@ -895,6 +901,7 @@ public class BAPBridge {
         if (!initialized) return;
 
         try {
+            if (bapSessionStarted) withdrawalPending = true;
             bapSessionStarted = false;
             clearPositionScroll();
             /* Lightweight stop — reset internal state only.
@@ -927,10 +934,76 @@ public class BAPBridge {
         shutdown(true);
     }
 
+    private void withdrawGuidance() {
+        /*
+         * Guidance stop — full BAP teardown:
+         * 1. RGStatus(0) - triggers sync(0) for {17,39,23,18,49}
+         * 2. Complete sync(0) window: descriptor(23), distance(18), exitView(49)
+         * 3. Non-sync FctIDs last
+         * Each write is best-effort independently: a failed endpoint must not suppress
+         * the remaining symbol/text/lane withdrawals or renderer/gate/context cleanup. */
+        try {
+            appConnectorNavi.updateRGStatus(0);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: RGStatus clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateActiveRGType(0);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: ActiveRGType clear failed: " + t);
+        }
+        try {
+            sendNoSymbol();
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: descriptor clear failed: " + t);
+        }
+        try {
+            sendDistanceToManeuverRaw(0, false, 0);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: maneuver distance clear failed: " + t);
+        }
+        try {
+            sendExitView();
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: ExitView clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateManeuverState(0);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: maneuver state clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateTurnToInfo("", "");
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: TurnToInfo clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateCurrentPositionInfo("");
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: CurrentPositionInfo clear failed: " + t);
+        }
+        try {
+            sendDistanceToDestinationRaw(0, false);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: destination distance clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateTimeToDestination(0, 0, -1);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: destination time clear failed: " + t);
+        }
+        try {
+            appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]);
+        } catch (Throwable t) {
+            Log.w(TAG, "onShutdown: lane guidance clear failed: " + t);
+        }
+    }
+
     private void shutdown(boolean preserveSurface) {
         if (!initialized) return;
 
         try {
+            if (bapSessionStarted) withdrawalPending = true;
             bapSessionStarted = false;
             clearPositionScroll();
             /* Defensive: stop action blink (it's also stopped on approach
@@ -945,68 +1018,10 @@ public class BAPBridge {
             lastTimeRemainingSampleSeconds = -1L;
             lastDistanceToDestinationM = -1;
 
-            /*
-             * Guidance stop — full BAP teardown:
-             * 1. RGStatus(0) - triggers sync(0) for {17,39,23,18,49}
-             * 2. Complete sync(0) window: descriptor(23), distance(18), exitView(49)
-             * 3. Non-sync FctIDs last
-             * Each write is best-effort independently: a failed endpoint must not suppress
-             * the remaining symbol/text/lane withdrawals or renderer/gate/context cleanup. */
-            try {
-                appConnectorNavi.updateRGStatus(0);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: RGStatus clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateActiveRGType(0);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: ActiveRGType clear failed: " + t);
-            }
-            try {
-                sendNoSymbol();
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: descriptor clear failed: " + t);
-            }
-            try {
-                sendDistanceToManeuverRaw(0, false, 0);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: maneuver distance clear failed: " + t);
-            }
-            try {
-                sendExitView();
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: ExitView clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateManeuverState(0);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: maneuver state clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateTurnToInfo("", "");
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: TurnToInfo clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateCurrentPositionInfo("");
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: CurrentPositionInfo clear failed: " + t);
-            }
-            try {
-                sendDistanceToDestinationRaw(0, false);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: destination distance clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateTimeToDestination(0, 0, -1);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: destination time clear failed: " + t);
-            }
-            try {
-                appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]);
-            } catch (Throwable t) {
-                Log.w(TAG, "onShutdown: lane guidance clear failed: " + t);
-            }
+            /* An idle per-route connection may have an active Audi route. Never
+             * withdraw its arrows or text on disconnect or a duplicate stop. */
+            if (withdrawalPending || takeoverEngaged) withdrawGuidance();
+            withdrawalPending = false;
             /* CarPlay RGI no longer owns FctIDs 19/20. Keep the rest of native RG
              * gated until phone disconnect, but let stock update route text. */
             com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(false);
