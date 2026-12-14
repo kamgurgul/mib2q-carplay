@@ -41,7 +41,7 @@ impl WifiIeGuard {
         wifi_session_busy: impl Fn() -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
         let (started, applied_internet) =
-            match wifi_ie::install_on_qnx_with_bss_and_internet(bt_mac, device_id) {
+            match wifi_ie::install_on_qnx_with_bss_and_internet(bt_mac, device_id, &wifi_session_busy) {
                 Ok(state) => state,
                 Err(error) => {
                     let _ = wifi_ie::remove_on_qnx(bt_mac, device_id);

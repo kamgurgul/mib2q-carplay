@@ -527,21 +527,55 @@ impl WifiIeConfig {
     }
 }
 
-#[cfg(target_os = "nto")]
-fn tune_wmm_on_qnx(binary: &str) -> Result<(), String> {
-    let toggle = std::env::var("CP_WIFI_WMM_TUNE").ok();
-    if !wmm_tune_enabled(toggle.as_deref()) {
-        return Ok(());
-    }
-    for (label, args) in [
-        ("aggrpriotbl", WMM_AGGRPRIOTBL_ARGS),
-        ("addbapara", WMM_ADDBAPARA_ARGS),
-    ] {
-        match run_uaputl_command(binary, args) {
-            Ok(_) => verbose_log!("[wifi-ie] WMM {label} applied"),
-            Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
-            Err(error) => eprintln!("[wifi-ie] WMM {label} skipped: {error}"),
+// Save 037: the AP was up, but the first aggrpriotbl write failed and
+// TIDs 4/5 remained disabled. Retry only a completed priority-table rejection.
+// A missing reply, retained control lease or unrelated failure is never retried.
+#[cfg(any(test, target_os = "nto"))]
+fn apply_wmm_priority(
+    mut submit: impl FnMut() -> Result<String, String>,
+    settle: impl FnOnce(),
+    busy: &dyn Fn() -> bool,
+) -> Result<bool, String> {
+    match submit() {
+        Err(error)
+            if error.starts_with("uaputl command failed (capture errno 5)")
+                && error.contains("ERR: priority table failed") =>
+        {
+            settle();
+            if busy() {
+                return Err(error);
+            }
+            submit().map(|_| true)
         }
+        result => result.map(|_| false),
+    }
+}
+
+#[cfg(target_os = "nto")]
+fn tune_radio_on_qnx(binary: &str, busy: &dyn Fn() -> bool) -> Result<(), String> {
+    let toggle = std::env::var("CP_WIFI_WMM_TUNE").ok();
+    if wmm_tune_enabled(toggle.as_deref()) && !busy() {
+        match apply_wmm_priority(
+            || run_uaputl_command(binary, WMM_AGGRPRIOTBL_ARGS),
+            || std::thread::sleep(std::time::Duration::from_millis(500)),
+            busy,
+        ) {
+            Ok(true) => eprintln!("[wifi-ie] WMM aggrpriotbl accepted on retry"),
+            Ok(false) => verbose_log!("[wifi-ie] WMM aggrpriotbl applied"),
+            Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
+            Err(error) => eprintln!("[wifi-ie] WMM aggrpriotbl skipped: {error}"),
+        }
+        if busy() {
+            return Ok(());
+        }
+        match run_uaputl_command(binary, WMM_ADDBAPARA_ARGS) {
+            Ok(_) => verbose_log!("[wifi-ie] WMM addbapara applied"),
+            Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
+            Err(error) => eprintln!("[wifi-ie] WMM addbapara skipped: {error}"),
+        }
+    }
+    if !busy() {
+        tune_tx_power_on_qnx(binary)?;
     }
     Ok(())
 }
@@ -685,7 +719,7 @@ pub fn install_on_qnx(bt_mac: [u8; 6], device_id: [u8; 6]) -> Result<(), String>
 /// monitor defers tuning and cold-boot reconnect until `BSS status = started`.
 #[cfg(target_os = "nto")]
 pub fn install_on_qnx_with_bss(bt_mac: [u8; 6], device_id: [u8; 6]) -> Result<bool, String> {
-    install_on_qnx_with_bss_and_internet(bt_mac, device_id).map(|(started, _)| started)
+    install_on_qnx_with_bss_and_internet(bt_mac, device_id, &|| false).map(|(started, _)| started)
 }
 
 /// Same as `install_on_qnx_with_bss`, also returning the exact `InternetAccess`
@@ -695,6 +729,7 @@ pub fn install_on_qnx_with_bss(bt_mac: [u8; 6], device_id: [u8; 6]) -> Result<bo
 pub fn install_on_qnx_with_bss_and_internet(
     bt_mac: [u8; 6],
     device_id: [u8; 6],
+    wifi_session_busy: &dyn Fn() -> bool,
 ) -> Result<(bool, bool), String> {
     let cfg = WifiIeConfig::from_env()?;
     let internet = effective_wifi_internet_setting();
@@ -729,8 +764,7 @@ pub fn install_on_qnx_with_bss_and_internet(
                         return Ok((false, internet));
                     }
                     BssStatus::Started | BssStatus::Unsupported => {
-                        tune_wmm_on_qnx(&cfg.binary)?;
-                        tune_tx_power_on_qnx(&cfg.binary)?;
+                        tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
                         return Ok((true, internet));
                     }
                 }
@@ -985,8 +1019,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
                             eprintln!(
                                 "[wifi-ie] uap0 BSS status failed 15x; failing open so wireless is not blocked"
                             );
-                            tune_wmm_on_qnx(&cfg.binary)?;
-                            tune_tx_power_on_qnx(&cfg.binary)?;
+                            tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
                             ready_flag.store(true, Ordering::Release);
                             transient_bss_errors = 0;
                             post_bss_ie_errors = 0;
@@ -1021,8 +1054,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
                                     eprintln!(
                                         "[wifi-ie] uap0 BSS status failed 15x; failing open so wireless is not blocked"
                                     );
-                                    tune_wmm_on_qnx(&cfg.binary)?;
-                                    tune_tx_power_on_qnx(&cfg.binary)?;
+                                    tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
                                     ready_flag.store(true, Ordering::Release);
                                     transient_bss_errors = 0;
                                     post_bss_ie_errors = 0;
@@ -1065,8 +1097,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
                                 post_bss_ie_errors = 0;
                             }
                         }
-                        tune_wmm_on_qnx(&cfg.binary)?;
-                        tune_tx_power_on_qnx(&cfg.binary)?;
+                        tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
                         ready_flag.store(true, Ordering::Release);
                         eprintln!(
                             "[wifi-ie] uap0 BSS started; WMM/TX power attempted and wireless ready"
@@ -1250,6 +1281,44 @@ mod tests {
         assert!(bss_stop_monitor_enabled(Some("on")));
         assert!(!bss_stop_monitor_enabled(Some("0")));
         assert!(!bss_stop_monitor_enabled(Some(" 0 ")));
+    }
+
+    #[test]
+    fn wmm_retries_only_the_completed_037_failure_once_while_idle() {
+        let rejected = uaputl_capture_error(
+            WMM_AGGRPRIOTBL_ARGS,
+            5,
+            b"uap_ioctl(): MsgSendv_r() failed return -14, errno 0\ndev_name:uap0\nERR: priority table failed",
+        );
+        for (first, busy, second, calls, expected) in [
+            (Ok(String::new()), false, Ok(String::new()), 1, Ok(false)),
+            (Err(rejected.clone()), false, Ok(String::new()), 2, Ok(true)),
+            (Err(rejected.clone()), true, Ok(String::new()), 1, Err(rejected.clone())),
+            (Err(rejected.clone()), false, Err(rejected.clone()), 2, Err(rejected.clone())),
+            (Err(rejected.clone()), false, Err(CONTROL_STOPPED.into()), 2, Err(CONTROL_STOPPED.into())),
+        ] {
+            let mut replies = [first, second].into_iter();
+            let waited = std::cell::Cell::new(false);
+            let result = apply_wmm_priority(
+                || replies.next().unwrap(),
+                || waited.set(true),
+                &|| {
+                    assert!(waited.get());
+                    busy
+                },
+            );
+            assert_eq!(result, expected);
+            assert_eq!(2 - replies.len(), calls);
+            assert_eq!(waited.get(), busy || calls == 2);
+        }
+        for error in [
+            format!("{CONTROL_STOPPED} pending marker retained"),
+            uaputl_capture_error(WMM_AGGRPRIOTBL_ARGS, 5, b""),
+            uaputl_capture_error(WMM_AGGRPRIOTBL_ARGS, 22, b"ERR: priority table failed"),
+        ] {
+            let result = apply_wmm_priority(|| Err(error.clone()), || panic!("unexpected retry"), &|| false);
+            assert_eq!(result, Err(error));
+        }
     }
 
     #[test]

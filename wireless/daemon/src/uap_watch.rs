@@ -208,8 +208,15 @@ fn read_interface_rx_packets(iface_name: &str) -> Option<u64> {
 /// `Err` when getifaddrs itself failed (no conclusion).
 #[cfg(target_os = "nto")]
 pub(crate) fn sample_interface_packets(iface_name: &str) -> Result<Option<u64>, ()> {
-    read_link_if_data(iface_name)
-        .map(|data| data.map(|d| d.ifi_ipackets.wrapping_add(d.ifi_opackets)))
+    let data = read_link_if_data(iface_name)?;
+    if iface_name == "uap0" {
+        crate::drop_capture::record_traffic(data.map(|d| crate::drop_capture::Counters {
+            rx: d.ifi_ipackets,
+            tx: d.ifi_opackets,
+            rx_errors: d.ifi_ierrors,
+        }));
+    }
+    Ok(data.map(|d| d.ifi_ipackets.wrapping_add(d.ifi_opackets)))
 }
 
 #[cfg(target_os = "nto")]

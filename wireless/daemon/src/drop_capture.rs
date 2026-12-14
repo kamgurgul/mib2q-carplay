@@ -21,6 +21,87 @@ pub const DROP_SLOG_TAIL_BYTES: usize = 256 * 1024;
 pub const DROP_SLOG_TIMEOUT_MS: u32 = 10_000;
 const DROP_SLOTS: u8 = 2;
 
+// Keep the last ~24 s of the reload monitor's existing 500 ms samples.
+// Totals cover all AP clients. No peer identities, extra queries or steady-state writes.
+#[cfg(any(test, target_os = "nto"))]
+mod traffic {
+    use std::collections::VecDeque;
+    use std::io::Write;
+
+    const LIMIT: usize = 48;
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Counters {
+        pub rx: u64,
+        pub tx: u64,
+        pub rx_errors: u64,
+    }
+
+    #[derive(Clone, Default)]
+    struct History(VecDeque<(u64, Option<Counters>)>);
+
+    impl History {
+        fn push(&mut self, ms: u64, counters: Option<Counters>) {
+            if self.0.len() == LIMIT {
+                self.0.pop_front();
+            }
+            self.0.push_back((ms, counters));
+        }
+
+        fn write(&self, out: &mut impl Write, until_ms: u64) -> std::io::Result<()> {
+            writeln!(out, "\n=== uap0 totals: uptime_ms rx_packets tx_packets rx_errors ===")?;
+            for &(ms, sample) in &self.0 {
+                if ms > until_ms {
+                    continue;
+                }
+                match sample {
+                    Some(c) => writeln!(out, "{ms} {} {} {}", c.rx, c.tx, c.rx_errors)?,
+                    None => writeln!(out, "{ms} absent")?,
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(target_os = "nto")]
+    static HISTORY: std::sync::Mutex<History> = std::sync::Mutex::new(History(VecDeque::new()));
+
+    #[cfg(target_os = "nto")]
+    pub(crate) fn record(sample: Option<Counters>) {
+        if let Ok(mut history) = HISTORY.try_lock() {
+            history.push(crate::log_ts::uptime_ms(), sample);
+        }
+    }
+
+    #[cfg(target_os = "nto")]
+    pub(super) fn write_recent(out: &mut impl Write, until_ms: u64) {
+        // Release the lock before writing the snapshot.
+        let recent = HISTORY.lock().ok().map(|history| history.clone());
+        if let Some(history) = recent {
+            let _ = history.write(out, until_ms);
+        }
+    }
+
+    #[test]
+    fn history_rolls_over_and_omits_post_drop_samples() {
+        let mut history = History::default();
+        for n in 0..50 {
+            history.push(n * 500, Some(Counters { rx: n, tx: 2 * n, rx_errors: 1 }));
+        }
+        history.push(25000, None);
+        history.push(25500, Some(Counters { rx: 1, tx: 0, rx_errors: 0 }));
+        let mut text = Vec::new();
+        history.write(&mut text, 25100).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(history.0.len(), LIMIT);
+        assert_eq!(text.lines().nth(2), Some("2000 4 8 1"));
+        assert!(text.ends_with("24500 49 98 1\n25000 absent\n"));
+    }
+}
+
+#[cfg(target_os = "nto")]
+pub(crate) use traffic::{Counters, record as record_traffic};
+
 /// Daemon-lifetime state (held by `ReceiverWorker`, which outlives each btstack
 /// graft connection).
 #[derive(Debug, Default)]
@@ -256,6 +337,7 @@ mod qnx {
             trigger.generation,
             trigger.streaming_gen
         );
+        super::traffic::write_recent(&mut f, uptime_ms);
         // Newest log first: the ring keeps advancing while other probes run.
         match first_existing(&["/bin/sloginfo", "/usr/bin/sloginfo", "/proc/boot/sloginfo"]) {
             Some(sloginfo) => {
