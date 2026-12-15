@@ -45,7 +45,8 @@ DEFINE_LOG_MODULE(BUS);
 /* Directly indexed events and commands. The highest current command is
  * CMD_ALT_HIDDEN (0x0119); keep Java CarplayBus.MAX_TYPES in sync. */
 #define MAX_TYPES            0x0120
-#if CMD_ALT_RGI >= MAX_TYPES || CMD_TEL >= MAX_TYPES || CMD_VEHICLE >= MAX_TYPES || CMD_ALT_HIDDEN >= MAX_TYPES
+#if CMD_APPLINKS_REFRESH >= MAX_TYPES || CMD_ALT_RGI >= MAX_TYPES || CMD_TEL >= MAX_TYPES || \
+    CMD_VEHICLE >= MAX_TYPES || CMD_ALT_HIDDEN >= MAX_TYPES
 #error a bus command is outside the bus dispatch table
 #endif
 

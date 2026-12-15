@@ -155,6 +155,21 @@ public final class CarPlayApp {
     private static volatile Object activeDeviceId = null;
 
     /** True only while a wireless CarPlay session is ACTIVE. */
+    private static volatile de.audi.app.terminalmode.device.TMDevice carplayDevice;
+
+    public static de.audi.app.terminalmode.device.TMDevice activeDevice() {
+        return carplayDevice;
+    }
+
+    public static void onCarPlayDevice(de.audi.app.terminalmode.device.TMDevice device) {
+        carplayDevice = device;
+        try {
+            com.luka.carplay.applinks.AppLinksManager.getInstance().onDeviceChanged(device, device != null);
+        } catch (Throwable t) {
+            Log.w(TAG, "app list device: " + t);
+        }
+    }
+
     public static boolean isWirelessEstablished() {
         return isActive() && activeWireless && activeEstablished;
     }
@@ -281,6 +296,12 @@ public final class CarPlayApp {
             }
         }
         Log.i(TAG, "transport up (bus always-on) build=" + BUILD_ID);
+        try {
+            com.luka.carplay.applinks.AppLinksManager.getInstance().start();
+            com.luka.carplay.applinks.CarPlayPresetHandler.boot(framework());
+        } catch (Throwable t) {
+            Log.w(TAG, "preset setup: " + t);
+        }
         /* Wireless CarPlay: settings push server and Bluetooth guard, when installed. */
         try {
             com.luka.carplay.connectivity.WirelessSettings.boot(framework());
@@ -374,6 +395,7 @@ public final class CarPlayApp {
     }
 
     public static void onDeactivate() {
+        onCarPlayDevice(null);
         publishDeactivate(OWNER_CARPLAY, true);
     }
 
@@ -387,6 +409,7 @@ public final class CarPlayApp {
      * TerminalMode closes its OSGi trackers; the bound prevents a broken module from hanging HMI shutdown.
      */
     public static void onDeactivateAndWait() {
+        onCarPlayDevice(null);
         int generation = publishDeactivate(OWNER_ANY, true);
         long deadline = System.currentTimeMillis() + 3000L;
         synchronized (lock) {

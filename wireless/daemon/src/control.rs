@@ -63,6 +63,31 @@ pub struct Config {
     pub pairing_id: Option<String>,
     pub source_version: String,
     pub vehicle_engine: EngineType,
+    pub language: String,
+    pub supported_languages: Vec<String>,
+    pub vehicle_display_name: String,
+}
+
+fn allow_eu_24g_channels(get: &impl Fn(&str) -> Option<String>) -> bool {
+    if let Some(v) = get("CP_ALLOW_EU_CHANNELS") {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => return true,
+            "0" | "false" | "no" => return false,
+            _ => {}
+        }
+    }
+    if let Some(region) = get("CP_REGION") {
+        if matches!(region.trim().to_ascii_uppercase().as_str(), "EU" | "ETSI") {
+            return true;
+        }
+    }
+    if let Some(country) = get("CP_COUNTRY") {
+        let code = country.trim().to_ascii_uppercase();
+        if !code.is_empty() && !matches!(code.as_str(), "US" | "CA" | "MX" | "TW") {
+            return true;
+        }
+    }
+    false
 }
 
 impl Config {
@@ -93,6 +118,23 @@ impl Config {
                 "CP_SOURCE_VERSION must match {receiver}: {expected_version}"
             ));
         }
+        let language = get("CP_LANGUAGE")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "en".into());
+        let supported_languages = get("CP_SUPPORTED_LANGUAGES")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![language.clone()]);
+        let vehicle_display_name = get("CP_VEHICLE_DISPLAY_NAME")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| identity.manufacturer.clone());
         let config = Self {
             name: identity.name,
             manufacturer: identity.manufacturer,
@@ -118,6 +160,9 @@ impl Config {
                 "2"|"electric"=>EngineType::Electric,"3"|"cng"=>EngineType::Cng,
                 _=>return Err("invalid IAP2_VEHICLE_ENGINE (expected 0..3)".into()),
             },
+            language,
+            supported_languages,
+            vehicle_display_name,
         };
         if config.airplay_port != expected_port {
             return Err(format!(
@@ -130,8 +175,11 @@ impl Config {
         if let Some(id) = &config.pairing_id {
             validate_pairing_id(id)?;
         }
-        if !(1..=11).contains(&config.channel) {
-            return Err("CP_CHANNEL must be 1..11 for this US unit".into());
+        let max_channel = if allow_eu_24g_channels(get) { 13 } else { 11 };
+        if !(1..=max_channel).contains(&config.channel) {
+            return Err(format!(
+                "CP_CHANNEL must be 1..{max_channel} (2.4 GHz only)"
+            ));
         }
         if config.ssid.len() > 32 || !(8..=63).contains(&config.passphrase.len()) {
             return Err("invalid AP SSID or WPA2 passphrase length".into());
@@ -172,9 +220,47 @@ pub enum Phase {
     Failed,
 }
 
+/// StartLocationInformation (phone), LocationInformation (accessory) and
+/// StopLocationInformation (phone).
+pub const START_LOCATION_INFORMATION: u16 = 0xfffa;
+pub const LOCATION_INFORMATION: u16 = 0xfffb;
+pub const STOP_LOCATION_INFORMATION: u16 = 0xfffc;
+
+fn is_location_message(id: u16) -> bool {
+    matches!(id, START_LOCATION_INFORMATION | LOCATION_INFORMATION | STOP_LOCATION_INFORMATION)
+}
+
+/// The iAP2 link one control session runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// Bluetooth RFCOMM: Wireless CarPlay bootstrap.
+    Rfcomm,
+    /// Wi-Fi iAPChannel tunnel inside the CarPlay session.
+    Tunnel,
+}
+
+impl Link {
+    /// iOS subscribes to location on one link only, and while CarPlay runs only
+    /// the tunnel carries the receiver's GGA/RMC and PASCD; the bridge drops
+    /// RFCOMM semantic traffic once the tunnel is up.
+    pub fn offers_location(self) -> bool {
+        self == Link::Tunnel
+    }
+}
+
+impl std::fmt::Display for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Link::Rfcomm => "rfcomm",
+            Link::Tunnel => "tunnel",
+        })
+    }
+}
+
 pub struct ControlMachine<A: AuthProvider> {
     config: Config,
     auth: A,
+    link: Link,
     phase: Phase,
     identification_complete: bool,
     authentication_complete: bool,
@@ -191,6 +277,7 @@ impl<A: AuthProvider> ControlMachine<A> {
         Self {
             config,
             auth,
+            link: Link::Rfcomm,
             phase: Phase::AwaitIdentification,
             identification_complete: false,
             authentication_complete: false,
@@ -201,6 +288,10 @@ impl<A: AuthProvider> ControlMachine<A> {
             semantic: std::collections::VecDeque::new(),
             identification_published: false,
         }
+    }
+    /// The session on the Wi-Fi iAPChannel tunnel; the only one that offers location.
+    pub fn new_for_tunnel(config: Config, auth: A) -> Self {
+        Self { link: Link::Tunnel, ..Self::new(config, auth) }
     }
     pub fn phase(&self) -> Phase {
         self.phase
@@ -271,7 +362,7 @@ impl<A: AuthProvider> ControlMachine<A> {
     /// Exact wire-equivalent of `tel_build_start_list_updates` (0x4170) for recents + favorites.
     pub fn list_updates_subscription(recents_max: u16, favorites_max: u16) -> Vec<u8> {
         let mut frame = vec![0x40, 0x40, 0, 0, 0x41, 0x70];
-        let mut put_tlv = |buf: &mut Vec<u8>, id: u16, value: &[u8]| {
+        let put_tlv = |buf: &mut Vec<u8>, id: u16, value: &[u8]| {
             buf.extend_from_slice(&((4 + value.len()) as u16).to_be_bytes());
             buf.extend_from_slice(&id.to_be_bytes());
             buf.extend_from_slice(value);
@@ -329,20 +420,46 @@ impl<A: AuthProvider> ControlMachine<A> {
         let id = message_id(frame)?;
         if id != 0x5001 {
             eprintln!(
-                "[iap2] rx=0x{id:04X} len={} phase={:?}",
+                "[iap2] rx=0x{id:04X} len={} phase={:?} link={}",
                 frame.len(),
-                self.phase
+                self.phase,
+                self.link
             );
         }
         if self.phase == Phase::Failed {
             return Err("iAP2 control session failed; a new link generation is required".into());
         }
         match (self.phase, id) {
+            // Not in this link's Identification: never let the receiver answer
+            // it with LocationInformation the phone was not offered here.
+            (_, START_LOCATION_INFORMATION | STOP_LOCATION_INFORMATION)
+                if !self.link.offers_location() =>
+            {
+                eprintln!("[iap2] ignoring location 0x{id:04X}: not offered on link={}", self.link);
+                Ok(None)
+            }
             (
                 Phase::Authenticated,
-                0x5201 | 0x5202 | 0x5204 | 0xa100 | 0xa102 | 0xfffa | 0xfffc | 0x4155 | 0x4158
-                | 0x4171 | 0xae01,
+                0x5201 | 0x5202 | 0x5204 | 0xa100 | 0xa102 | START_LOCATION_INFORMATION
+                | STOP_LOCATION_INFORMATION | 0x4155 | 0x4158 | 0x4171 | 0xae01
+                | 0xad01 | 0xad04,
             ) => {
+                if id == 0xad01 && frame.len() > 8187 {
+                    if let Some(chunks) = split_applinks_update(frame, 8187) {
+                        if self.semantic.len() + chunks.len() <= 128 {
+                            for chunk in chunks {
+                                self.semantic.push_back(chunk);
+                            }
+                            return Ok(None);
+                        }
+                    }
+                    eprintln!(
+                        "[iap2] dropping oversized 0xAD01 (len={} queued={})",
+                        frame.len(),
+                        self.semantic.len()
+                    );
+                    return Ok(None);
+                }
                 if frame.len() > 8187 || self.semantic.len() == 128 {
                     eprintln!(
                         "[iap2] dropping semantic 0x{id:04X} (len={} queued={})",
@@ -374,7 +491,11 @@ impl<A: AuthProvider> ControlMachine<A> {
                 }
                 Ok(None)
             }
-            (Phase::AwaitIdentification, 0x1D00) => Ok(Some(self.identification_frame())),
+            (Phase::AwaitIdentification, 0x1D00) => {
+                let location = if self.link.offers_location() { "on" } else { "off" };
+                eprintln!("[iap2] identification location={location} link={}", self.link);
+                Ok(Some(self.identification_frame()))
+            }
             (_, 0x1D02) => {
                 self.identification_complete = true;
                 self.update_phase();
@@ -497,7 +618,12 @@ impl<A: AuthProvider> ControlMachine<A> {
         let length=frame.len() as u16;frame[2..4].copy_from_slice(&length.to_be_bytes());frame
     }
     fn identification(&self) -> IdentificationInformation {
-        let ids = |values: &[u16]| values.iter().flat_map(|id| id.to_be_bytes()).collect();
+        let ids = |values: &[u16]| {
+            values.iter()
+                .filter(|&&id| self.link.offers_location() || !is_location_message(id))
+                .flat_map(|id| id.to_be_bytes())
+                .collect()
+        };
         IdentificationInformation {
             name: self.config.name.clone(),
             model_identifier: self.config.model.clone(),
@@ -510,20 +636,21 @@ impl<A: AuthProvider> ControlMachine<A> {
             // mib2q-carplay (kamgurgul): 0x415A InitiateCall added for the cluster favourite
             // dial by AddressBookID (hook/telephony), as the wired dio_manager.json declares.
             messages_sent_by_accessory: ids(&[
-                0xAA01, 0xAA03, 0x5703, 0x4301, 0x5000, 0x5002, 0x5200, 0x5203, 0xa101, 0xfffb,
-                0x4154, 0x4156, 0x4157, 0x4159, 0x415A, 0x415B, 0x415C, 0x415D, 0x415F, 0x4160, 0x4170,
-                0xAE00, 0xAE02,
+                0xAA01, 0xAA03, 0x5703, 0x4301, 0x5000, 0x5002, 0x5200, 0x5203, 0xa101,
+                LOCATION_INFORMATION, 0x4154, 0x4156, 0x4157, 0x4159, 0x415A, 0x415B, 0x415C, 0x415D,
+                0x415F, 0x4160, 0x4170, 0xAE00, 0xAE02, 0xAD00, 0xAD02, 0xAD03,
             ]),
             messages_received_from_accessory: ids(&[
                 0xAA00, 0xAA02, 0xAA04, 0xAA05, 0x5702, 0x4300, 0x4E09, 0x4E0D, 0x5001, 0x5201,
-                0x5202, 0x5204, 0xa100, 0xa102, 0xfffa, 0xfffc, 0x4155, 0x4158, 0x4171, 0xAE01,
+                0x5202, 0x5204, 0xa100, 0xa102, START_LOCATION_INFORMATION,
+                STOP_LOCATION_INFORMATION, 0x4155, 0x4158, 0x4171, 0xAE01, 0xAD01, 0xAD04,
             ]),
             power_providing_capability: PowerProvidingCapability::None,
             maximum_current_drawn_from_device: 0,
             supported_external_accessory_protocol: vec![],
             app_match_team_id: None,
-            current_language: "en".into(),
-            supported_language: vec!["en".into()],
+            current_language: self.config.language.clone(),
+            supported_language: self.config.supported_languages.clone(),
             serial_transport_component: vec![],
             usb_device_transport_component: vec![],
             usb_host_transport_component: vec![],
@@ -535,12 +662,12 @@ impl<A: AuthProvider> ControlMachine<A> {
             }],
             vehicle_information_component: Some(VehicleInformationComponent {
                 id:0x0f20,name:"Vehicle".into(),engine_type:self.config.vehicle_engine,
-                display_name:Some("Audi".into()),maps_display_name:None,
+                display_name:Some(self.config.vehicle_display_name.clone()),maps_display_name:None,
             }),
             vehicle_status_component: Some(VehicleStatusComponent {
                 id:0x0f21,name:"VehicleStatus".into(),range:true,outside_temperature:true,range_warning:true,
             }),
-            location_information_component: Some(LocationInformationComponent {
+            location_information_component: self.link.offers_location().then(|| LocationInformationComponent {
                 id:0x0f22,name:"Location".into(),global_positioning_system_fix_data:true,
                 recommended_minimum_specific_gps_transit_data:true,
             }),
@@ -610,6 +737,86 @@ impl CsmReader {
     }
 }
 
+/// Split an oversized AppLinksUpdate (0xAD01) iAP2 frame into valid <= max_len
+/// 0xAD01 frames so large unchunked catalogs fit through the 8187-byte loopback
+/// semantic bridge without dropping any app entries.
+fn split_applinks_update(frame: &[u8], max_len: usize) -> Option<Vec<Vec<u8>>> {
+    if frame.len() < 6 || max_len < 10 || frame[0] != 0x40 || frame[1] != 0x40 {
+        return None;
+    }
+    let declared = u16::from_be_bytes([frame[2], frame[3]]) as usize;
+    if declared != frame.len() || frame[4] != 0xad || frame[5] != 0x01 {
+        return None;
+    }
+    let mut header_tlvs: Vec<&[u8]> = Vec::new();
+    let mut entry_tlvs: Vec<&[u8]> = Vec::new();
+    let mut has_total_tlv = false;
+    let mut off = 6usize;
+    while off < frame.len() {
+        if frame.len() - off < 4 {
+            return None;
+        }
+        let tlv_len = u16::from_be_bytes([frame[off], frame[off + 1]]) as usize;
+        let tlv_id = u16::from_be_bytes([frame[off + 2], frame[off + 3]]);
+        if tlv_len < 4 || off + tlv_len > frame.len() {
+            return None;
+        }
+        let slice = &frame[off..off + tlv_len];
+        if tlv_id == 1 {
+            entry_tlvs.push(slice);
+        } else {
+            if tlv_id == 2 {
+                has_total_tlv = true;
+            }
+            header_tlvs.push(slice);
+        }
+        off += tlv_len;
+    }
+    let mut synth_total: Option<[u8; 6]> = None;
+    if !has_total_tlv && !entry_tlvs.is_empty() && entry_tlvs.len() <= u16::MAX as usize {
+        let n = (entry_tlvs.len() as u16).to_be_bytes();
+        synth_total = Some([0x00, 0x06, 0x00, 0x02, n[0], n[1]]);
+    }
+    let header_bytes: usize =
+        header_tlvs.iter().map(|s| s.len()).sum::<usize>() + synth_total.map_or(0, |t| t.len());
+    if 6 + header_bytes > max_len {
+        return None;
+    }
+    let build = |body: &[u8]| -> Vec<u8> {
+        let total = (6 + body.len()) as u16;
+        let mut out = Vec::with_capacity(6 + body.len());
+        out.extend_from_slice(&[0x40, 0x40]);
+        out.extend_from_slice(&total.to_be_bytes());
+        out.extend_from_slice(&[0xad, 0x01]);
+        out.extend_from_slice(body);
+        out
+    };
+    let mut chunks = Vec::new();
+    let mut cur = Vec::with_capacity(max_len);
+    for h in header_tlvs {
+        cur.extend_from_slice(h);
+    }
+    if let Some(t) = synth_total {
+        cur.extend_from_slice(&t);
+    }
+    for entry in entry_tlvs {
+        if 6 + entry.len() > max_len {
+            return None;
+        }
+        if 6 + cur.len() + entry.len() > max_len {
+            if !cur.is_empty() {
+                chunks.push(build(&cur));
+                cur.clear();
+            }
+        }
+        cur.extend_from_slice(entry);
+    }
+    if !cur.is_empty() {
+        chunks.push(build(&cur));
+    }
+    if chunks.is_empty() { None } else { Some(chunks) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,7 +882,7 @@ mod tests {
             }
         };
         let config = Config::from_lookup(&lookup).unwrap();
-        let encoded = ControlMachine::new(config, TestAuth)
+        let encoded = ControlMachine::new_for_tunnel(config, TestAuth)
             .identification()
             .encode();
         let identity = IdentificationInformation::decode(&encoded).unwrap();
@@ -691,6 +898,7 @@ mod tests {
                 0xAA, 1, 0xAA, 3, 0x57, 3, 0x43, 1, 0x50, 0, 0x50, 2, 0x52, 0, 0x52, 3, 0xa1, 1,
                 0xff, 0xfb, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x41, 0x59, 0x41, 0x5a, 0x41, 0x5b, 0x41,
                 0x5c, 0x41, 0x5d, 0x41, 0x5f, 0x41, 0x60, 0x41, 0x70, 0xae, 0x00, 0xae, 0x02,
+                0xad, 0x00, 0xad, 0x02, 0xad, 0x03,
             ]
         );
         assert_eq!(
@@ -698,7 +906,7 @@ mod tests {
             vec![
                 0xAA, 0, 0xAA, 2, 0xAA, 4, 0xAA, 5, 0x57, 2, 0x43, 0, 0x4E, 0x09, 0x4E, 0x0D, 0x50,
                 1, 0x52, 1, 0x52, 2, 0x52, 4, 0xa1, 0, 0xa1, 2, 0xff, 0xfa, 0xff, 0xfc, 0x41,
-                0x55, 0x41, 0x58, 0x41, 0x71, 0xae, 0x01,
+                0x55, 0x41, 0x58, 0x41, 0x71, 0xae, 0x01, 0xad, 0x01, 0xad, 0x04,
             ]
         );
         assert!(identity.usb_host_transport_component.is_empty());
@@ -764,6 +972,9 @@ mod tests {
             pairing_id: None,
             source_version: "test".into(),
             vehicle_engine: EngineType::Gas,
+            language: "en".into(),
+            supported_languages: vec!["en".into()],
+            vehicle_display_name: "Audi".into(),
         }
     }
 
@@ -998,6 +1209,67 @@ mod tests {
     }
 
     #[test]
+    fn bluetooth_identification_omits_location() {
+        let reply = ControlMachine::new(config(), TestAuth)
+            .handle(&StartIdentification {}.encode()).unwrap().unwrap();
+        let identity = IdentificationInformation::decode(&reply).unwrap();
+        assert!(identity.location_information_component.is_none());
+        for list in [
+            &identity.messages_sent_by_accessory,
+            &identity.messages_received_from_accessory,
+        ] {
+            assert!(list.chunks_exact(2)
+                .all(|id| !is_location_message(u16::from_be_bytes([id[0], id[1]]))));
+        }
+    }
+
+    #[test]
+    fn location_requests_reach_the_receiver_only_on_the_tunnel() {
+        let start = [0x40, 0x40, 0, 6, 0xff, 0xfa];
+        let stop = [0x40, 0x40, 0, 6, 0xff, 0xfc];
+        for (mut machine, served) in [
+            (ControlMachine::new(config(), TestAuth), false),
+            (ControlMachine::new_for_tunnel(config(), TestAuth), true),
+        ] {
+            machine.handle(&IdentificationAccepted {}.encode()).unwrap();
+            machine.handle(&AuthenticationSucceeded {}.encode()).unwrap();
+            assert_eq!(machine.phase(), Phase::Authenticated);
+            assert_eq!(machine.handle(&start).unwrap(), None);
+            assert_eq!(machine.handle(&stop).unwrap(), None);
+            let queued: Vec<_> = std::iter::from_fn(|| machine.take_semantic()).collect();
+            let expected: Vec<Vec<u8>> =
+                if served { vec![start.to_vec(), stop.to_vec()] } else { vec![] };
+            assert_eq!(queued, expected, "link={}", machine.link);
+        }
+    }
+
+    #[test]
+    fn tunnel_identification_matches_release_bytes() {
+        let reply = ControlMachine::new_for_tunnel(config(), TestAuth)
+            .handle(&StartIdentification {}.encode()).unwrap().unwrap();
+        let hex: String = reply.iter().map(|b| format!("{b:02x}")).collect();
+        // Full reply for config(), including AppLinks IDs and the VehicleSpeedData splice.
+        assert_eq!(hex, concat!(
+            "404001e81d01000e000041756469205465737400000a00014d48493251000009",
+            "0002417564690000090003746573740000090004746573740000090005746573",
+            "740000380006aa01aa03570343015000500252005203a101fffb415441564157",
+            "4159415a415b415c415d415f41604170ae00ae02ad00ad02ad0300300007aa00aa02",
+            "aa04aa05570243004e094e0d5001520152025204a100a102fffafffc41554158",
+            "4171ae01ad01ad0400050008000006000900000007000c656e000007000d656e",
+            "0000380011000600000000000e0001426c7565746f6f74680000040002000a00",
+            "03010203040506000e0004426c7565746f6f7468000004000500240014000600",
+            "000f20000c000156656869636c65000005000200000900064175646900002800",
+            "15000600000f210012000156656869636c655374617475730000040003000400",
+            "040004000600230016000600000f22000d00014c6f636174696f6e0000040011",
+            "000400120004001400280018000600000001000c0001546573742d4150000004",
+            "000200060003000100040004000400050056001e00060000001000220001526f",
+            "75746547756964616e6365446973706c6179436f6d706f6e656e740000060002",
+            "0100000600030100000600040100000600050100000600060006000600070100",
+            "000600080006",
+        ));
+    }
+
+    #[test]
     fn identification_auth_wifi_and_carplay_start() {
         let mut machine = ControlMachine::new(config(), TestAuth);
         assert!(
@@ -1176,5 +1448,184 @@ mod tests {
         assert_eq!(machine.take_semantic().as_deref(), Some(&comm[..]));
         assert_eq!(machine.take_semantic().as_deref(), Some(&power[..]));
         assert_eq!(machine.take_semantic().as_deref(), Some(&large_list[..]));
+    }
+
+    #[test]
+    fn eu_24g_channels_and_configurable_identity_strings() {
+        let dir = std::env::temp_dir().join(format!("mhi2q-eu-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dio_manager.json");
+        std::fs::write(&path, include_str!("../probes/dio_manager.fixture.json")).unwrap();
+
+        let base = |extra: &[(&str, &str)]| -> Result<Config, String> {
+            Config::from_lookup(&|key| {
+                for (k, v) in extra {
+                    if *k == key {
+                        return Some((*v).to_string());
+                    }
+                }
+                match key {
+                    "IPL_CONFIG_DIR_DIO_MANAGER" => Some(dir.to_str().unwrap().into()),
+                    "CP_MODEL" | "CP_SERIAL" | "CP_HARDWARE" => Some("unit".into()),
+                    "CP_BT_MAC" | "CP_DEVICE_ID" => Some("02:00:00:00:00:01".into()),
+                    "CP_SSID" => Some("Wireless Test".into()),
+                    "CP_PASSPHRASE" => Some("testpassword".into()),
+                    "CP_CHANNEL" => Some("11".into()),
+                    "CP_IP_ADDRESS" => Some("127.0.0.1".into()),
+                    "CP_AIRPLAY_PORT" => Some("5000".into()),
+                    _ => None,
+                }
+            })
+        };
+
+        // Default US unit: 12..13 and 5 GHz rejected.
+        assert!(base(&[("CP_CHANNEL", "12")]).is_err());
+        assert!(base(&[("CP_CHANNEL", "36")]).is_err());
+
+        // EU 2.4 GHz channels 12-13 allowed when configured; 14 and 5 GHz still rejected.
+        assert_eq!(base(&[("CP_CHANNEL", "12"), ("CP_ALLOW_EU_CHANNELS", "1")]).unwrap().channel, 12);
+        assert_eq!(base(&[("CP_CHANNEL", "13"), ("CP_REGION", "EU")]).unwrap().channel, 13);
+        assert_eq!(base(&[("CP_CHANNEL", "13"), ("CP_COUNTRY", "DE")]).unwrap().channel, 13);
+        assert!(base(&[("CP_CHANNEL", "13"), ("CP_COUNTRY", "US")]).is_err());
+        assert!(base(&[("CP_CHANNEL", "14"), ("CP_ALLOW_EU_CHANNELS", "1")]).is_err());
+        assert!(base(&[("CP_CHANNEL", "36"), ("CP_ALLOW_EU_CHANNELS", "1")]).is_err());
+
+        // Configurable language and vehicle display name (fallback to manufacturer from factory JSON).
+        let cfg_default = base(&[]).unwrap();
+        assert_eq!(cfg_default.language, "en");
+        assert_eq!(cfg_default.supported_languages, vec!["en"]);
+        assert_eq!(cfg_default.vehicle_display_name, "Test Manufacturer");
+
+        let cfg_custom = base(&[
+            ("CP_LANGUAGE", "de"),
+            ("CP_SUPPORTED_LANGUAGES", "de, en"),
+            ("CP_VEHICLE_DISPLAY_NAME", "Porsche"),
+        ])
+        .unwrap();
+        assert_eq!(cfg_custom.supported_languages, vec!["de", "en"]);
+        let encoded = ControlMachine::new_for_tunnel(cfg_custom, TestAuth)
+            .identification()
+            .encode();
+        let identity = IdentificationInformation::decode(&encoded).unwrap();
+        assert_eq!(identity.current_language, "de");
+        assert_eq!(identity.supported_language, vec!["de", "en"]);
+        assert_eq!(
+            identity.vehicle_information_component.unwrap().display_name.as_deref(),
+            Some("Porsche")
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn oversized_applinks_update_is_chunked_within_semantic_bridge_limit() {
+        let mut machine = ControlMachine::new_for_tunnel(config(), TestAuth);
+        authenticate(&mut machine);
+        machine.handle(&IdentificationAccepted {}.encode()).unwrap();
+
+        let mut body = Vec::new();
+        // param 0: state = 2
+        body.extend_from_slice(&[0, 5, 0, 0, 2]);
+        // param 2: total = 150
+        body.extend_from_slice(&[0, 6, 0, 2, 0, 150]);
+        for i in 0u16..150 {
+            let mut app = Vec::new();
+            // subparam 0: index
+            app.extend_from_slice(&[0, 6, 0, 0]);
+            app.extend_from_slice(&i.to_be_bytes());
+            // subparam 1: bundle
+            let bundle = format!("com.example.carplay.app.{i:03}\0");
+            app.extend_from_slice(&((4 + bundle.len()) as u16).to_be_bytes());
+            app.extend_from_slice(&[0, 1]);
+            app.extend_from_slice(bundle.as_bytes());
+            // subparam 2: display name
+            let name = format!("CarPlay App Number {i:03} Long Name\0");
+            app.extend_from_slice(&((4 + name.len()) as u16).to_be_bytes());
+            app.extend_from_slice(&[0, 2]);
+            app.extend_from_slice(name.as_bytes());
+            // param 1: app entry
+            body.extend_from_slice(&((4 + app.len()) as u16).to_be_bytes());
+            body.extend_from_slice(&[0, 1]);
+            body.extend_from_slice(&app);
+        }
+        let mut big = Vec::with_capacity(6 + body.len());
+        big.extend_from_slice(&[0x40, 0x40]);
+        big.extend_from_slice(&((6 + body.len()) as u16).to_be_bytes());
+        big.extend_from_slice(&[0xad, 0x01]);
+        big.extend_from_slice(&body);
+        assert!(big.len() > 8187, "expected oversized 0xAD01, got {}", big.len());
+
+        assert!(machine.handle(&big).unwrap().is_none());
+        let mut chunks = Vec::new();
+        while let Some(c) = machine.take_semantic() {
+            chunks.push(c);
+        }
+        assert!(chunks.len() >= 2, "expected >=2 chunks, got {}", chunks.len());
+        let mut total_entries = 0usize;
+        let mut saw_state = false;
+        let mut saw_total = false;
+        for (idx, chunk) in chunks.iter().enumerate() {
+            assert!(chunk.len() <= 8187, "chunk {idx} len {} > 8187", chunk.len());
+            assert_eq!(&chunk[0..2], &[0x40, 0x40]);
+            assert_eq!(u16::from_be_bytes([chunk[2], chunk[3]]) as usize, chunk.len());
+            assert_eq!(&chunk[4..6], &[0xad, 0x01]);
+            let mut off = 6;
+            while off < chunk.len() {
+                let tlen = u16::from_be_bytes([chunk[off], chunk[off + 1]]) as usize;
+                let tid = u16::from_be_bytes([chunk[off + 2], chunk[off + 3]]);
+                assert!(tlen >= 4 && off + tlen <= chunk.len());
+                if tid == 0 { saw_state = true; }
+                else if tid == 2 { saw_total = true; }
+                else if tid == 1 { total_entries += 1; }
+                off += tlen;
+            }
+        }
+        assert!(saw_state && saw_total);
+        assert_eq!(total_entries, 150);
+    }
+
+    #[test]
+    fn oversized_applinks_update_without_total_synthesizes_param2_in_chunk0() {
+        let mut body = Vec::new();
+        // param 0: state = 2 (deliberately omit param 2 total)
+        body.extend_from_slice(&[0, 5, 0, 0, 2]);
+        for i in 0u16..150 {
+            let mut app = Vec::new();
+            app.extend_from_slice(&[0, 6, 0, 0]);
+            app.extend_from_slice(&i.to_be_bytes());
+            let bundle = format!("com.example.nototal.{i:03}\0");
+            app.extend_from_slice(&((4 + bundle.len()) as u16).to_be_bytes());
+            app.extend_from_slice(&[0, 1]);
+            app.extend_from_slice(bundle.as_bytes());
+            let name = format!("No Total App Number {i:03} Long Name\0");
+            app.extend_from_slice(&((4 + name.len()) as u16).to_be_bytes());
+            app.extend_from_slice(&[0, 2]);
+            app.extend_from_slice(name.as_bytes());
+            body.extend_from_slice(&((4 + app.len()) as u16).to_be_bytes());
+            body.extend_from_slice(&[0, 1]);
+            body.extend_from_slice(&app);
+        }
+        let mut big = Vec::with_capacity(6 + body.len());
+        big.extend_from_slice(&[0x40, 0x40]);
+        big.extend_from_slice(&((6 + body.len()) as u16).to_be_bytes());
+        big.extend_from_slice(&[0xad, 0x01]);
+        big.extend_from_slice(&body);
+        assert!(big.len() > 8187);
+
+        let chunks = split_applinks_update(&big, 8187).expect("chunks");
+        assert!(chunks.len() >= 2);
+        let c0 = &chunks[0];
+        let mut off = 6;
+        let mut synth_total = None;
+        while off < c0.len() {
+            let tlen = u16::from_be_bytes([c0[off], c0[off + 1]]) as usize;
+            let tid = u16::from_be_bytes([c0[off + 2], c0[off + 3]]);
+            if tid == 2 && tlen == 6 {
+                synth_total = Some(u16::from_be_bytes([c0[off + 4], c0[off + 5]]));
+            }
+            off += tlen;
+        }
+        assert_eq!(synth_total, Some(150));
     }
 }

@@ -11,7 +11,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 > Use it only on a unit you own, back up every file you change, and accept that
 > you do it at your own risk.
 
-[Release notes for 1.6](docs/release/RELEASE_NOTES-1.6.md) · [Full changelog](docs/release/CHANGELOG-1.6.md)
+[Upcoming 1.7 changelog](docs/release/CHANGELOG-1.7.md) · [Release notes for 1.6](docs/release/RELEASE_NOTES-1.6.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
 
@@ -39,18 +39,26 @@ CarPlay or Android Auto automatically.
   1280×720 wireless stream. USB keeps its 1920×1080 stream. To forget a wireless phone,
   disconnect projection and delete the phone in Audi Smartphone Interface or Connection Manager.
 - **Wireless CarPlay without a dongle (from 1.6).** Ported from luka-dev's
-  MHI2Q-2026-12-06 release: pair the iPhone once over Bluetooth and CarPlay connects over the
+  MHI2Q-2026-12-06 release with selected updates from
+  [MHI2Q-2026-12-13](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-13).
+  Pair the iPhone once over Bluetooth and CarPlay connects over the
   MMI's own Wi-Fi hotspot from then on. The installer patches the unit's own Bluetooth stack,
   `smartphone_integrator` and Wi-Fi driver, and skips wireless cleanly on firmware it does not
-  recognise. USB and wireless adapters keep working (wired takes priority). Over Wi-Fi the
+  recognise. USB and wireless adapters keep working. During wireless CarPlay the MMI
+  only switches automatically to a USB iPhone it identifies as the same phone. Over Wi-Fi the
   cockpit gets the same map video (this project's AltScreen hook and renderer, at most 24 fps)
   plus turn arrows, lanes, HUD and cover art. Pairing is this project's own open-source
   implementation. See
   [`docs/wireless/README.md`](docs/wireless/README.md).
-- **Console keys open CarPlay (from 1.6).** While CarPlay is connected, NAV/MAP opens the
-  navigating app, TEL the phone, and MEDIA and RADIO Now Playing (luka-dev PR #109 by
-  @hxsseeb). *Console Keys Open CarPlay* in the MMI CarPlay settings, on by default.
-
+- **[Console button shortcuts](docs/release/CHANGELOG-1.7.md#console-button-shortcuts) (configurable in 1.7).** By default NAV/MAP opens Maps, TEL opens
+  Phone, MEDIA and RADIO open Now Playing, and MENU keeps its Audi function (original
+  support from luka-dev PR #109 by @hxsseeb). Set each key separately in CarPlay settings.
+  MENU only remaps while CarPlay is on screen. *Media App* opens the current player's
+  app or falls back to Now Playing if the player is unknown.
+  With *Hold Key for Car Function* enabled, hold a mapped key for 600 ms to use its Audi function.
+- **CarPlay apps on favorite buttons (1.7).** In *Assign App to Favorite*, highlight an app
+  and hold button 1–8 to assign it. If the list is empty, connect the iPhone and select
+  *Refresh app list*. The iPhone may require Enhanced Integration when pairing.
 - **Turn-by-turn on the cluster.** A 3D maneuver arrow is drawn over the stock cluster
   map, with lane arrows, distance to the turn, arrival time and remaining distance.
   This needs a navigation app that sends CarPlay route guidance: Apple Maps and Google
@@ -82,10 +90,11 @@ CarPlay or Android Auto automatically.
   the phone map and the native Audi map. The choice survives phone reconnects and car
   restarts, and is shared by CarPlay and Android Auto. Phone map is the default.
 - **CarPlay settings in the MMI** (*Connection manager → Options → CarPlay settings*, from
-  luka-dev's 2026-10-29 release, 14 languages): Maps on Cluster, Maneuver Cards Position
+  luka-dev's 2026-10-29 release, now 25 language bundles with English fallback): Maps on Cluster, Maneuver Cards Position
   (left / center / right), Route Guidance, Map Cards during Guidance (hide the phone's turn
-  card and ETA while the cockpit shows native guidance), Guidance Maneuver Preview (always the
-  next maneuver, or follow road while it is far away), plus the GEM map switches (turn card,
+  card and ETA while the cockpit shows native guidance), Guidance Maneuver Preview (show the
+  next maneuver, follow the road, or hide distant turns on the cluster and HUD), Preview
+  Timing (early, medium or late), plus the GEM map switches (turn card,
   ETA, speed limit, compass, all features in wide view) and, from 1.5, the Android Auto cluster
   map and day/night switches, *Pause Hidden Cluster Map*, *Hardware Video Decoder* (hardware or
   software decoding of the cluster map) and *Cluster Map Frame Rate* (30 or 60). They write the same files as the GEM

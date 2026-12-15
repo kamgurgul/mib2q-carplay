@@ -105,8 +105,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src 
   cd /src/hook
   SRCS="framework/logging.c framework/state_trace.c framework/signal_guard.c framework/bus.c \
         framework/iap2_protocol.c framework/hook_framework.c \
-        routeguidance/rgd_tlv.c routeguidance/rgd_hook.c coverart/jpeg_safety.c coverart/coverart_stream.c coverart/coverart_hook.c \
-        altzoom/altzoom_hook.c telephony/tel_hook.c vehicle/vehicle_hook.c mapsprofile/maps_profile.c \
+        routeguidance/rgd_tlv.c routeguidance/rgd_hook.c coverart/jpeg_safety.c coverart/coverart_stream.c coverart/coverart_hook.c applinks/applinks_hook.c \
+        altzoom/altzoom_hook.c telephony/tel_hook.c vehicle/vehicle_hook.c mapsprofile/maps_profile.c media/media_nav_hook.c \
         main.c"
   WIRELESS_LIBS=""
   INCLUDES="-I."
@@ -134,8 +134,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src 
   awk "/global:/{g=1;next} /local:/{g=0} g{gsub(/[;[:space:]]/,\"\"); if(length) print}" \
       /src/hook/carplay_hook.exports.map | sort > /tmp/exports_expected
   if [ "$HOOK_WIRELESS" = 0 ]; then
-      # Everything after the Cinemo/iAP2 boundary belongs to the wireless build.
-      grep -E "^(CinemoCreateIAP|_ZN12NmeTransport4RecvER8NmeArrayIhE|_ZN12NmeTransport4SendEPKhjPj|_ZN14NmeIAP2Message6DecodeEPKhi|_ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE)$" \
+      # The wired build also handles the Media App console key.
+      grep -E "^(AirPlayReceiverSessionRequestUI|CinemoCreateIAP|_ZN12NmeTransport4RecvER8NmeArrayIhE|_ZN12NmeTransport4SendEPKhjPj|_ZN14NmeIAP2Message6DecodeEPKhi|_ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE)$" \
           /tmp/exports_expected > /tmp/exports_expected_wired
       mv /tmp/exports_expected_wired /tmp/exports_expected
   fi

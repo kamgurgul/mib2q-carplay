@@ -16,7 +16,13 @@ import java.lang.reflect.Field;
  */
 public final class FollowStreetTest {
     public static final class HUD extends AppConnectorNavi {
-        int main = -1, state = -1, descriptors;
+        int main = -1, state = -1, descriptors, status = 1;
+
+        public void updateRGStatus(int value) {
+            status = value;
+        }
+
+        public void updateActiveRGType(int type) {}
 
         HUD() {
             super(null);
@@ -123,6 +129,26 @@ public final class FollowStreetTest {
         set(bridge, "followWhenFar", Boolean.TRUE);
         move(bridge, s, 5000, icon);
         check(hud.main == ManeuverMapper.FOLLOW_STREET, "follow-road preview not restored");
+        set(bridge, "followWhenFar", Boolean.FALSE);
+        set(bridge, "hideWhenFar", Boolean.TRUE);
+        set(bridge, "previewTiming", Integer.valueOf(1));
+        move(bridge, s, 1000, dist);
+        check(hud.status == 0, "medium city far overlay");
+        move(bridge, s, 750, dist);
+        check(hud.status == 1 && hud.main != ManeuverMapper.FOLLOW_STREET, "reopen at 750");
+        move(bridge, s, 900, dist);
+        check(hud.status == 1, "hysteresis");
+        move(bridge, s, 901, dist);
+        check(hud.status == 0, "hide past hysteresis");
+        move(bridge, s, 0, dist);
+        check(hud.status == 1, "unknown distance must show");
+        set(bridge, "previewTiming", Integer.valueOf(2));
+        move(bridge, hw, 1800, icon);
+        check(hud.status == 0, "late highway far");
+        move(bridge, hw, 1600, dist);
+        check(hud.status == 1, "late highway near");
+        move(bridge, arrive, 5000, icon);
+        check(hud.status == 1, "never hide arrival");
         System.out.println(
                 "FollowStreetTest: follow road beyond prepare (city/highway), turn inside, arrival kept PASS");
     }

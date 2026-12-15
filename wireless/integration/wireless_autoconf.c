@@ -266,6 +266,7 @@ typedef struct {
     char pairing_id[256];
     char ie_monitor[16];
     char vehicle_engine[32];
+    char allow_eu_channels[16];
     char passphrase[64];
 } existing_pins;
 
@@ -357,6 +358,8 @@ static void read_existing_env(const char *path, existing_pins *pins)
             copy_bounded(pins->ie_monitor, sizeof(pins->ie_monitor), val);
         else if (key_eq(p, klen, "IAP2_VEHICLE_ENGINE"))
             copy_bounded(pins->vehicle_engine, sizeof(pins->vehicle_engine), val);
+        else if (key_eq(p, klen, "CP_ALLOW_EU_CHANNELS"))
+            copy_bounded(pins->allow_eu_channels, sizeof(pins->allow_eu_channels), val);
         else if (key_eq(p, klen, "CP_PASSPHRASE")) {
             size_t plen = strlen(val);
             if (plen >= 8 && plen <= 63 && !has_control_chars(val, plen))
@@ -643,11 +646,13 @@ static void parse_conman_wlan_json(sqlite3 *db, conman_wlan_state *st)
 /* ---- /tmp/uaputl.cfg parser ----------------------------------------------- */
 
 static int parse_uaputl_cfg(const char *path,
-                            char ssid[33], char psk_hex[65], int *channel)
+                            char ssid[33], char psk_hex[65], int *channel,
+                            int *broadcast_ssid)
 {
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     int got_ssid = 0, got_psk = 0, got_ch = 0;
+    if (broadcast_ssid) *broadcast_ssid = -1;
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         const char *p = line;
@@ -673,9 +678,15 @@ static int parse_uaputl_cfg(const char *path,
         } else if (klen == 7 && memcmp(p, "Channel", 7) == 0) {
             char *end = NULL;
             long ch = strtol(val, &end, 10);
-            if (!end || *end != '\0' || ch < 1 || ch > 11) { fclose(f); return -1; }
+            if (!end || *end != '\0' || ch < 1 || ch > 13) { fclose(f); return -1; }
             *channel = (int)ch;
             ++got_ch;
+        } else if (broadcast_ssid && klen == 13 && memcmp(p, "BroadcastSSID", 13) == 0) {
+            char *end = NULL;
+            long bs = strtol(val, &end, 10);
+            if (end && *end == '\0' && (bs == 0 || bs == 1)) {
+                *broadcast_ssid = (int)bs;
+            }
         }
     }
     fclose(f);
@@ -955,6 +966,8 @@ static int format_env_text(char *buf, size_t cap,
         { "CP_SSID", ssid },
         { "CP_PASSPHRASE", passphrase },
         { "CP_CHANNEL", ch_buf },
+        { "CP_ALLOW_EU_CHANNELS", (channel >= 12) ? "1"
+            : (pins->allow_eu_channels[0] ? pins->allow_eu_channels : NULL) },
         { "CP_IP_ADDRESS", ip_addr },
         { "CP_AIRPLAY_PORT", "5000" },
         { "CP_RECEIVER", "stock210" },
@@ -1033,7 +1046,7 @@ static int write_env_atomic(const char *path,
     /* Skip rewriting unchanged config: avoids eMMC wear and works on RO mounts. */
     if (file_matches_content(path, text, (size_t)tlen)) {
         erase_buf(text, sizeof(text));
-        return 0;
+        return 1;
     }
 
     char tmp[512];
@@ -1117,13 +1130,19 @@ int main(int argc, char **argv)
     }
 
     char ssid[33] = {0}, psk_hex[65] = {0};
-    int channel = 0;
-    if (parse_uaputl_cfg(cfg_path, ssid, psk_hex, &channel) != 0) {
+    int channel = 0, broadcast_ssid = -1;
+    if (parse_uaputl_cfg(cfg_path, ssid, psk_hex, &channel, &broadcast_ssid) != 0) {
         sqlite3_close(db);
         erase_buf(&cm, sizeof(cm));
         erase_buf(&pins, sizeof(pins));
         fprintf(stderr, "wireless_autoconf: waiting for valid %s\n", cfg_path);
         return 75;
+    }
+    if (broadcast_ssid == 0) {
+        fprintf(stderr,
+                "wireless_autoconf: WARN: %s has BroadcastSSID=0 (hidden SSID); "
+                "enable SSID broadcast in MMI Wi-Fi settings for Wireless CarPlay\n",
+                cfg_path);
     }
 
     uint8_t expected_psk[32];
@@ -1250,11 +1269,12 @@ int main(int argc, char **argv)
                               ssid, passphrase, channel, ip_addr, &pins);
     erase_buf(passphrase, sizeof(passphrase));
     erase_buf(&pins, sizeof(pins));
-    if (rc != 0) {
+    if (rc < 0) {
         fprintf(stderr, "wireless_autoconf: failed to write %s\n", out_path);
         return 1;
     }
-    fprintf(stderr, "wireless_autoconf: wrote %s (channel=%d ip=%s ie_index=%d device_id=%s bt_mac=%s)\n",
+    fprintf(stderr, "wireless_autoconf: %s %s (channel=%d ip=%s ie_index=%d device_id=%s bt_mac=%s)\n",
+            rc == 1 ? "unchanged" : "wrote",
             out_path, channel, ip_addr, ie_index, device_id, bt_mac);
     return 0;
 }

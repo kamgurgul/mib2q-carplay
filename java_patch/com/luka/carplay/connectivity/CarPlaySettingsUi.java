@@ -21,6 +21,7 @@ import de.audi.tghu.connectivity.hmi.evohigh.ConnectivityScreenFactory;
 import de.audi.tghu.connectivity.hmi.evohigh.FontFactory;
 import de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget;
 import de.esolutions.hmi.widgets.audi.base.AbstractWidget;
+import de.esolutions.hmi.widgets.audi.base.ScreenMainArea;
 import de.esolutions.hmi.widgets.audi.base.StringUtility;
 import de.esolutions.hmi.widgets.audi.base.widgets.AbstractWidgetController;
 import de.esolutions.hmi.widgets.audi.evo.PropertyObject;
@@ -28,6 +29,7 @@ import de.esolutions.hmi.widgets.audi.evo.high.widgets.AbstractRendererHigh;
 import de.esolutions.hmi.widgets.audi.evo.high.widgets.CompositeRendererHigh;
 import de.esolutions.hmi.widgets.audi.evo.widgets.DrawerController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.LabelController;
+import de.esolutions.hmi.widgets.audi.evo.widgets.TitleBarWidget;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.InfolineController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.InfolineTimerController;
 import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuController;
@@ -42,7 +44,7 @@ import java.util.List;
 public final class CarPlaySettingsUi {
     private static final String TAG = "CarPlaySettings";
     private static final int MODEL_FIRST = 2500500;
-    private static final int TEXT_TITLE = 2501500;
+    public static final int TEXT_TITLE = 2501500;
     private static final int DRAWER_CM_OPT = 2500001;
     private static final int SCREEN_ABOUT_CARPLAY = 2500140;
     private static final int EVENT_ABOUT_CARPLAY = 2500228;
@@ -71,7 +73,14 @@ public final class CarPlaySettingsUi {
         "wireless",
         "wifi_internet",
         "console_keys",
-        "wireless_aa"
+        "wireless_aa",
+        "timing",
+        "hold_stock",
+        "key_menu",
+        "key_nav",
+        "key_media",
+        "key_tel",
+        "key_radio"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -128,14 +137,48 @@ public final class CarPlaySettingsUi {
         "console_keys",
         "console_keys.hint",
         "wireless_aa",
-        "wireless_aa.hint"
+        "wireless_aa.hint",
+        "timing",
+        "timing.hint",
+        "hold_stock",
+        "hold_stock.hint",
+        "key_menu",
+        "key_menu.hint",
+        "key_nav",
+        "key_nav.hint",
+        "key_media",
+        "key_media.hint",
+        "key_tel",
+        "key_tel.hint",
+        "key_radio",
+        "key_radio.hint",
+        "early",
+        "medium",
+        "late",
+        "key_home",
+        "key_maps",
+        "key_media_app",
+        "key_playing",
+        "key_phone",
+        "fav_buttons",
+        "fav_buttons_hint",
+        "fav_refresh",
+        "fav_refresh_hint",
+        "fav_refresh_disabled_hint",
+        "fav_switch_phone_hint",
+        "fav_apps_header",
+        "fav_hold_hint",
+        "fav_empty",
+        "fav_empty_disconnected_hint",
+        "fav_empty_enhanced_hint",
+        "fav_empty_refresh_hint"
     };
     private static final int[][] CHOICES = {
         null,
         {31, 32, 33, 34},
         null,
         {35, 36},
-        {37, 38},
+        {37, 38, 35},
         null,
         null,
         {39, 40, 41},
@@ -149,7 +192,14 @@ public final class CarPlaySettingsUi {
         null,
         null,
         null,
-        null
+        null,
+        {66, 67, 68},
+        null,
+        {39, 69, 70, 71, 72, 73},
+        {39, 69, 70, 71, 72, 73},
+        {39, 69, 70, 71, 72, 73},
+        {39, 69, 70, 71, 72, 73},
+        {39, 69, 70, 71, 72, 73}
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];
@@ -199,8 +249,28 @@ public final class CarPlaySettingsUi {
     }
 
     private static volatile boolean consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
+    private static volatile int[] actions = readActions();
 
-    /** "Console Keys Open CarPlay" (ConsoleKeyCarPlay): cached in memory, updated on setting change. */
+    private static int[] readActions() {
+        return new int[] {
+            settings.get(CarPlaySettings.MENU),
+            0,
+            settings.get(CarPlaySettings.NAV),
+            settings.get(CarPlaySettings.MEDIA),
+            settings.get(CarPlaySettings.TEL),
+            settings.get(CarPlaySettings.RADIO),
+            settings.get(CarPlaySettings.HOLD_STOCK)
+        };
+    }
+
+    public static int keyAction(int key) {
+        return consoleKeysEnabled && key >= 0 && key < 6 ? actions[key] : 0;
+    }
+
+    public static boolean isKeyHoldStock() {
+        return actions[6] != 0;
+    }
+
     public static boolean isConsoleKeysEnabled() {
         return consoleKeysEnabled;
     }
@@ -219,6 +289,7 @@ public final class CarPlaySettingsUi {
                 if (models[i] != null && pending[i] < 0) models[i].setValue(settings.get(i));
             }
         }
+        actions = readActions();
         consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
     }
 
@@ -271,7 +342,9 @@ public final class CarPlaySettingsUi {
                 settings.set(key, value);
                 if (CarPlaySettings.changesMapUrl(key)) settings.requestMapRefresh();
                 if (key == CarPlaySettings.GUIDANCE) CarPlayApp.onRouteGuidanceSettingsChanged();
-                if (key == CarPlaySettings.PREVIEW) com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
+                if (key >= CarPlaySettings.HOLD_STOCK) actions = readActions();
+                if (key == CarPlaySettings.PREVIEW || key == CarPlaySettings.PREVIEW_TIMING)
+                    com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
                 if (WirelessSettings.isWirelessKey(key)) WirelessSettings.onSettingsChanged();
                 if (key == CarPlaySettings.CONSOLE_KEYS) {
                     consoleKeysEnabled = (value != 0);
@@ -373,6 +446,125 @@ public final class CarPlaySettingsUi {
         }
     }
 
+    public static final int TEXT_FAV_BUTTONS = TEXT_TITLE + 74;
+    public static final int TEXT_FAV_BUTTONS_HINT = TEXT_TITLE + 75;
+    public static final int TEXT_FAV_REFRESH = TEXT_TITLE + 76;
+    public static final int TEXT_FAV_REFRESH_HINT = TEXT_TITLE + 77;
+    public static final int TEXT_FAV_REFRESH_DISABLED_HINT = TEXT_TITLE + 78;
+    public static final int TEXT_FAV_SWITCH_PHONE_HINT = TEXT_TITLE + 79;
+    public static final int TEXT_FAV_APPS_HEADER = TEXT_TITLE + 80;
+    public static final int TEXT_FAV_HOLD_HINT = TEXT_TITLE + 81;
+    public static final int TEXT_FAV_EMPTY = TEXT_TITLE + 82;
+    public static final int TEXT_FAV_EMPTY_DISCONNECTED_HINT = TEXT_TITLE + 83;
+    public static final int TEXT_FAV_EMPTY_ENHANCED_HINT = TEXT_TITLE + 84;
+    public static final int TEXT_FAV_EMPTY_REFRESH_HINT = TEXT_TITLE + 85;
+
+    static void updateScreenTitle(AbstractScreenWidget screen, int titleTextId) {
+        if (screen == null) return;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return;
+        if (applyTitleText(titleBar, titleBar.getTitleWidgets(), titleTextId, false)) return;
+        if (applyTitleText(titleBar, titleBar.getBreadcrumbWidgets(), titleTextId, true)) return;
+        for (int j = 0; j < titleBar.getChildrenSize(); j++) {
+            AbstractWidget w = titleBar.getChild(j);
+            if (setLabelTextId(titleBar, w, titleTextId, false)) return;
+        }
+    }
+
+    public static int getScreenBreadcrumbTextId(AbstractScreenWidget screen) {
+        if (screen == null) return -1;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return -1;
+        List crumbs = titleBar.getBreadcrumbWidgets();
+        if (crumbs == null) return -1;
+        for (int i = 0; i < crumbs.size(); i++) {
+            Object w = crumbs.get(i);
+            if (w instanceof LabelController) {
+                int[] ids = ((LabelController) w).getTextIds();
+                if (ids != null && ids.length > 0) return ids[0];
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Capture full textId arrays for EVERY breadcrumb LabelController (multi-slot ChoiceModel + secondary Media/Radio
+     * crumbs).
+     */
+    public static void updateScreenTitleAndBreadcrumb(
+            AbstractScreenWidget screen, int titleTextId, int breadcrumbTextId) {
+        if (screen == null) return;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return;
+        if (breadcrumbTextId > 0) {
+            /* Update ALL breadcrumb labels and preserve multi-slot ChoiceModel array lengths. */
+            applyTitleText(titleBar, titleBar.getBreadcrumbWidgets(), breadcrumbTextId, true);
+        }
+        if (applyTitleText(titleBar, titleBar.getTitleWidgets(), titleTextId, false)) return;
+        for (int j = 0; j < titleBar.getChildrenSize(); j++) {
+            AbstractWidget w = titleBar.getChild(j);
+            if (setLabelTextId(titleBar, w, titleTextId, false)) return;
+        }
+    }
+
+    private static TitleBarWidget findTitleBar(AbstractScreenWidget screen) {
+        ScreenMainArea area = screen.getTitleArea();
+        AbstractWidgetController titleArea = area != null ? area.getScreenAreaWidget() : null;
+        if (titleArea != null && titleArea.getChildrenSize() > 0 && titleArea.getChild(0) instanceof TitleBarWidget) {
+            return (TitleBarWidget) titleArea.getChild(0);
+        }
+        for (int i = 0; i < screen.getChildrenSize(); i++) {
+            AbstractWidget child = screen.getChild(i);
+            if (child instanceof TitleBarWidget) {
+                return (TitleBarWidget) child;
+            }
+            if (child instanceof AbstractWidgetController) {
+                AbstractWidgetController ctrl = (AbstractWidgetController) child;
+                if (ctrl.getChildrenSize() > 0 && ctrl.getChild(0) instanceof TitleBarWidget) {
+                    return (TitleBarWidget) ctrl.getChild(0);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean applyTitleText(TitleBarWidget titleBar, List widgets, int titleTextId, boolean updateAll) {
+        if (widgets == null) return false;
+        boolean updated = false;
+        for (int i = 0; i < widgets.size(); i++) {
+            if (setLabelTextId(titleBar, (AbstractWidget) widgets.get(i), titleTextId, updateAll)) {
+                updated = true;
+                if (!updateAll) return true;
+            }
+        }
+        return updated;
+    }
+
+    private static boolean setLabelTextId(
+            TitleBarWidget titleBar, AbstractWidget w, int titleTextId, boolean preserveSlots) {
+        if (!(w instanceof LabelController)) return false;
+        LabelController lbl = (LabelController) w;
+        int len = 1;
+        if (preserveSlots) {
+            int[] cur = lbl.getTextIds();
+            if (cur != null && cur.length > 1) len = cur.length;
+        }
+        int[] next = new int[len];
+        for (int i = 0; i < len; i++) next[i] = titleTextId;
+        return setLabelTextIds(titleBar, lbl, next);
+    }
+
+    private static boolean setLabelTextIds(TitleBarWidget titleBar, AbstractWidget w, int[] ids) {
+        if (!(w instanceof LabelController) || ids == null) return false;
+        LabelController lbl = (LabelController) w;
+        lbl.setTextIds(ids);
+        if (lbl.isConnected()) {
+            lbl.updateContent();
+            titleBar.invalidateChildrenBounds();
+        }
+        return true;
+    }
+
     static final class Factory extends ConnectivityScreenFactory {
         Factory(IFrameworkAccess fw) {
             super(fw);
@@ -413,6 +605,8 @@ public final class CarPlaySettingsUi {
         }
 
         public String getText(int id) {
+            String dynamic = AppLinksSettingsMenu.getDynamicText(id);
+            if (dynamic != null) return dynamic;
             if (id >= TEXT_TITLE && id < TEXT_TITLE + TEXT_KEYS.length) {
                 String language = "en";
                 try {
@@ -428,7 +622,20 @@ public final class CarPlaySettingsUi {
         }
 
         public int getTextStatus(int id) {
+            if (AppLinksSettingsMenu.hasDynamicText(id)) return 8;
             return id >= TEXT_TITLE && id < TEXT_TITLE + TEXT_KEYS.length ? 8 : super.getTextStatus(id);
+        }
+
+        public String getAltText(int id) {
+            if (AppLinksSettingsMenu.hasDynamicText(id) || (id >= TEXT_TITLE && id < TEXT_TITLE + TEXT_KEYS.length))
+                return getText(id);
+            return super.getAltText(id);
+        }
+
+        public int getAltTextStatus(int id) {
+            if (AppLinksSettingsMenu.hasDynamicText(id) || (id >= TEXT_TITLE && id < TEXT_TITLE + TEXT_KEYS.length))
+                return 8;
+            return super.getAltTextStatus(id);
         }
 
         private void patchOptionDrawer(DrawerController drawer, int terminal) {
@@ -594,7 +801,11 @@ public final class CarPlaySettingsUi {
 
             boolean wireless = WirelessSettings.installed();
             int position = 0;
-            for (int key = 0; key < CarPlaySettings.COUNT; key++) {
+            // Preserve model IDs, but place timing next to the preview it controls.
+            for (int row = 0; row < CarPlaySettings.COUNT; row++) {
+                int key = row;
+                if (row == CarPlaySettings.PREVIEW + 1) key = CarPlaySettings.PREVIEW_TIMING;
+                else if (row > CarPlaySettings.PREVIEW + 1 && row <= CarPlaySettings.PREVIEW_TIMING) key = row - 1;
                 /* The wireless rows only on a unit the installer gave wireless CarPlay. */
                 if (WirelessSettings.isWirelessKey(key) && !wireless) continue;
                 int label = TEXT_TITLE + labelOffset(key);
@@ -610,25 +821,18 @@ public final class CarPlaySettingsUi {
                 registerScreenView(screen, model, item);
                 menu.addWithPosition(item, position++);
             }
-        }
-
-        private static void updateScreenTitle(AbstractScreenWidget screen, int titleTextId) {
-            for (int i = 0; i < screen.getChildrenSize(); i++) {
-                AbstractWidget child = screen.getChild(i);
-                if (child.getRole() == 2 && child instanceof AbstractWidgetController) {
-                    AbstractWidgetController titleArea = (AbstractWidgetController) child;
-                    if (titleArea.getChildrenSize() > 0 && titleArea.getChild(0) instanceof AbstractWidgetController) {
-                        AbstractWidgetController titleBar = (AbstractWidgetController) titleArea.getChild(0);
-                        for (int j = 0; j < titleBar.getChildrenSize(); j++) {
-                            AbstractWidget w = titleBar.getChild(j);
-                            if (w instanceof LabelController && w.getRole() == 0) {
-                                ((LabelController) w).setTextIds(new int[] {titleTextId});
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
+            AppLinksSettingsMenu nav =
+                    new AppLinksSettingsMenu(
+                            getFramework(),
+                            screen,
+                            menu,
+                            terminal,
+                            new AppLinksSettingsMenu.MainPageCallback() {
+                                public void onMainPageRestored() {
+                                    refresh();
+                                }
+                            });
+            menu.addWithPosition(nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950), position);
         }
 
         private static void registerScreenView(AbstractScreenWidget screen, int modelId, HMIView item) {

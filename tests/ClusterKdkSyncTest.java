@@ -56,6 +56,8 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
         ClusterLayerController.bind(dm, 1);
         ClusterLayerController.onVcPresentation(true);
         ClusterLayerController.onVcVisibility(true);
+        check(capture.opacity.isEmpty(), "do not show a popup until the actual KDK layout is known");
+        ClusterLayerController.apply(dm, 1, null, false, 0, false);
         capture.visible(100, 0, 100);
         // View request is not the stage event; it must not expose the destination rectangle.
         field("smallScreenViewArea", Boolean.TRUE); // target: boolean view-area flag

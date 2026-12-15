@@ -363,7 +363,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             if (mapped == 0) {
                 /* The switch to CarPlay for a VC dial: the call screen, not CarPlay home. */
                 String pendingUrl = this.this$0.dsiCarPlayListener.peekPendingTelUrl(System.currentTimeMillis());
-                if (pendingUrl != null) {
+                if (pendingUrl != null && !ConsoleKeyCarPlay.URL_HOME.equals(pendingUrl)) {
                     this.this$0.dsiCarplaySafe.requestUI2(pendingUrl);
                     return;
                 }
@@ -653,7 +653,10 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                     this.screenOwnedByDevice = owned;
                     if (owned && this.dsiCarplaySafe != null) {
                         String url = consumePendingTelUrl(System.currentTimeMillis());
-                        if (url != null) {
+                        if (ConsoleKeyCarPlay.URL_HOME.equals(url)) {
+                            this.dsiCarplaySafe.postButtonEvent(2, 0);
+                            this.dsiCarplaySafe.postButtonEvent(2, 1);
+                        } else if (url != null) {
                             this.dsiCarplaySafe.requestUI2(url);
                         }
                     }
@@ -914,7 +917,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 case 2:
                     return PlaybackInfoChangedEvent.PlaybackState.PAUSED;
                 case 3:
-                    return PlaybackInfoChangedEvent.PlaybackState.SEEKBACKWARD;
+                    return PlaybackInfoChangedEvent.PlaybackState.SEEKFORWARD;
                 case 4:
                     return PlaybackInfoChangedEvent.PlaybackState.SEEKBACKWARD;
             }
@@ -1154,8 +1157,21 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                 public void open(String url) {
                     try {
                         if (outer.dsiCarplaySafe == null) return;
-                        if (!outer.dsiCarPlayListener.isScreenOwnedByDevice()) {
+                        boolean owned = outer.dsiCarPlayListener.isScreenOwnedByDevice();
+                        if (!owned) {
                             outer.dsiCarPlayListener.setPendingTelUrl(url);
+                        }
+                        if (ConsoleKeyCarPlay.URL_HOME.equals(url)) {
+                            /* BUTTON_HOME 2: dio_manager forwards it only while CarPlay owns
+                             * the screen; otherwise ask for CarPlay Home (1) to take the screen
+                             * and post BUTTON_HOME on the hand-over. */
+                            if (owned) {
+                                outer.dsiCarplaySafe.postButtonEvent(2, 0);
+                                outer.dsiCarplaySafe.postButtonEvent(2, 1);
+                            } else {
+                                outer.dsiCarplaySafe.requestUI(1);
+                            }
+                            return;
                         }
                         outer.dsiCarplaySafe.requestUI2(url);
                     } catch (Throwable t) { /* never break the DSI flow */ }

@@ -105,6 +105,7 @@ static struct {
     uint32_t lane_slot_born[MANEUVER_CACHE_SIZE];       /* insertion order; lookups never touch it */
     uint32_t lane_born_counter;
     rgd_lane_guidance_t lane_cache[MANEUVER_CACHE_SIZE];
+    bool lane_slot_published[MANEUVER_CACHE_SIZE];
     /*
 	     * Per-slot maneuver data cache.
 	     * Cache the last 0x5202 data per slot and re-publish it inside the
@@ -241,6 +242,7 @@ static void rgd_update_cache_merge(const rgd_update_t* upd) {
     }
     if (upd->present & RGD_UPD_VISIBLE_IN_APP) c->visible_in_app = upd->visible_in_app;
     if (upd->present & RGD_UPD_LANE_INDEX) c->lane_guidance_index = upd->lane_guidance_index;
+    if (upd->present & RGD_UPD_LANE_TOTAL) c->lane_guidance_total = upd->lane_guidance_total;
     if (upd->present & RGD_UPD_LANE_SHOWING) c->lane_guidance_showing = upd->lane_guidance_showing;
     if (upd->present & RGD_UPD_SOURCE_NAME) memcpy(c->source_name, upd->source_name, sizeof(c->source_name));
     if (upd->present & RGD_UPD_SOURCE_SUPPORTS_RG)
@@ -283,8 +285,8 @@ static const uint64_t RGD_UPD_WRITE_MASK =
     RGD_UPD_ROUTE_STATE | RGD_UPD_MANEUVER_STATE | RGD_UPD_DISTANCE_REMAINING | RGD_UPD_DIST_TO_MANEUVER | RGD_UPD_ETA |
     RGD_UPD_TIME_REMAINING | RGD_UPD_CURRENT_ROAD | RGD_UPD_DESTINATION | RGD_UPD_DISTANCE_UNITS |
     RGD_UPD_DIST_TO_MANEUVER_UNI | RGD_UPD_DISTANCE_STRING | RGD_UPD_DIST_TO_MANEUVER_STR | RGD_UPD_LANE_INDEX |
-    RGD_UPD_LANE_SHOWING | RGD_UPD_SOURCE_NAME | RGD_UPD_SOURCE_SUPPORTS_RG | RGD_UPD_VISIBLE_IN_APP |
-    RGD_UPD_COMPONENT_IDS | RGD_UPD_MANEUVER_COUNT | RGD_UPD_MANEUVER_LIST;
+    RGD_UPD_LANE_TOTAL | RGD_UPD_LANE_SHOWING | RGD_UPD_SOURCE_NAME | RGD_UPD_SOURCE_SUPPORTS_RG |
+    RGD_UPD_VISIBLE_IN_APP | RGD_UPD_COMPONENT_IDS | RGD_UPD_MANEUVER_COUNT | RGD_UPD_MANEUVER_LIST;
 
 /*
  * Reset previous-provider state on a 0x5201 source_name boundary without
@@ -584,6 +586,10 @@ static void write_slot_data_keys(bus_text_builder_t* b, unsigned idx, const rgd_
         snprintf(key, sizeof(key), "m%u_exit_info", idx);
         bus_text_str(b, key, man->exit_info_str);
     }
+    if (man->present & RGD_MAN_LINKED_LANE_INDEX) {
+        snprintf(key, sizeof(key), "m%u_linked_lane_guidance", idx);
+        bus_text_int(b, key, man->linked_lane_guidance_index);
+    }
 }
 
 static void write_lane_data_keys(bus_text_builder_t* b, unsigned idx, const rgd_lane_guidance_t* lane) {
@@ -735,15 +741,19 @@ static void write_bus_maneuver_partial(const rgd_maneuver_t* man) {
     uint64_t write_mask = RGD_MAN_TYPE | RGD_MAN_EXIT_ANGLE | RGD_MAN_JUNCTION_TYPE | RGD_MAN_DRIVING_SIDE |
                           RGD_MAN_DISTANCE_BETWEEN | RGD_MAN_DISTANCE_STRING | RGD_MAN_DISTANCE_UNITS |
                           RGD_MAN_DESCRIPTION | RGD_MAN_AFTER_ROAD | RGD_MAN_JUNCTION_ANGLES | RGD_MAN_EXIT_INFO_RAW |
-                          RGD_MAN_EXIT_INFO_STR;
+                          RGD_MAN_EXIT_INFO_STR | RGD_MAN_LINKED_LANE_INDEX;
     if ((man->present & write_mask) == 0) return;
 
     /* Accept 0x5202 in any packet order: iOS CRAccNavController and Apple Maps
      * send 0x5202/0x5204 before 0x5201 on cold start, app switch and reroute,
      * and never re-send cached maneuver indices (luka-dev ca5d158). */
     unsigned iap_idx = man->index;
+    pthread_mutex_lock(&g_rgd_debounce_lock);
     int slot = rgd_slot_for_iap_index((uint16_t)iap_idx, true);
-    if (slot < 0) return;
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_rgd_debounce_lock);
+        return;
+    }
 
     /* Cache for re-publish on 0x5201 */
     g_rgd.slot_cache[slot] = *man;
@@ -752,6 +762,7 @@ static void write_bus_maneuver_partial(const rgd_maneuver_t* man) {
     if (rgd_has_publishable_route_cache() && rgd_is_active_index((uint16_t)iap_idx)) {
         write_bus_snapshot_from_cache(slot, &g_rgd.slot_cache[slot], NULL);
     }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 }
 
 /*
@@ -767,6 +778,7 @@ static void write_bus_lane_guidance_partial(const rgd_lane_guidance_t* lane) {
         return;
     }
 
+    pthread_mutex_lock(&g_rgd_debounce_lock);
     int slot = rgd_lane_slot_for_iap_index(lane->lane_guidance_index, true);
     rgd_lane_guidance_t* dst = &g_rgd.lane_cache[slot];
     *dst = *lane;
@@ -780,6 +792,7 @@ static void write_bus_lane_guidance_partial(const rgd_lane_guidance_t* lane) {
         }
     }
     if (rgd_has_publishable_route_cache()) { write_bus_snapshot_from_cache(-1, NULL, NULL); }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 }
 
 static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* extra_man,
@@ -791,7 +804,7 @@ static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* 
     bool have_lane_cache = false;
 
     for (int i = 0; i < MANEUVER_CACHE_SIZE; i++) {
-        if (rgd_lane_slot_has_data(i)) { have_lane_cache = true; }
+        if (rgd_lane_slot_has_data(i) || g_rgd.lane_slot_published[i]) { have_lane_cache = true; }
     }
     if (present == 0 && !have_extra_slot && !have_lane_cache) return;
 
@@ -825,6 +838,7 @@ static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* 
     if (present & RGD_UPD_DISTANCE_STRING) bus_text_str(b, "dist_dest_str", upd->distance_string);
     if (present & RGD_UPD_DIST_TO_MANEUVER_STR) bus_text_str(b, "dist_maneuver_str", upd->dist_to_maneuver_string);
     if (present & RGD_UPD_LANE_INDEX) bus_text_int(b, "lane_guidance_index", upd->lane_guidance_index);
+    if (present & RGD_UPD_LANE_TOTAL) bus_text_int(b, "lane_guidance_total", upd->lane_guidance_total);
     if (present & RGD_UPD_LANE_SHOWING) bus_text_int(b, "lane_guidance_showing", upd->lane_guidance_showing);
     /* This is a full cached snapshot: unknown source must also replace Java's
      * prior name after hook restart/reset. Wire absence is logged at receipt. */
@@ -943,8 +957,10 @@ static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* 
     for (int i = 0; i < MANEUVER_CACHE_SIZE; i++) {
         if (rgd_lane_slot_has_data(i)) {
             write_lane_data_keys(b, (unsigned)i, &g_rgd.lane_cache[i]);
-        } else {
+            g_rgd.lane_slot_published[i] = true;
+        } else if (g_rgd.lane_slot_published[i]) {
             write_lane_clear_keys(b, (unsigned)i);
+            g_rgd.lane_slot_published[i] = false;
         }
     }
 
@@ -970,32 +986,35 @@ void rgd_clear_state(const char* reason) {
     g_rgd.last_5200_ms = 0;
     g_rgd.start_5200_attempts = 0;
     pthread_mutex_unlock(&g_rgd_start_lock);
-    g_rgd.have_update = false;
-    g_rgd.last_route_state = 0;
     /* Disconnect bypasses time-based debounce — emit state=0 immediately
      * regardless of debounce window, and reset bookkeeping for next session.
-     * Lock guards against concurrent rgd_periodic_tick() (heartbeat thread)
-     * reading these fields. */
+     * Hold g_rgd_debounce_lock across state reset and sticky bus emission so
+     * concurrent rgd_periodic_tick() or an incoming packet cannot reorder
+     * or overwrite the cleared sticky snapshot. */
     pthread_mutex_lock(&g_rgd_debounce_lock);
+    g_rgd.have_update = false;
+    g_rgd.last_route_state = 0;
     g_rgd.state_zero_started_ms = 0;
     g_rgd.state_zero_deadline_ms = 0;
     g_rgd.state_zero_from_reroute = false;
     g_rgd.emitted_route_state = 0;
-    pthread_mutex_unlock(&g_rgd_debounce_lock);
     rgd_maneuver_map_reset();
+    memset(g_rgd.lane_slot_published, 0, sizeof(g_rgd.lane_slot_published));
     rgd_update_cache_reset();
+    uint64_t gen = g_rgd.route_generation;
 
     {
         bus_text_builder_t _b_storage;
         bus_text_builder_t* b = &_b_storage;
         uint8_t scratch[256];
         bus_text_begin_with(b, "routeguidance", scratch, sizeof(scratch));
-        bus_text_uint(b, "route_generation", g_rgd.route_generation);
+        bus_text_uint(b, "route_generation", gen);
         bus_text_int(b, "route_state", RGD_STATE_NOT_ACTIVE);
         bus_text_int(b, "maneuver_count", 0);
         if (reason) bus_text_str(b, "disconnect_reason", reason);
         bus_send_text(EVT_RGD_UPDATE, BUS_FLAG_STICKY, b);
     }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 
     rgd_update_session_active();
 
@@ -1164,7 +1183,10 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
 
         /* Never relabel cached maneuvers from one provider as another. The
          * first late source name enriches an unknown source without clearing
-         * its data. Explicit empty after a named source is a boundary too. */
+         * its data. Explicit empty after a named source is a boundary too.
+         * Hold g_rgd_debounce_lock across update_cache reads/writes so
+         * rgd_periodic_tick() on the heartbeat thread cannot race with us. */
+        pthread_mutex_lock(&g_rgd_debounce_lock);
         bool source_changed =
             (upd.present & RGD_UPD_SOURCE_NAME) && (g_rgd.update_cache.present & RGD_UPD_SOURCE_NAME) &&
             g_rgd.update_cache.source_name[0] != '\0' && strcmp(upd.source_name, g_rgd.update_cache.source_name) != 0;
@@ -1181,7 +1203,7 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                      g_rgd.update_cache.source_name, upd.source_name, keep_staged ? 1 : 0);
             rgd_update_cache_reset();
             rgd_reset_for_source_change(keep_staged);
-            rgd_cancel_pending_zero("source changed");
+            rgd_cancel_pending_zero_locked("source changed", g_rgd.last_route_state);
         }
 
         /*
@@ -1208,7 +1230,6 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
         bool active_evidence = rgd_update_has_active_evidence(&upd);
 
         if (upd.present & RGD_UPD_ROUTE_STATE) {
-            pthread_mutex_lock(&g_rgd_debounce_lock);
             uint8_t prev_state = g_rgd.last_route_state;
             g_rgd.last_route_state = upd.route_state;
             if (upd.route_state != prev_state) {
@@ -1268,16 +1289,13 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                 }
                 g_rgd.emitted_route_state = upd.route_state;
             }
-            pthread_mutex_unlock(&g_rgd_debounce_lock);
         } else if (active_evidence) {
-            rgd_cancel_pending_zero("active 0x5201");
+            rgd_cancel_pending_zero_locked("active 0x5201", g_rgd.last_route_state);
         } else if (!hard_clear) {
-            pthread_mutex_lock(&g_rgd_debounce_lock);
             if (g_rgd.state_zero_started_ms != 0) {
                 suppress_update = true;
                 LOG_DEBUG(LOG_MODULE, "Route reset pending: suppressing reset-only 0x5201");
             }
-            pthread_mutex_unlock(&g_rgd_debounce_lock);
         }
         if (!suppress_update || source_changed)
             write_bus_update_partial(&upd);
@@ -1295,6 +1313,7 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                 if (bind_all || g_rgd.lane_slot_origin[i] == 1) g_rgd.lane_slot_origin[i] = 0;
             }
         }
+        pthread_mutex_unlock(&g_rgd_debounce_lock);
     } else if (frame->msgid == IAP2_MSG_ROUTE_GUIDANCE_MANEUVER) {
 #if RGD_TRACE_RAW_FULL
         rgd_log_raw_packet("RGD 0x5202 raw", ctx->raw_buf, frame->frame_len);
@@ -1494,14 +1513,11 @@ static void rgd_state_handler(hook_context_t* ctx, int event, void* event_data) 
  * out: Maps can remain in REROUTING for a long time with poor network,
  * and route teardown must then come from hard-clear/disconnect evidence.
  *
- * Cross-thread safety: this runs on the bus timer thread, while
- * the iAP2 handler thread may concurrently be inside rgd_message_handler
- * mutating g_rgd.update_cache via write_bus_update_partial().  We
- * **deliberately do not** go through write_bus_update_partial() here —
- * that path reads/writes g_rgd.update_cache without synchronisation.
- * Instead emit a self-contained minimal bus frame (route_state=0,
- * maneuver_count=0) directly, which is exactly what Java needs to see
- * for "route ended".  bus_send_text() is itself thread-safe.
+ * Cross-thread safety: this runs on the bus timer thread, while the iAP2
+ * handler thread may concurrently run rgd_message_handler().  All access to
+ * g_rgd.update_cache and slot/lane caches is serialized under
+ * g_rgd_debounce_lock, so on timeout we reset the caches and emit a
+ * consistent sticky snapshot via write_bus_snapshot_from_cache().
  *
  * Idempotent: re-emitting state=0 to a Java side that already saw it
  * is a no-op (Java's RG handler short-circuits identical states). */
@@ -1527,21 +1543,21 @@ void rgd_periodic_tick(void) {
     }
     uint64_t elapsed = now - g_rgd.state_zero_started_ms;
 
-    /* Serialize the deferred stop with cancellation by active evidence.
-     * Unlocking before enqueue lets a fresh active frame overtake this stop. */
+    /* Serialize the deferred stop with cancellation by active evidence and
+     * update_cache mutations under g_rgd_debounce_lock.  Reset route fields
+     * while preserving source_name, clear maneuver/lane caches, and emit a
+     * full sticky snapshot so route_generation, source_name, and lg* stay
+     * consistent with update_cache. */
     g_rgd.emitted_route_state = 0;
     g_rgd.state_zero_started_ms = 0;
     g_rgd.state_zero_deadline_ms = 0;
     g_rgd.state_zero_from_reroute = false;
-    /* Direct minimal bus frame — bypass update_cache (not synchronized
-     * across threads).  bus_send_text is internally thread-safe. */
-    bus_text_builder_t _b_storage;
-    bus_text_builder_t* b = &_b_storage;
-    uint8_t scratch[128];
-    bus_text_begin_with(b, "routeguidance", scratch, sizeof(scratch));
-    bus_text_int(b, "route_state", 0);
-    bus_text_int(b, "maneuver_count", 0);
-    bus_send_text(EVT_RGD_UPDATE, BUS_FLAG_STICKY, b);
+    rgd_route_cache_reset();
+    rgd_maneuver_map_reset();
+    g_rgd.update_cache.route_state = RGD_STATE_NOT_ACTIVE;
+    g_rgd.update_cache.maneuver_count = 0;
+    g_rgd.update_cache.present |= RGD_UPD_ROUTE_STATE | RGD_UPD_MANEUVER_COUNT;
+    write_bus_snapshot_from_cache(-1, NULL, NULL);
     pthread_mutex_unlock(&g_rgd_debounce_lock);
 
     LOG_INFO(LOG_MODULE, "Route reset timeout: emitting deferred state=0 to Java (elapsed=%llums)",

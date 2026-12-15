@@ -3,9 +3,16 @@
 From 1.6 the MMI can run both **Wireless CarPlay** (ported from luka-dev's
 [MHI2Q-2026-12-06](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-06)
 release, upstream `bfc8da9`) and **Wireless Android Auto** over its own Bluetooth and Wi-Fi.
-Pair the phone once over Bluetooth; after that it connects over the MMI's Wi-Fi hotspot by itself.
-A USB cable or a wireless adapter (HW301, AAWireless, MA1, etc.) keeps working as before: wired
-sessions always take priority.
+The [December 13 update](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-13)
+(`37b4e89`) updates reconnect behavior and warns when the hotspot name is hidden.
+Enable SSID broadcast in the MMI Wi-Fi settings for wireless CarPlay.
+This fork retains its own audio setup, pairing implementation and the unit's MFi coprocessor.
+No amplifier firmware or MFi identity is bundled.
+
+Pair the phone once over Bluetooth. After that it connects over the MMI's Wi-Fi hotspot by itself.
+USB cables and wireless adapters (HW301, AAWireless, MA1, etc.) still work. During wireless
+CarPlay, the MMI allows automatic USB takeover for a matching device address or a matching
+non-generic phone name. A second iPhone can charge without taking over the session.
 
 **In-car validation on P5152.** Save 036 confirmed both wireless Android Auto cluster
 channels and 3,720 frames decoded in hardware with no damaged frames. The capture did
@@ -29,9 +36,11 @@ not exercise a CarPlay session or phone deletion across a reboot. See the
 
 Every patcher reads the unit's own binary and patches it on the unit, so the same release
 fits the supported trains. A layout a patcher does not know is skipped: the installer prints
-`wireless CarPlay skipped` and leaves wired CarPlay installed. Upstream checked US P5087,
-ER P5092 and JP P1017 (all three pass); CN K1004 and P1404 have a different AirPlay receiver
-and are skipped. P5145 remains unverified. P5152 ran the wireless Android Auto test above.
+`wireless CarPlay skipped` and leaves wired CarPlay installed. The installer checks the
+unit's AirPlay receiver and saves its verified layout as `/mnt/app/root/hooks/airplay210.profile`.
+The SI adapter also checks the runtime layout. These checks allow for firmware differences
+such as the CN K1004 receiver. A matching profile alone does not establish in-car support.
+The December 13 port still needs vehicle testing. The P5152 result above predates this update.
 
 ## Differences from upstream
 

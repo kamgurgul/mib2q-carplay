@@ -157,7 +157,7 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread \
 
 # Exercise the actual lifecycle worker against controllable external modules.
 mkdir -p "$TEST_DIR/lifecycle"
-"$TEST_JDK/bin/javac" -encoding UTF-8 -d "$TEST_DIR/lifecycle" \
+"$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" -d "$TEST_DIR/lifecycle" \
     "$PROJECT_DIR/java_patch/com/luka/carplay/core/CarPlayApp.java" \
     "$PROJECT_DIR/java_patch/com/luka/carplay/core/Module.java" \
     "$PROJECT_DIR/tests/CarPlayAppLifecycleTest.java" \
@@ -170,7 +170,7 @@ mkdir -p "$TEST_DIR/lifecycle"
     "$PROJECT_DIR/tests/stubs/app-lifecycle/com/luka/carplay/connectivity/WirelessSettings.java" \
     "$PROJECT_DIR/tests/stubs/app-lifecycle/com/luka/carplay/connectivity/CarPlayBtProfileGuard.java"
 for scenario in publication during-start replug failure bounce owners wireless; do
-    "$TEST_JDK/bin/java" -cp "$TEST_DIR/lifecycle" com.luka.carplay.core.CarPlayAppLifecycleTest "$scenario"
+    "$TEST_JDK/bin/java" -cp "$TEST_DIR/lifecycle:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" com.luka.carplay.core.CarPlayAppLifecycleTest "$scenario"
 done
 # Parking resource policy also uses the freshly built shipping JAR.
 bash "$PROJECT_DIR/scripts/test_pdc.sh"

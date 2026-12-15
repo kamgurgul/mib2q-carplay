@@ -24,7 +24,9 @@ public final class CarPlaySettings {
     public static final int CONSOLE_KEYS = 17;
     /* Wireless Android Auto without a dongle (BT RFCOMM + Wi-Fi AP + TCP 5277), on by default. */
     public static final int WIRELESS_AA = 18;
-    public static final int COUNT = 19;
+    public static final int PREVIEW_TIMING = 19, HOLD_STOCK = 20;
+    public static final int MENU = 21, NAV = 22, MEDIA = 23, TEL = 24, RADIO = 25;
+    public static final int COUNT = 26;
     /* Frame rates offered: 30 (default, no file) or 60, the two Android Auto knows; the CarPlay
      * hook takes the same file. The cockpit itself captures the map at 30 fps. */
     private static final int[] FPS_VALUES = {30, 60};
@@ -50,9 +52,18 @@ public final class CarPlaySettings {
         "root/carplay_wireless.off",
         "root/carplay_wifi_internet",
         "root/carplay_console_keys.off",
-        "root/aa_wireless.off"
+        "root/aa_wireless.off",
+        "root/carplay_preview_timing",
+        "root/carplay_hold_stock.off",
+        "root/carplay_key_menu",
+        "root/carplay_key_nav",
+        "root/carplay_key_media",
+        "root/carplay_key_tel",
+        "root/carplay_key_radio"
     };
-    private static final int[] DEFAULTS = {1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1};
+    private static final int[] DEFAULTS = {
+        1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4
+    };
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
 
@@ -70,6 +81,8 @@ public final class CarPlaySettings {
     }
 
     public static int choices(int key) {
+        if (key >= MENU && key <= RADIO) return 6;
+        if (key == PREVIEW || key == PREVIEW_TIMING) return 3;
         return key == LAYOUT ? 4 : key == FPS ? FPS_VALUES.length : (key == SPEED || key == COMPASS ? 3 : 2);
     }
 
@@ -86,7 +99,7 @@ public final class CarPlaySettings {
     private static boolean offMarker(int key) {
         return key == MAP
                 || key == GUIDANCE
-                || key == PREVIEW
+                || key == HOLD_STOCK
                 || key == AA_MAP
                 || key == WIRELESS
                 || key == CONSOLE_KEYS
@@ -123,6 +136,16 @@ public final class CarPlaySettings {
             if (fps < 5 || fps > 60) return DEFAULTS[FPS]; /* the hook ignores it too */
             /* A value set by hand shows as the nearer choice. */
             return fps >= 45 ? 1 : 0;
+        }
+        // Legacy marker (including an empty file) means always show the next turn.
+        if (key == PREVIEW) return !f.exists() ? 1 : "hidden".equals(read(f)) ? 2 : 0;
+        if (key == PREVIEW_TIMING || key >= MENU) {
+            try {
+                int value = Integer.parseInt(read(f));
+                if (valid(key, value)) return value;
+            } catch (NumberFormatException ignored) {
+            }
+            return DEFAULTS[key];
         }
         if (offMarker(key)) {
             return f.exists() || (key == GUIDANCE && new File(temporary, "carplay_rgd.disabled").exists()) ? 0 : 1;
@@ -166,7 +189,9 @@ public final class CarPlaySettings {
             return;
         }
         if (value != DEFAULTS[key]) {
-            if (offMarker(key) || onMarker(key)) text = "";
+            if (key == PREVIEW) text = value == 2 ? "hidden" : "";
+            else if (key == PREVIEW_TIMING || key >= MENU) text = Integer.toString(value);
+            else if (offMarker(key) || onMarker(key)) text = "";
             else if (key == LAYOUT) text = LAYOUTS[value];
             else if (key == CARDS) text = "yes";
             else text = value == 2 ? "user" : (value == 1 ? "yes" : "no");

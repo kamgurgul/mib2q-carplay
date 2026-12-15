@@ -107,7 +107,14 @@ public final class CarplayBus {
     private InputStream in;
     private OutputStream out;
     private int txSeq = 1;
-    private int connectionGeneration;
+    public static final int EVT_APPLINKS_CATALOG = 0x0047;
+    public static final int EVT_APPLINKS_ICON = 0x0048;
+    public static final int CMD_APPLINKS_REFRESH = 0x011F;
+    private volatile int connectionGeneration;
+
+    public int getDispatchGeneration() {
+        return connectionGeneration;
+    }
 
     private static final class PendingWrite {
         byte[] packet;

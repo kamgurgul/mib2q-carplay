@@ -226,6 +226,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                 wireless = com.luka.carplay.core.TransportDevicePolicy.isWirelessAddress(address);
             } catch (Throwable t) { /* transport unknown */ }
             com.luka.carplay.core.CarPlayApp.onActivate(this.this$0.context, id, address, wireless, established);
+            if (established) com.luka.carplay.core.CarPlayApp.onCarPlayDevice(tmdevice);
         }
 
         private int getBapSourceType(TMDevice tmdevice) {

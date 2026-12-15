@@ -257,9 +257,13 @@ public class CombiMapController extends DisplayControllerEvo implements NaviMoKo
             dm.setOpacity(kdk, this.kombiTerminal, this.kdkOpacity);
         }
 
-        this.positionKdkBackgrounds(dm, layout);
-        dm.setOpacity(visibleBg, this.kombiTerminal, visibleBgOpacity);
-        dm.setOpacity(hiddenBg,  this.kombiTerminal, OPACITY_HIDDEN_FULL);
+        if (!(this.kombiTerminal == CLUSTER_TERMINAL
+                && com.luka.carplay.core.ScreenModule.isConnected()
+                && com.luka.carplay.core.ScreenModule.isNavActive())) {
+            this.positionKdkBackgrounds(dm, layout);
+            dm.setOpacity(visibleBg, this.kombiTerminal, visibleBgOpacity);
+            dm.setOpacity(hiddenBg,  this.kombiTerminal, OPACITY_HIDDEN_FULL);
+        }
         dm.setKDKVisible(kdk, this.kombiTerminal);
     }
 

@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define COVERART_FILE_APPLINK_ICON  8u
+#define COVERART_FILE_ARTWORK       2u
 #define COVERART_STREAM_MAX_FILE    800000u
 #define COVERART_STREAM_MAX_ACTIVE  4u
 #define COVERART_STREAM_MAX_PENDING (1024u * 1024u)
@@ -15,6 +17,8 @@ typedef struct {
     uint64_t expected;
     uint32_t order;
     uint8_t session, kind, started;
+    uint16_t setup_type, setup_meta_len;
+    uint8_t setup_meta[256];
 } coverart_file_t;
 
 typedef struct {
@@ -44,6 +48,8 @@ typedef struct {
     uint8_t session_kind[256];
     int confirmed;
     coverart_stream_stats_t stats;
+    void (*on_typed_file)(uint8_t, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t, void *);
+    void *on_typed_ctx;
 } coverart_stream_t;
 
 /* Returns the newest complete image in this delivery, malloc-owned by caller.

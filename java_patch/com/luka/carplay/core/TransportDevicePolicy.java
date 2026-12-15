@@ -565,6 +565,70 @@ public final class TransportDevicePolicy {
         return true;
     }
 
+    private static String normalizePhoneName(String name) {
+        if (name == null) return "";
+        String t = name.trim();
+        if (t.length() == 0) return "";
+        StringBuffer sb = new StringBuffer(t.length());
+        boolean prevSpace = false;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '\u2018' || c == '\u2019') c = '\'';
+            if (Character.isWhitespace(c)) {
+                if (!prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                sb.append(Character.toLowerCase(c));
+                prevSpace = false;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isGenericPhoneName(String norm) {
+        return norm.length() == 0
+                || "iphone".equals(norm)
+                || "apple iphone".equals(norm)
+                || "apple inc.-iphone".equals(norm);
+    }
+
+    private static boolean samePhoneName(String a, String b) {
+        String na = normalizePhoneName(a);
+        String nb = normalizePhoneName(b);
+        return !isGenericPhoneName(na) && na.equals(nb);
+    }
+
+    /**
+     * True when a plugged-in wired USB CarPlay phone should take over from the currently active session. When Wireless
+     * CarPlay is active, only auto-switch if the plugged-in USB phone shares the same unique address or has a matching
+     * non-generic phone name (same phone -> wired handover; different phone, generic "iPhone", or unknown name -> keep
+     * Wireless CarPlay running, USB charge-only).
+     */
+    public static boolean shouldHandoverToUsb(TMDevice usbDevice, TMDevice activeDevice) {
+        if (!isWiredCarPlayDevice(usbDevice) || !CarPlaySettingsUi.isUsbCarPlayEnabled()) {
+            return false;
+        }
+        de.audi.app.terminalmode.device.TMDeviceID activeUid = activeDevice != null ? activeDevice.getUniqueID() : null;
+        if (activeDevice != null
+                && activeDevice.isValid()
+                && activeDevice.isCarplayDevice()
+                && activeUid != null
+                && isWirelessAddress(activeUid.address)) {
+            de.audi.app.terminalmode.device.TMDeviceID usbUid = usbDevice.getUniqueID();
+            String usbAddr = usbUid != null ? usbUid.address : null;
+            if (usbAddr != null
+                    && activeUid.address != null
+                    && usbAddr.length() > 0
+                    && usbAddr.equalsIgnoreCase(activeUid.address)) {
+                return true;
+            }
+            return samePhoneName(activeDevice.getDevicename(), usbDevice.getDevicename());
+        }
+        return true;
+    }
+
     /** True for a wired USB CarPlay iPhone (never WLAN / bt:, never Android Auto / MirrorLink). */
     public static synchronized boolean isWiredCarPlayDevice(TMDevice device) {
         if (device == null || !device.isCarplayDevice()) return false;
@@ -679,11 +743,11 @@ public final class TransportDevicePolicy {
     public static void handleAlreadyActive(TMDeviceControl control, TMDevice device) {
         if (control == null) return;
         if (isWiredCarPlayDevice(device)) {
-            if (CarPlaySettingsUi.isUsbCarPlayEnabled()) {
+            if (shouldHandoverToUsb(device, CarPlayApp.activeDevice())) {
                 Log.i(TAG, "USB CarPlay handover: activating wired device over active session");
                 control.activateDevice();
             } else {
-                Log.i(TAG, "USB CarPlay disabled: keeping USB iPhone charge-only (no iPod)");
+                Log.i(TAG, "USB handover skipped: keeping USB iPhone charge-only (no iPod)");
             }
             return;
         }

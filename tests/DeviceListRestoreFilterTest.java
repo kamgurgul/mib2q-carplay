@@ -51,6 +51,12 @@ public final class DeviceListRestoreFilterTest {
         marker.delete();
 
         TMDevice iphone = saved("5f0c0e1d2a", "CARPLAY", "iPhone", "DISCLAIMER_ACCEPTED", true);
+        TMDevice active = saved("bt:001122334455", "CARPLAY", "Tom\u2019s iPhone", "DISCLAIMER_ACCEPTED", true);
+        TMDevice same = saved("001", "CARPLAY", "Tom's  iPhone", "DISCLAIMER_ACCEPTED", true);
+        TMDevice other = saved("002", "CARPLAY", "Jane's iPhone", "DISCLAIMER_ACCEPTED", true);
+        check(com.luka.carplay.core.TransportDevicePolicy.shouldHandoverToUsb(same, active), "same iPhone handover");
+        check(!com.luka.carplay.core.TransportDevicePolicy.shouldHandoverToUsb(other, active), "passenger USB");
+        check(!com.luka.carplay.core.TransportDevicePolicy.shouldHandoverToUsb(iphone, active), "generic USB name");
         TMDevice carlife = saved("0123456789abcdef0123456789abcdef", "CARLIFE", "Android Auto", "INITIAL", false);
         TMDevice otherCarlife = saved("7788", "CARLIFE", "Baidu phone", "INITIAL", false);
         TMDevice wirelessAa =

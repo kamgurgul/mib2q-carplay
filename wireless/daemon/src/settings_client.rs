@@ -13,9 +13,20 @@ use crate::receiver_control::PolicySender;
 use crate::wifi_ie;
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub const DEFAULT_ADDR: &str = "127.0.0.1:19811";
+const RECONNECT_POLL_MS: u64 = 250;
+
+/// Latches true once the first settings snapshot arrives from Java
+/// `CarPlaySettingsServer` (`127.0.0.1:19811`, started inside
+/// `TerminalModeBapCombi.init()` after `DSISmartphoneIntegration` registers).
+static HMI_SETTINGS_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_hmi_connected() -> bool {
+    HMI_SETTINGS_CONNECTED.load(Ordering::Acquire)
+}
 
 pub const SI_POL_WIRELESS: u8 = 0x01;
 pub const SI_POL_USB: u8 = 0x02;
@@ -164,7 +175,7 @@ pub fn start(policy: PolicySender) {
                         verbose_log!("[settings-client] waiting for Java settings server on {addr}");
                         logged_wait = true;
                     }
-                    std::thread::sleep(Duration::from_millis(500));
+                    std::thread::sleep(Duration::from_millis(RECONNECT_POLL_MS));
                     continue;
                 };
                 let _ = stream.set_nodelay(true);
@@ -187,6 +198,7 @@ pub fn start(policy: PolicySender) {
                                 );
                             }
                             policy.set_policy(snap.policy_flags());
+                            HMI_SETTINGS_CONNECTED.store(true, Ordering::Release);
                         }
                         SettingsEvent::ForgetPeer(key) => {
                             policy.forget_peer(key);
@@ -203,7 +215,7 @@ pub fn start(policy: PolicySender) {
                     verbose_log!("[settings-client] waiting for Java settings server on {addr}");
                     logged_wait = true;
                 }
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(Duration::from_millis(RECONNECT_POLL_MS));
             }
         });
 }

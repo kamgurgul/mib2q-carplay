@@ -12,6 +12,7 @@
  */
 package com.luka.carplay.rgd;
 
+import com.luka.carplay.connectivity.CarPlaySettings;
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.HuTime;
 import com.luka.carplay.framework.Log;
@@ -48,23 +49,25 @@ public class BAPBridge {
     private static final int EXITVIEW_EU = 0;
     private static final int EXITVIEW_NAR = 1;
 
-    /* MMI "Guidance Maneuver Preview": marker present = always the next maneuver.
-     * Read when the module starts; RouteGuidance.onPreviewSettingsChanged() reloads it
-     * under the RouteGuidance monitor that also serializes update(). Default keeps this
-     * fork's follow-road behavior. */
-    private static final String NEXT_MANEUVER_MARKER = "/mnt/app/carplay_rgd.next_maneuver";
-    private boolean followWhenFar = !new java.io.File(NEXT_MANEUVER_MARKER).exists();
+    // Mode and timing share the settings worker's file format. Update only under the RouteGuidance monitor.
+    private boolean followWhenFar, hideWhenFar, previewHidden, previewSeen;
+    private int previewTiming;
+    private static final int[] CITY_THRESHOLDS_M = {1500, 750, 350};
+    private static final int[] HIGHWAY_THRESHOLDS_M = {3000, 2000, 1600};
+    private static final int FAR_HIDE_HYSTERESIS_M = 150;
 
-    public void reloadPreviewSetting() {
-        followWhenFar = !new java.io.File(NEXT_MANEUVER_MARKER).exists();
+    {
+        reloadPreviewSetting();
     }
 
-    /*
-     * Fixed maneuver thresholds (meters).
-     * These are intentionally static (no speed/time conversion at runtime).
-     */
-    private static final int CITY_PREPARE_THRESHOLD_M = 1500;
-    private static final int HIGHWAY_PREPARE_THRESHOLD_M = 3000;
+    public void reloadPreviewSetting() {
+        CarPlaySettings settings = CarPlaySettings.onUnit();
+        int mode = settings.get(CarPlaySettings.PREVIEW);
+        followWhenFar = mode == 1;
+        hideWhenFar = mode == 2;
+        previewTiming = settings.get(CarPlaySettings.PREVIEW_TIMING);
+    }
+
     private static final int HIGHWAY_STEP_THRESHOLD_M = 2000;
     private static final int BARGRAPH_ACTION_PERCENT_OF_PREPARE = 15;
     private static final int BARGRAPH_BLINK_PERCENT = 20;
@@ -795,6 +798,7 @@ public class BAPBridge {
             com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(true);
 
             followSent = false;
+            previewHidden = previewSeen = false;
 
             /* Start renderer FIRST — maneuver_render owns its own managed
              * displayable 98 (dc[80]={98,...}); bringing it up before we set
@@ -1124,7 +1128,7 @@ public class BAPBridge {
             } else {
                 isHighway = (type0 >= 0) && ManeuverMapper.isHighwayManeuver(type0);
             }
-            int prepareThreshold = isHighway ? HIGHWAY_PREPARE_THRESHOLD_M : CITY_PREPARE_THRESHOLD_M;
+            int prepareThreshold = (isHighway ? HIGHWAY_THRESHOLDS_M : CITY_THRESHOLDS_M)[previewTiming];
             int bargraphDenominatorM = getBargraphDenominatorM(s, firstIdx, prepareThreshold);
             updateActionBlinkContext(
                     hasManeuverList
@@ -1173,6 +1177,21 @@ public class BAPBridge {
                             || type0 == ManeuverMapper.MT_ARRIVE_END_OF_DIRECTIONS
                             || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_LEFT
                             || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_RIGHT);
+            // Keep the text, renderer and route owner alive when closing the overlay.
+            // Use hysteresis only after a near turn, so a new distant route starts hidden.
+            int hideAt = prepareThreshold + (previewSeen && !previewHidden ? FAR_HIDE_HYSTERESIS_M : 0);
+            boolean hidden = hideWhenFar && !isArrival && distM > hideAt;
+            if (hidden != previewHidden) {
+                appConnectorNavi.updateRGStatus(hidden ? 0 : 1);
+                appConnectorNavi.updateActiveRGType(hidden ? 0 : ACTIVE_RGTYPE);
+                com.luka.carplay.core.ScreenModule.setNavActive(!hidden);
+                previewHidden = hidden;
+                dirty |= crIconMask | RouteGuidance.State.DIRTY_LANE_GUIDANCE;
+                synchronized (this) {
+                    rendererManeuverPending = true;
+                }
+            }
+            previewSeen = true;
             boolean nowApproach = isArrival || (hasUsableDistance ? (distM <= prepareThreshold) : inApproachZone);
             /* Like Audi navigation, show "follow road" until the next maneuver enters
              * the prepare zone (1.5 km city / 3 km highway); the real icon replaces it
@@ -1240,7 +1259,7 @@ public class BAPBridge {
              * 1. Maneuver icons (FctID 23)
              */
             boolean descriptorSent = false;
-            if ((dirty & crIconMask) != 0) {
+            if (!previewHidden && (dirty & crIconMask) != 0) {
                 sendManeuvers(s, maneuver);
                 followSent = showFollowStraight;
                 descriptorSent = true;
@@ -1260,7 +1279,7 @@ public class BAPBridge {
              *
              * Distance is converted with native BAPDistanceFormatter rules.
              */
-            if ((dirty & (RouteGuidance.State.DIRTY_DIST_MAN | crIconMask)) != 0) {
+            if (!previewHidden && (dirty & (RouteGuidance.State.DIRTY_DIST_MAN | crIconMask)) != 0) {
                 boolean transientNoDistance =
                         (distM <= 0)
                                 && showManeuver
@@ -1352,8 +1371,12 @@ public class BAPBridge {
             /*
              * 5. Maneuver state (FctID 55) - for HUD
              */
-            if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_STATE | RouteGuidance.State.DIRTY_DIST_MAN | crIconMask))
-                    != 0) {
+            if (!previewHidden
+                    && (dirty
+                                    & (RouteGuidance.State.DIRTY_MANEUVER_STATE
+                                            | RouteGuidance.State.DIRTY_DIST_MAN
+                                            | crIconMask))
+                            != 0) {
                 int bapState;
                 if (maneuver == ManeuverPresentation.NONE) {
                     bapState = 0;
@@ -1386,7 +1409,7 @@ public class BAPBridge {
                  *   - active lane choice (right at the maneuver)
                  *   - hide on exit (showing→0 once past endValidRouteCoordinate)
                  * No `nowApproach` gate — that would override iOS's range. */
-                boolean wantLaneGuidance = laneGuidanceVisible(s);
+                boolean wantLaneGuidance = !previewHidden && laneGuidanceVisible(s);
                 if (wantLaneGuidance) {
                     sendLaneGuidance(s);
                 } else {

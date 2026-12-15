@@ -25,7 +25,7 @@ public final class SettingsTexts {
         if (end < 0) end = locale.indexOf('-');
         String language = end < 0 ? locale : locale.substring(0, end);
         // Restrict resource names, also providing an English fallback for other MMI languages.
-        String supported = "|en|de|ru|uk|es|fr|it|nl|pl|pt|cs|tr|zh|";
+        String supported = "|en|de|ru|uk|es|fr|it|nl|pl|pt|cs|tr|zh|ar|da|el|fi|hu|ja|ms|nb|ro|sl|sv|";
         return supported.indexOf("|" + language + "|") >= 0 ? language : "en";
     }
 

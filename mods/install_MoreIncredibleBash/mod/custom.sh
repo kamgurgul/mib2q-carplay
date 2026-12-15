@@ -235,9 +235,10 @@ del_ids() {   # $1 = line holding one list, rest = IDs that belong to the other 
 #                            (InitiateCall for favorites without a number, Accept/End/Swap/Hold/Mute)
 #   list updates             sent 0x4170*                  received 0x4171*
 #   route guidance           sent 0x5200* 0x5203*          received 0x5201* 0x5202* 0x5204
+#   app list and icons      sent 0xAD00 0xAD02 0xAD03     received 0xAD01 0xAD04
 #   vehicle status           sent 0xA101*                  received 0xA100* 0xA102*
-DIO_SENT_IDS="0x5000 0x5002 0xAE00 0xAE02 0xFFFB 0x4154 0x4157 0x415A 0x415B 0x415C 0x415D 0x415F 0x4160 0x4170 0x5200 0x5203 0xA101"
-DIO_RECV_IDS="0x5001 0xAE01 0xFFFA 0xFFFC 0x4155 0x4158 0x4171 0x5201 0x5202 0x5204 0xA100 0xA102"
+DIO_SENT_IDS="0x5000 0x5002 0xAE00 0xAE02 0xFFFB 0x4154 0x4157 0x415A 0x415B 0x415C 0x415D 0x415F 0x4160 0x4170 0x5200 0x5203 0xA101 0xAD00 0xAD02 0xAD03"
+DIO_RECV_IDS="0x5001 0xAE01 0xFFFA 0xFFFC 0x4155 0x4158 0x4171 0x5201 0x5202 0x5204 0xA100 0xA102 0xAD01 0xAD04"
 # "nmea":"0xNNNN" is the NMEA bitmask dio advertises in Identify (LocationInformationComponent).
 # Bit 0x08 = PASCD (VehicleSpeedData): the hook supplies the wheel-speed sentences.
 add_nmea_speed() {   # $1 = line; prints the new line (fails on malformed hex mask)
@@ -457,7 +458,7 @@ uninstall_wireless() {
             uninstall_wireless_status=1
         fi
     fi
-    for f in $WIRELESS_HOOKS; do
+    for f in $WIRELESS_HOOKS airplay210.profile; do
         [ -e "/mnt/app/root/hooks/$f" ] && rm -f "/mnt/app/root/hooks/$f"
     done
     if [ -e "$SI_BIN.carplay-stock" ] || is_live_si_launcher "$SI_BIN"; then
@@ -532,7 +533,8 @@ patch_wireless() {
     done
     "$mp" -X heapsize=16M "$RES/wireless_install.py" verify-stage "$WDIR" ||
         { echo "FAILED wireless payload verification (card copied incompletely?)"; return 1; }
-    "$mp" -X heapsize=8M "$RES/wireless_install.py" check-airplay "$AIRPLAY_LIB"; rc=$?
+    AIRPLAY_PROFILE=/tmp/carplay_airplay210.$$.profile
+    "$mp" -X heapsize=16M "$RES/wireless_install.py" check-airplay "$AIRPLAY_LIB" "$AIRPLAY_PROFILE"; rc=$?
     case $rc in
         0) ;;
         4) echo "  WARN wireless CarPlay skipped (AirPlay receiver not supported, see above) - wired CarPlay active"; return 0 ;;
@@ -582,6 +584,8 @@ patch_wireless() {
         mv -f "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator" ||
         { rm -f "$BT_BIN.carplay-new" "$SI_WIRELESS_DIR/smartphone_integrator.carplay-new"; echo "FAILED stage wireless SI"; return 1; }
     install_one "$WDIR/si/libsi_adapter.so" "$SI_WIRELESS_DIR/libsi_adapter.so" 755 || { rm -f "$BT_BIN.carplay-new"; return 1; }
+    install_one "$AIRPLAY_PROFILE" /mnt/app/root/hooks/airplay210.profile 644 || { rm -f "$BT_BIN.carplay-new"; return 1; }
+    rm -f "$AIRPLAY_PROFILE"
     for name in $WIRELESS_HOOKS; do
         install_one "$WDIR/hooks/$name" "/mnt/app/root/hooks/$name" 755 || { rm -f "$BT_BIN.carplay-new"; return 1; }
     done

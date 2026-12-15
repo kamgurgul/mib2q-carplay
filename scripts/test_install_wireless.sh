@@ -25,7 +25,7 @@ script=${1##*/}; shift; action=$1; shift
 echo "$script $action" >> "$FAKE_MP_LOG"
 case "$script:$action" in
     wireless_install.py:verify-stage) exit 0 ;;
-    wireless_install.py:check-airplay) [ "$FAKE_MP_MODE" = unsupported ] && exit 4; exit 0 ;;
+    wireless_install.py:check-airplay) [ "$FAKE_MP_MODE" = unsupported ] && exit 4; echo detected > "$2"; exit 0 ;;
     wireless_install.py:is-si-launcher) grep -q 'launcher' "$2" 2>/dev/null && exit 0; exit 3 ;;
     btstack_patcher.py:check) exit 0 ;;
     btstack_patcher.py:is-patched) grep -q '+graft' "$1" 2>/dev/null && exit 0; exit 3 ;;
@@ -85,7 +85,7 @@ stock_unit() {   # every patched file back to stock, nothing of the wireless sta
     [ ! -e "$M/app/eso/bin/apps/btstack.carplay-stock" ] && [ ! -e "$M/app/eso/bin/apps/smartphone_integrator.carplay-stock" ] \
         || fail "$1" "backup left behind"
     [ ! -e "$M/app/root/si-wireless" ] && [ ! -e "$M/app/root/rc.local" ] || fail "$1" "si-wireless or rc.local left"
-    for h in $WHOOKS; do [ ! -e "$M/app/root/hooks/$h" ] || fail "$1" "left $h"; done
+    for h in $WHOOKS airplay210.profile; do [ ! -e "$M/app/root/hooks/$h" ] || fail "$1" "left $h"; done
     ! grep -q rc.local "$M/system/etc/boot/boot.sh" || fail "$1" "boot.sh hook left"
     ! grep -q 'Wireless CarPlay' "$M/system/etc/pf.conf" || fail "$1" "pf rules left"
 }
@@ -111,6 +111,17 @@ for sh in $shells; do
     cp "$R/rc.local" "$R/orig"
     "$sh" "$RCM" install "$R/rc.local" 2> "$R/err" || rfail "install"
     cp "$R/rc.local" "$R/first"
+    sed '/<<< wireless-carplay-autostart/d' "$R/first" > "$R/broken"
+    cp "$R/broken" "$R/rc.local"
+    for action in preflight install rollback; do
+        if "$sh" "$RCM" "$action" "$R/rc.local" 2> "$R/expected-error"; then
+            rfail "$action accepted an unterminated block"
+        fi
+        cmp -s "$R/rc.local" "$R/broken" || rfail "$action damaged user commands"
+    done
+    sed 's/wireless-carplay-autostart/mhi2q-wireless-carplay-autostart/g' "$R/first" > "$R/rc.local"
+    "$sh" "$RCM" install "$R/rc.local" 2>> "$R/err" || rfail "migrate legacy block"
+    cmp -s "$R/rc.local" "$R/first" || rfail "legacy block survived migration"
     "$sh" "$RCM" install "$R/rc.local" 2>> "$R/err" || rfail "re-install"
     [ ! -s "$R/err" ] || rfail "stderr (fallback append?)"
     cmp -s "$R/rc.local" "$R/first" || rfail "re-install changed rc.local"
@@ -127,6 +138,7 @@ for sh in $shells; do
     run "$sh" ok install
     grep -q 'Wireless CarPlay installed' "$S/out.log" || fail "$sh ok" "no wireless install"
     grep -q 'DONE (install). Reboot' "$S/out.log" || fail "$sh ok" "install not done"
+    is "$M/app/root/hooks/airplay210.profile" detected || fail "$sh ok" "missing AirPlay profile"
     is "$M/app/root/hooks/libcarplay_hook.so" libcarplay_hook.so || fail "$sh ok" "wired install missing"
     [ "$(cat "$M/app/eso/bin/apps/btstack")" = "$(printf 'stock-bt\n+graft')" ] || fail "$sh ok" "btstack not grafted"
     is "$M/app/eso/bin/apps/btstack.carplay-stock" stock-bt || fail "$sh ok" "btstack backup"

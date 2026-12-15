@@ -23,7 +23,10 @@ import com.luka.carplay.framework.Log;
 import de.audi.app.earlyfunc.core.parking.IParkingSystem;
 import de.audi.app.earlyfunc.core.parking.ParkingPopupIdentifier;
 import de.audi.app.earlyfunc.core.parking.pla.AbstractParkingSystemPLAComponent;
+import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.HMIService;
+import de.audi.atip.hmi.event.EventDispatcher;
+import de.audi.atip.hmi.event.RunnableEvent;
 import de.audi.atip.hmi.view.IScreenManager;
 import de.audi.atip.hmi.view.Screen;
 import de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget;
@@ -192,15 +195,40 @@ public final class PdcSmallStageGuard {
         }
     }
 
-    public static synchronized void carPlayDisconnected() {
-        // The lifecycle worker may have waited behind a new activation. Check
-        // again under the same monitor that protects the new OPS interval.
-        if (!CarPlayApp.isActive()) reset();
+    public static void carPlayDisconnected() {
+        EventDispatcher dispatcher;
+        synchronized (PdcSmallStageGuard.class) {
+            // The lifecycle worker may have waited behind a new activation. Check
+            // again under the same monitor that protects the new OPS interval.
+            if (CarPlayApp.isActive()) return;
+            dispatcher = hmiDispatcherLocked();
+            if (dispatcher == null || dispatcher.isDispatchThread()) {
+                reset();
+                return;
+            }
+        }
+        try {
+            dispatcher.postEvent(
+                    new RunnableEvent(
+                            new Runnable() {
+                                public void run() {
+                                    synchronized (PdcSmallStageGuard.class) {
+                                        if (!CarPlayApp.isActive()) reset();
+                                    }
+                                }
+                            }));
+        } catch (Throwable t) {
+            Log.w(TAG, "OPS guard: disconnect dispatch failed: " + t);
+            synchronized (PdcSmallStageGuard.class) {
+                if (!CarPlayApp.isActive()) reset();
+            }
+        }
     }
 
     public static synchronized void showRequested(int popupId, HMIService hmiService) {
         if (popupId != PURE_OPS_POPUP_ID || !pureOpsContent) return;
         if (shouldKeepCarPlayScreen()) {
+            applyOpsBackground(true);
             return;
         }
         // The validation above can discover an independently activated PLA.
@@ -432,10 +460,37 @@ public final class PdcSmallStageGuard {
                                     return;
                                 }
 
+                                EventDispatcher dispatcher = null;
                                 synchronized (PdcSmallStageGuard.class) {
-                                    if (generation == showGeneration && state == SHOW_REQUESTED) {
-                                        Log.w(TAG, "OPS guard: show request timed out");
+                                    if (generation != showGeneration || state != SHOW_REQUESTED) {
+                                        return;
+                                    }
+                                    Log.w(TAG, "OPS guard: show request timed out");
+                                    dispatcher = hmiDispatcherLocked();
+                                    if (dispatcher == null || dispatcher.isDispatchThread()) {
                                         reset();
+                                        return;
+                                    }
+                                }
+                                try {
+                                    dispatcher.postEvent(
+                                            new RunnableEvent(
+                                                    new Runnable() {
+                                                        public void run() {
+                                                            synchronized (PdcSmallStageGuard.class) {
+                                                                if (generation == showGeneration
+                                                                        && state == SHOW_REQUESTED) {
+                                                                    reset();
+                                                                }
+                                                            }
+                                                        }
+                                                    }));
+                                } catch (Throwable t) {
+                                    Log.w(TAG, "OPS guard: timeout dispatch failed: " + t);
+                                    synchronized (PdcSmallStageGuard.class) {
+                                        if (generation == showGeneration && state == SHOW_REQUESTED) {
+                                            reset();
+                                        }
                                     }
                                 }
                             }
@@ -443,6 +498,19 @@ public final class PdcSmallStageGuard {
                         "pdc-small-stage-timeout");
         timeout.setDaemon(true);
         timeout.start();
+    }
+
+    private static EventDispatcher hmiDispatcherLocked() {
+        try {
+            HMIService hmi = protectedHmi;
+            if (hmi == null) {
+                IFrameworkAccess fw = CarPlayApp.framework();
+                if (fw != null) hmi = fw.getHMIService();
+            }
+            return hmi != null ? hmi.getEventDispatcher() : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static void protectCurrentCarPlayScreen(HMIService hmiService) {

@@ -522,7 +522,11 @@ impl BssGate {
     fn poll(&mut self, bss_ready: Option<&std::sync::atomic::AtomicBool>, standby: bool) -> BssEdge {
         let ready = !Self::is_waiting(bss_ready, standby);
         if !ready {
-            self.standby_wait = standby;
+            if standby {
+                self.standby_wait = true;
+            } else if self.was_ready {
+                self.standby_wait = false;
+            }
             if self.was_ready {
                 self.was_ready = false;
                 self.logged_wait = true;
@@ -647,6 +651,21 @@ struct StartAction {
     synthetic_connect: Option<(u32, String)>,
 }
 
+/// iAP2 AppLinks accessory->device control messages (Start/Stop/RequestIcons).
+/// Must only be sent over the Wi-Fi CarPlay iAPChannel tunnel, never over BT
+/// RFCOMM: iOS accessoryd's ACCAppLinksManager breaks on the first subscriber
+/// matching certSerial, so subscribing on RFCOMM shadows the Wi-Fi tunnel
+/// subscriber and suppresses 0xAD01 updates on the active CarPlay link.
+fn is_applinks_control_msg(frame: &[u8]) -> bool {
+    if frame.len() < 6 || frame[0] != 0x40 || frame[1] != 0x40 {
+        return false;
+    }
+    matches!(
+        u16::from_be_bytes([frame[4], frame[5]]),
+        0xad00 | 0xad02 | 0xad03
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn complete_receiver_starts<A: control::AuthProvider>(
     link: &mut BridgeLink,
@@ -661,6 +680,9 @@ fn complete_receiver_starts<A: control::AuthProvider>(
 ) -> io::Result<StartAction> {
     while let Some((generation,frame))=receiver.try_outgoing() {
         if tunnel.send_control(generation, frame.clone(), now_ms) {
+            continue;
+        }
+        if is_applinks_control_msg(&frame) {
             continue;
         }
         if link.generation()==Some(generation) && link.is_normal() { link.send_control(frame,now_ms)?; }
@@ -781,43 +803,77 @@ fn complete_receiver_starts<A: control::AuthProvider>(
     Ok(action)
 }
 
+const NEW_PROBE_DEFER_MS: u64 = 20_000;
+
+/// Short-lived buffer for an MMI-initiated new-peer BT probe that arrived while
+/// the bridge/receiver was transiently occupied (e.g. previous session tearing down).
+#[derive(Default)]
+struct PendingNewProbe {
+    slot: Option<([u8; 6], u64)>,
+}
+
+impl PendingNewProbe {
+    fn defer(&mut self, peer: [u8; 6], now_ms: u64) {
+        self.slot = Some((peer, now_ms.saturating_add(NEW_PROBE_DEFER_MS)));
+    }
+
+    fn clear(&mut self) {
+        self.slot = None;
+    }
+
+    fn forget_peer(&mut self, key: &str) {
+        if let Some(addr) = bt_reconnect::sdk_address(key) {
+            if self.slot.is_some_and(|(peer, _)| peer == addr) {
+                self.slot = None;
+            }
+        }
+    }
+
+    fn take_ready(&mut self, now_ms: u64, occupied: bool) -> Option<[u8; 6]> {
+        if let Some((_, deadline)) = self.slot {
+            if now_ms > deadline {
+                self.slot = None;
+                return None;
+            }
+        }
+        if occupied {
+            return None;
+        }
+        self.slot.take().map(|(peer, _)| peer)
+    }
+}
+
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 const HMI_WAIT_FALLBACK_MS: u64 = 35_000;
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
-const UPLINK_WAIT_FALLBACK_MS: u64 = 75_000;
-
-/// After the HMI-ready marker, a Bluetooth wake for a known CarPlay phone must be
-/// this old before the early cold-boot connect: the phone has then settled on
-/// stock Bluetooth and the daemon dials over its existing ACL.
-#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 const HMI_BT_SETTLE_MS: u64 = 3_000;
+#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
+const HMI_SETTINGS_SETTLE_MS: u64 = 2_000;
+#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
+const UPLINK_WAIT_NO_MODEM_FALLBACK_MS: u64 = 45_000;
+#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
+const UPLINK_WAIT_FALLBACK_MS: u64 = 75_000;
+#[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
+const UPLINK_ECM1_POLL_INTERVAL_MS: u64 = 500;
 
-/// Cold-boot gate for QNX HMI readiness. Opens early when BOTH the HMI's CarPlay
-/// DSI controller is up (`/tmp/carplay_hmi_ready`, written by the jar's
-/// `CarplayDSILifecycleController.init()` once its DSICarplay listener is
-/// registered) AND a known CarPlay phone has connected on stock Bluetooth
-/// (`/tmp/carplay_bt_wake` from the jar's CarPlayBtProfileGuard, first seen by
-/// this gate at least `HMI_BT_SETTLE_MS` ago). The first car test opened on the
-/// marker alone at 13 s: the daemon created the ACL while stock Bluetooth was
-/// starting its own reconnect, and the stock Bluetooth app crashed. Otherwise as
-/// before: `/tmp/startupFinishedFlag` (not `/tmp/carplay_settings`, which is
-/// written at t~11s whenever LastMode is TerminalMode, ~26s before HMI finishes
-/// booting and DSICarplay::startService is ready; some units write the flag only
-/// ~60 s after boot), a 35s fallback from stream start (~t=46s), or an explicit
-/// manual HMI tap.
+/// Cold-boot gate for QNX HMI readiness. Opens on whichever comes first:
+/// 1. `/tmp/startupFinishedFlag` (stock HMI startup complete),
+/// 2. Java `CarPlaySettingsServer` (`:19811`, started inside `TerminalModeBapCombi.init()`
+///    after `DSISmartphoneIntegration` registers) connected + `HMI_SETTINGS_SETTLE_MS` (2s)
+///    so `DSIBluetooth` & `LastmodeAppReached` settle cleanly (~16-18s faster than waiting
+///    for unrelated Nav/Speech/Gracenote subsystems to write `startupFinishedFlag`),
+/// 3. `HMI_WAIT_FALLBACK_MS` (35s) fail-open safety net, or
+/// 4. Immediate bypass on an explicit manual HMI tap / new-peer BT probe.
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 struct HmiStartupGate {
     hmi_ready_path: std::path::PathBuf,
     bt_wake_path: std::path::PathBuf,
     flag_path: std::path::PathBuf,
     started_ms: u64,
-    /// When this gate first saw the Bluetooth wake file (its own clock, not the
-    /// file's timestamp: a file left by an earlier bridge session of this boot
-    /// still means the phone came up on Bluetooth).
     bt_wake_seen_ms: Option<u64>,
+    settings_seen_at: Option<u64>,
     ready: bool,
     logged_wait: bool,
-    logged_hmi_ready: bool,
 }
 
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
@@ -834,9 +890,9 @@ impl HmiStartupGate {
             flag_path,
             started_ms,
             bt_wake_seen_ms: None,
+            settings_seen_at: None,
             ready: false,
             logged_wait: false,
-            logged_hmi_ready: false,
         }
     }
 
@@ -847,7 +903,17 @@ impl HmiStartupGate {
         }
     }
 
+    #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
     fn is_waiting(&mut self, now_ms: u64) -> bool {
+        self.is_waiting_with(now_ms, settings_client::is_hmi_connected())
+    }
+
+    #[cfg(test)]
+    fn is_waiting(&mut self, now_ms: u64) -> bool {
+        self.is_waiting_with(now_ms, false)
+    }
+
+    fn is_waiting_with(&mut self, now_ms: u64, settings_connected: bool) -> bool {
         if self.ready {
             return false;
         }
@@ -873,6 +939,17 @@ impl HmiStartupGate {
             eprintln!("[wireless-bt] HMI startupFinishedFlag seen; cold-boot connect enabled");
             return false;
         }
+        if settings_connected {
+            let seen_at = *self.settings_seen_at.get_or_insert(now_ms);
+            if now_ms >= seen_at.saturating_add(HMI_SETTINGS_SETTLE_MS) {
+                self.ready = true;
+                eprintln!(
+                    "[wireless-bt] Java HMI settings connected (+{}s settle); cold-boot connect enabled",
+                    HMI_SETTINGS_SETTLE_MS / 1000
+                );
+                return false;
+            }
+        }
         if now_ms >= self.started_ms.saturating_add(HMI_WAIT_FALLBACK_MS) {
             self.ready = true;
             verbose_log!("[wireless-bt] HMI wait fallback elapsed (35s); proceeding with reconnect");
@@ -880,22 +957,19 @@ impl HmiStartupGate {
         }
         if !self.logged_wait {
             self.logged_wait = true;
-            verbose_log!(
-                "[wireless-bt] deferring cold-boot connect until HMI CarPlay controller and phone on Bluetooth, or startupFinishedFlag"
-            );
-        }
-        if hmi_ready && !self.logged_hmi_ready {
-            self.logged_hmi_ready = true;
-            verbose_log!("[wireless-bt] HMI ready; waiting for the phone's stock Bluetooth connect");
+            eprintln!("[wireless-bt] deferring cold-boot connect until HMI/TerminalMode ready");
         }
         true
     }
 }
 
 /// Optional cold-boot gate when "Car Wi-Fi Internet" (`wifi_internet=1`) is enabled.
-/// Defers automatic CarPlay connect until eSIM/WAN brings up DHCP Option 3
-/// (`!/tmp/dhcp.opts` + `ppp*_connected`/`uselocalnet`) AND `wifi_ie` applies `0x8032`,
-/// or fails open after `fallback_ms` on `0x8022` (e.g. car without SIM/LTE).
+/// Defers automatic CarPlay connect until eSIM/SIM brings up DHCP Option 3
+/// (`!/tmp/dhcp.opts` + `ppp*_connected`/`uselocalnet`) AND `wifi_ie` applies `0x8032`
+/// (after any pre-uplink `sta_deauth`), or fails open on `0x8022` after:
+/// - `UPLINK_WAIT_NO_MODEM_FALLBACK_MS` (45s) when `/tmp/dhcp.opts` is still present and
+///   `ecm1` is down (no SIM / underground garage / WLAN data disabled), or
+/// - `fallback_ms` (75s) when WLAN router is enabled (`!dhcp.opts`) or `ecm1` is `IFF_UP`.
 #[cfg(any(test, all(target_os = "nto", not(feature = "native-api-lab"))))]
 struct UplinkStartupGate {
     dhcp_opts_path: std::path::PathBuf,
@@ -904,6 +978,8 @@ struct UplinkStartupGate {
     uselocalnet_path: std::path::PathBuf,
     started_ms: u64,
     fallback_ms: u64,
+    cached_ecm1_up: bool,
+    next_ecm1_poll_ms: u64,
     ready: bool,
     logged_wait: bool,
 }
@@ -925,6 +1001,8 @@ impl UplinkStartupGate {
             uselocalnet_path,
             started_ms,
             fallback_ms,
+            cached_ecm1_up: false,
+            next_ecm1_poll_ms: 0,
             ready: false,
             logged_wait: false,
         }
@@ -937,16 +1015,44 @@ impl UplinkStartupGate {
         }
     }
 
+    fn poll_ecm1_up(&mut self, now_ms: u64, query: impl FnOnce() -> bool) -> bool {
+        if now_ms >= self.next_ecm1_poll_ms {
+            self.cached_ecm1_up = query();
+            self.next_ecm1_poll_ms = now_ms.saturating_add(UPLINK_ECM1_POLL_INTERVAL_MS);
+        }
+        self.cached_ecm1_up
+    }
+
     #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
     fn is_waiting(&mut self, now_ms: u64) -> bool {
-        self.is_waiting_with(
+        if self.ready {
+            return false;
+        }
+        let want_internet = wifi_ie::current_wifi_internet_setting();
+        if !want_internet {
+            return self.is_waiting_detailed(now_ms, false, false, false);
+        }
+        let ecm1_up = self.poll_ecm1_up(now_ms, wifi_ie::is_ecm1_up);
+        self.is_waiting_detailed(
             now_ms,
-            wifi_ie::current_wifi_internet_setting(),
+            want_internet,
             wifi_ie::is_internet_ie_applied(),
+            ecm1_up,
         )
     }
 
+    #[cfg(test)]
     fn is_waiting_with(&mut self, now_ms: u64, want_internet: bool, ie_applied: bool) -> bool {
+        self.is_waiting_detailed(now_ms, want_internet, ie_applied, false)
+    }
+
+    fn is_waiting_detailed(
+        &mut self,
+        now_ms: u64,
+        want_internet: bool,
+        ie_applied: bool,
+        ecm1_up: bool,
+    ) -> bool {
         if self.ready {
             return false;
         }
@@ -956,29 +1062,37 @@ impl UplinkStartupGate {
             }
             return false;
         }
-        let uplink_ready = wifi_ie::is_uplink_ready_with_paths(
+        let uplink_ready = wifi_ie::is_uplink_ready_for_dual_ecm(
             &self.dhcp_opts_path,
             &self.ppp1_path,
             &self.ppp2_path,
             &self.uselocalnet_path,
+            ecm1_up,
         );
         if uplink_ready && ie_applied {
             self.ready = true;
             verbose_log!("[wireless-bt] car uplink + 0x8032 ready; cold-boot connect enabled");
             return false;
         }
-        if now_ms >= self.started_ms.saturating_add(self.fallback_ms) {
+        let modem_active = !self.dhcp_opts_path.exists() || ecm1_up;
+        let effective_fallback = if modem_active {
+            self.fallback_ms
+        } else {
+            self.fallback_ms.min(UPLINK_WAIT_NO_MODEM_FALLBACK_MS)
+        };
+        if now_ms >= self.started_ms.saturating_add(effective_fallback) {
             self.ready = true;
             eprintln!(
-                "[wireless-bt] car uplink wait timed out ({}s); proceeding on 0x8022",
-                self.fallback_ms / 1000
+                "[wireless-bt] car uplink wait timed out ({}s, {}); proceeding on 0x8022",
+                effective_fallback / 1000,
+                if modem_active { "modem active" } else { "no WAN router" }
             );
             return false;
         }
         if !self.logged_wait {
             self.logged_wait = true;
-            verbose_log!(
-                "[wireless-bt] deferring cold-boot connect until car uplink (eSIM/DHCP router) is ready"
+            eprintln!(
+                "[wireless-bt] deferring cold-boot connect until car uplink (eSIM/SIM DHCP router) is ready"
             );
         }
         true
@@ -1559,6 +1673,91 @@ pub fn serve_stream_with_tunnel_server<S: Read + Write, A: control::AuthProvider
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn handle_rfcomm_generation_change<S: Read + Write, A: control::AuthProvider>(
+    stream: &mut S,
+    now_ms: u64,
+    old_generation: Option<u32>,
+    aa_yield: &mut AaYield,
+    peer: Option<receiver_control::PeerIdentity>,
+    link: &mut BridgeLink,
+    config: &control::Config,
+    auth_factory: &mut impl FnMut() -> A,
+    machine: &mut Option<control::ControlMachine<A>>,
+    csm_reader: &mut control::CsmReader,
+    current_peer: &mut Option<receiver_control::PeerIdentity>,
+    pending_starts: &mut VecDeque<(u32, Vec<u8>)>,
+    recovery: &mut recovery::Recovery,
+    lost_link: &mut recovery::LostLinkRecovery,
+    bt_runtime: &mut recovery::BtRuntimeState,
+    bt_reconnect: &mut bt_reconnect::BtReconnect,
+    policy_path: &std::path::Path,
+    receiver: &receiver_control::ReceiverWorker,
+    tunnel: &iap_tunnel::TunnelServer<A>,
+    cached_rfcomm_id: &mut CachedRfcommId,
+    pending_connects: &mut PendingConnectSlots,
+    rfcomm_disconnect_sent: &mut Option<(u32, u64)>,
+    #[cfg(any(test, target_os = "nto"))] connector: &mut carplay_control::ConnectorSlot<
+        impl carplay_control::ConnectorOps,
+    >,
+) -> io::Result<(bool, bool)> {
+    let old_rfcomm_owned = old_generation.is_some()
+        && (recovery.is_session_active() || !pending_starts.is_empty());
+    let yielded_to_aa = aa_yield.link_gone(old_generation, old_rfcomm_owned, now_ms);
+    let preserve_synthetic_receiver = lost_link.owns_receiver() && !old_rfcomm_owned;
+    let preserve_synthetic_probe =
+        (lost_link.is_busy() || lost_link.has_manual_priority()) && !old_rfcomm_owned;
+    cached_rfcomm_id.clear();
+    pending_connects.clear_rfcomm();
+    *rfcomm_disconnect_sent = None;
+    recovery.reset(link.generation());
+    let mut triggered_bt_reconnect = false;
+    if link.generation().is_some() {
+        if !preserve_synthetic_receiver && !preserve_synthetic_probe {
+            lost_link.cancel_probe();
+        }
+        bt_reconnect.connected();
+    } else {
+        let lost_peer = current_peer
+            .as_ref()
+            .and_then(|p: &receiver_control::PeerIdentity| bt_reconnect::sdk_address(&p.key));
+        if !yielded_to_aa && !preserve_synthetic_receiver
+            && !tunnel.is_authenticated()
+            && !receiver.is_media_active()
+            && let Some(cancel) = bt_reconnect.trigger(now_ms, lost_peer, policy_path)
+        {
+            stream.write_all(&cancel.encode()?)?;
+            triggered_bt_reconnect = true;
+        }
+    }
+    *current_peer = peer;
+    bt_runtime.set_rfcomm_active(current_peer.as_ref().map(|p| p.key.as_str()));
+    pending_starts.clear();
+    if !preserve_synthetic_receiver && !preserve_synthetic_probe {
+        receiver.reset()?;
+        receiver.set_peer(current_peer.clone())?;
+        lost_link.cancel_probe();
+        #[cfg(any(test, target_os = "nto"))]
+        connector.reset();
+    } else {
+        receiver.clear_rfcomm_identification()?;
+        if !preserve_synthetic_receiver {
+            #[cfg(any(test, target_os = "nto"))]
+            if let Some(old_gen) = old_generation {
+                connector.reset_if_generation(old_gen);
+            }
+        }
+    }
+    *machine = link
+        .generation()
+        .map(|_| control::ControlMachine::new(config.clone(), auth_factory()));
+    *csm_reader = control::CsmReader::default();
+    Ok((preserve_synthetic_receiver, triggered_bt_reconnect))
+}
+
+/// Drive the `btstack` graft bridge loop, handling Wi-Fi CarPlay tunnel state,
+/// BSS readiness, and recovery.
+#[allow(clippy::too_many_arguments)]
 pub fn serve_stream_with_tunnel_and_bss<S: Read + Write, A: control::AuthProvider>(
     stream: &mut S,
     time_ms: impl Fn() -> u64,
@@ -1741,6 +1940,7 @@ fn serve_stream_files<
     } = files;
     let mut bt_wake = uap_watch::BtWakeWatcher::new("/tmp/carplay_bt_wake".into());
     let mut bt_probe = uap_watch::BtWakeWatcher::new("/tmp/carplay_bt_probe".into());
+    let mut pending_new_probe = PendingNewProbe::default();
     let mut bt_reconnect = bt_reconnect::BtReconnect::default();
     #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
     let mut hmi_gate = HmiStartupGate::new(
@@ -1837,67 +2037,33 @@ fn serve_stream_files<
                     }
                     link.handle(frame, time_ms());
                     if link.generation() != old_generation {
-                        let old_rfcomm_owned = old_generation.is_some()
-                            && (recovery.is_session_active() || !pending_starts.is_empty());
-                        let preserve_synthetic_receiver =
-                            lost_link.owns_receiver() && !old_rfcomm_owned;
-                        let preserve_synthetic_probe =
-                            (lost_link.is_busy() || lost_link.has_manual_priority())
-                                && !old_rfcomm_owned;
-                        let yielded_to_aa =
-                            aa_yield.link_gone(old_generation, old_rfcomm_owned, time_ms());
-                        cached_rfcomm_id.clear();
-                        pending_connects.clear_rfcomm();
-                        rfcomm_disconnect_sent = None;
-                        recovery.reset(link.generation());
-                        if link.generation().is_some() {
-                            rfcomm_up_since = time_ms();
-                            if !preserve_synthetic_receiver && !preserve_synthetic_probe {
-                                lost_link.cancel_probe();
-                            }
-                            bt_reconnect.connected();
-                        } else {
-                            let lost_peer = current_peer.as_ref().and_then(
-                                |p: &receiver_control::PeerIdentity| bt_reconnect::sdk_address(&p.key),
-                            );
-                            if yielded_to_aa {
-                                // Deliberate: re-dialing the iPhone would take the slot back.
-                                eprintln!(
-                                    "[aa-bt] yielded RFCOMM gen={} closed; holding CarPlay auto-reconnect for {}s",
-                                    old_generation.unwrap_or(0),
-                                    AA_YIELD_HOLDOFF_MS / 1000
-                                );
-                            } else if !preserve_synthetic_receiver
-                                && !tunnel.is_authenticated()
-                                && !receiver.is_media_active()
-                                && let Some(cancel) =
-                                    bt_reconnect.trigger(time_ms(), lost_peer, &policy_path)
-                            {
-                                stream.write_all(&cancel.encode()?)?;
-                            }
-                        }
-                        current_peer = peer;
-                        bt_runtime.set_rfcomm_active(current_peer.as_ref().map(|p| p.key.as_str()));
-                        pending_starts.clear();
-                        if !preserve_synthetic_receiver && !preserve_synthetic_probe {
-                            receiver.reset()?;
-                            receiver.set_peer(current_peer.clone())?;
-                            lost_link.cancel_probe();
+                        if link.generation().is_some() { rfcomm_up_since = time_ms(); }
+                        handle_rfcomm_generation_change(
+                            stream,
+                            time_ms(),
+                            old_generation,
+                            &mut aa_yield,
+                            peer,
+                            &mut link,
+                            config,
+                            &mut auth_factory,
+                            &mut machine,
+                            &mut csm_reader,
+                            &mut current_peer,
+                            &mut pending_starts,
+                            &mut recovery,
+                            &mut lost_link,
+                            &mut bt_runtime,
+                            &mut bt_reconnect,
+                            &policy_path,
+                            receiver,
+                            tunnel,
+                            &mut cached_rfcomm_id,
+                            &mut pending_connects,
+                            &mut rfcomm_disconnect_sent,
                             #[cfg(any(test, target_os = "nto"))]
-                            connector.reset();
-                        } else {
-                            receiver.clear_rfcomm_identification()?;
-                            if !preserve_synthetic_receiver {
-                                #[cfg(any(test, target_os = "nto"))]
-                                if let Some(old_gen) = old_generation {
-                                    connector.reset_if_generation(old_gen);
-                                }
-                            }
-                        }
-                        machine = link
-                            .generation()
-                            .map(|_| control::ControlMachine::new(config.clone(), auth_factory()));
-                        csm_reader = control::CsmReader::default();
+                            &mut connector,
+                        )?;
                     }
                     let waiting_for_bss_now = BssGate::is_waiting(bss_ready, receiver.is_standby());
                     #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
@@ -1963,6 +2129,7 @@ fn serve_stream_files<
             recovery::remove_peer_name(&policy_path, &key);
             lost_link.forget_peer(&key);
             aa_bt.forget_peer(&key, &mut aa_probe);
+            pending_new_probe.forget_peer(&key);
             if let Some(cancel) = bt_reconnect.forget_peer(&key, now_ms) {
                 stream.write_all(&cancel.encode()?)?;
             }
@@ -1997,9 +2164,9 @@ fn serve_stream_files<
             );
         }
         #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
-        let waiting_for_hmi = hmi_gate.is_waiting(now_ms) || uplink_gate.is_waiting(now_ms);
+        let mut waiting_for_hmi = hmi_gate.is_waiting(now_ms) || uplink_gate.is_waiting(now_ms);
         #[cfg(not(all(target_os = "nto", not(feature = "native-api-lab"))))]
-        let waiting_for_hmi = false;
+        let mut waiting_for_hmi = false;
         step_control(
             &mut link,
             tunnel,
@@ -2681,6 +2848,7 @@ fn serve_stream_files<
                 }
                 continue;
             }
+            waiting_for_hmi = false;
             if receiver.is_wired_active()
                 || lost_link.owns_receiver()
                 || receiver.is_media_active()
@@ -2878,10 +3046,45 @@ fn serve_stream_files<
                     stream.write_all(&cancel.encode()?)?;
                 }
             }
-            if let Some(peer) = new_probe.filter(|_| !occupied).and_then(|w| w.peer)
-                && let Some(cancel) = bt_reconnect.trigger_new_peer_probe(now_ms, peer, &policy_path)
-            {
-                stream.write_all(&cancel.encode()?)?;
+            if let Some(peer) = new_probe.and_then(|w| w.peer) {
+                let peer_id = receiver_control::PeerIdentity::from_sdk_address(peer);
+                eprintln!(
+                    "[wireless-bt] new-peer BT probe received for {} (occupied={occupied})",
+                    peer_id.key
+                );
+                #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
+                {
+                    hmi_gate.mark_ready("new-peer bt probe");
+                    uplink_gate.mark_ready("new-peer bt probe");
+                }
+                waiting_for_hmi = false;
+                if !occupied {
+                    pending_new_probe.clear();
+                    if let Some(cancel) =
+                        bt_reconnect.trigger_new_peer_probe(now_ms, peer, &policy_path)
+                    {
+                        stream.write_all(&cancel.encode()?)?;
+                    }
+                } else {
+                    pending_new_probe.defer(peer, now_ms);
+                }
+            } else if let Some(peer) = pending_new_probe.take_ready(now_ms, occupied) {
+                let peer_id = receiver_control::PeerIdentity::from_sdk_address(peer);
+                eprintln!(
+                    "[wireless-bt] dispatching deferred new-peer BT probe for {}",
+                    peer_id.key
+                );
+                #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
+                {
+                    hmi_gate.mark_ready("new-peer bt probe");
+                    uplink_gate.mark_ready("new-peer bt probe");
+                }
+                waiting_for_hmi = false;
+                if let Some(cancel) =
+                    bt_reconnect.trigger_new_peer_probe(now_ms, peer, &policy_path)
+                {
+                    stream.write_all(&cancel.encode()?)?;
+                }
             }
         }
         if !waiting_for_hmi
@@ -2937,11 +3140,81 @@ fn serve_stream_files<
             }
         }
         if link.dead() {
-            bt_runtime.set_rfcomm_active(None);
-            return Err(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "iAP2 link dead",
-            ));
+            let dead_gen = link.generation();
+            let dead_peer = current_peer.clone();
+            let was_awaiting_media = recovery.is_session_active()
+                && !tunnel.is_authenticated()
+                && !receiver.is_streaming();
+            if let Some(gen_id) = dead_gen {
+                eprintln!(
+                    "[bridge] iAP2 link dead on gen={gen_id} peer={}; closing RFCOMM generation without dropping bridge",
+                    dead_peer
+                        .as_ref()
+                        .map(|p| p.key.as_str())
+                        .unwrap_or("unknown")
+                );
+                if !matches!(rfcomm_disconnect_sent, Some((sent_gen, _)) if sent_gen == gen_id) {
+                    let frame = BridgeFrame {
+                        kind: TYPE_DISCONNECTED,
+                        generation: gen_id,
+                        data: Vec::new(),
+                    };
+                    stream.write_all(&frame.encode()?)?;
+                }
+                link.handle(
+                    BridgeFrame {
+                        kind: TYPE_DISCONNECTED,
+                        generation: gen_id,
+                        data: Vec::new(),
+                    },
+                    now_ms,
+                );
+            }
+            let (preserve_synthetic_receiver, triggered_bt_reconnect) =
+                handle_rfcomm_generation_change(
+                    stream,
+                    now_ms,
+                    dead_gen,
+                    &mut aa_yield,
+                    None,
+                    &mut link,
+                    config,
+                    &mut auth_factory,
+                    &mut machine,
+                    &mut csm_reader,
+                    &mut current_peer,
+                    &mut pending_starts,
+                    &mut recovery,
+                    &mut lost_link,
+                    &mut bt_runtime,
+                    &mut bt_reconnect,
+                    &policy_path,
+                    receiver,
+                    tunnel,
+                    &mut cached_rfcomm_id,
+                    &mut pending_connects,
+                    &mut rfcomm_disconnect_sent,
+                    #[cfg(any(test, target_os = "nto"))]
+                    &mut connector,
+                )?;
+            if was_awaiting_media && !preserve_synthetic_receiver {
+                if !triggered_bt_reconnect {
+                    let lost_addr = dead_peer
+                        .as_ref()
+                        .and_then(|p| bt_reconnect::sdk_address(&p.key));
+                    if let Some(cancel) = bt_reconnect.trigger(now_ms, lost_addr, &policy_path) {
+                        stream.write_all(&cancel.encode()?)?;
+                    }
+                }
+                if let Some(peer) = dead_peer.as_ref()
+                    && bt_runtime.add_fallback(&peer.key)
+                {
+                    eprintln!(
+                        "[wireless-bt] iAP2 link dead during AwaitingMedia; unblocked BT fallback for {}",
+                        peer.key
+                    );
+                }
+            }
         }
     }
 }
@@ -3222,6 +3495,9 @@ mod tests {
             pairing_id: None,
             source_version: "test".into(),
             vehicle_engine: iap2_csm::messages::identification::EngineType::Gas,
+            language: "en".into(),
+            supported_languages: vec!["en".into()],
+            vehicle_display_name: "Audi".into(),
         };
         let mut link = BridgeLink::default();
         link.handle(
@@ -4156,6 +4432,16 @@ mod tests {
         let mut cold = BssGate::new(None, true);
         assert!(cold.poll(None, true) == BssEdge::StillWaiting);
         assert!(cold.poll(None, false) == BssEdge::BecameReady);
+        // Standby wake while wifi_ie holds bss_ready=false to restore Custom IE/WMM/TX power
+        // must keep woke_from_standby() true until bss_ready returns true.
+        flag.store(true, std::sync::atomic::Ordering::Release);
+        assert!(gate.poll(Some(&flag), false) == BssEdge::Ready);
+        assert!(gate.poll(Some(&flag), true) == BssEdge::Stopped);
+        flag.store(false, std::sync::atomic::Ordering::Release);
+        assert!(gate.poll(Some(&flag), false) == BssEdge::StillWaiting);
+        flag.store(true, std::sync::atomic::Ordering::Release);
+        assert!(gate.poll(Some(&flag), false) == BssEdge::BecameReady);
+        assert!(gate.woke_from_standby());
     }
 
     #[test]
@@ -4980,6 +5266,14 @@ mod tests {
         assert!(fallback_gate.is_waiting(44_999));
         assert!(!fallback_gate.is_waiting(45_000));
 
+        // Java SettingsSrv (:19811) connected opens the gate after HMI_SETTINGS_SETTLE_MS (2s).
+        let mut settings_gate = gate_at(10_000);
+        assert!(settings_gate.is_waiting_with(27_000, false));
+        assert!(settings_gate.is_waiting_with(28_000, true));
+        assert!(settings_gate.is_waiting_with(28_000 + HMI_SETTINGS_SETTLE_MS - 1, true));
+        assert!(!settings_gate.is_waiting_with(28_000 + HMI_SETTINGS_SETTLE_MS, true));
+        assert!(!settings_gate.is_waiting_with(28_000 + HMI_SETTINGS_SETTLE_MS + 1, false));
+
         // Explicit manual HMI tap opens the gate immediately.
         let mut manual_gate = gate_at(10_000);
         assert!(manual_gate.is_waiting(12_000));
@@ -5011,14 +5305,28 @@ mod tests {
         );
         assert!(!gate.is_waiting_with(1_000, false, false));
 
-        // wifi_internet=1 waits until both uplink is up AND 0x8032 IE is applied.
-        assert!(gate.is_waiting_with(1_000, true, false));
+        // EU single-APN SIM (ecm1 DOWN): !dhcp.opts + ppp_connected + 0x8032 opens immediately.
+        assert!(gate.is_waiting_detailed(1_000, true, false, false));
         std::fs::remove_file(&dhcp_opts).unwrap();
         std::fs::write(&ppp1, "").unwrap();
-        assert!(gate.is_waiting_with(2_000, true, false));
-        assert!(!gate.is_waiting_with(2_500, true, true));
+        assert!(gate.is_waiting_detailed(2_000, true, false, false));
+        assert!(!gate.is_waiting_detailed(2_500, true, true, false));
 
-        // No eSIM at all (car without SIM) fails open after UPLINK_WAIT_FALLBACK_MS.
+        // US dual-APN eSIM (ecm1 IFF_UP): ppp_connected alone must keep waiting until ppp2_connected.
+        let mut dual_gate = UplinkStartupGate::new(
+            dhcp_opts.clone(),
+            ppp1.clone(),
+            ppp2.clone(),
+            uselocalnet.clone(),
+            0,
+            UPLINK_WAIT_FALLBACK_MS,
+        );
+        assert!(dual_gate.is_waiting_detailed(43_000, true, true, true));
+        assert!(dual_gate.is_waiting_detailed(UPLINK_WAIT_NO_MODEM_FALLBACK_MS + 5_000, true, true, true));
+        std::fs::write(&ppp2, "").unwrap();
+        assert!(!dual_gate.is_waiting_detailed(51_000, true, true, true));
+
+        // No SIM / offline garage (dhcp.opts still present, ecm1 DOWN): fails open early at 45s.
         std::fs::write(&dhcp_opts, "3\n").unwrap();
         let mut no_sim_gate = UplinkStartupGate::new(
             dhcp_opts.clone(),
@@ -5028,9 +5336,21 @@ mod tests {
             0,
             UPLINK_WAIT_FALLBACK_MS,
         );
-        assert!(no_sim_gate.is_waiting_with(UPLINK_WAIT_FALLBACK_MS - 1, true, false));
-        assert!(!no_sim_gate.is_waiting_with(UPLINK_WAIT_FALLBACK_MS, true, false));
-        assert!(!no_sim_gate.is_waiting_with(UPLINK_WAIT_FALLBACK_MS + 10_000, true, false));
+        assert!(no_sim_gate.is_waiting_detailed(UPLINK_WAIT_NO_MODEM_FALLBACK_MS - 1, true, false, false));
+        assert!(!no_sim_gate.is_waiting_detailed(UPLINK_WAIT_NO_MODEM_FALLBACK_MS, true, false, false));
+
+        // Active modem (!dhcp.opts or ecm1 UP) still gets the full 75s fallback budget.
+        let mut slow_esim_gate = UplinkStartupGate::new(
+            dhcp_opts.clone(),
+            dir.join("missing_ppp1"),
+            dir.join("missing_ppp2"),
+            dir.join("missing_localnet"),
+            0,
+            UPLINK_WAIT_FALLBACK_MS,
+        );
+        assert!(slow_esim_gate.is_waiting_detailed(UPLINK_WAIT_NO_MODEM_FALLBACK_MS, true, false, true));
+        assert!(slow_esim_gate.is_waiting_detailed(UPLINK_WAIT_FALLBACK_MS - 1, true, false, true));
+        assert!(!slow_esim_gate.is_waiting_detailed(UPLINK_WAIT_FALLBACK_MS, true, false, true));
 
         // Manual HMI tap opens the uplink gate immediately.
         let mut manual_gate = UplinkStartupGate::new(
@@ -5041,11 +5361,61 @@ mod tests {
             0,
             UPLINK_WAIT_FALLBACK_MS,
         );
+        // ecm1 IFF_UP query is throttled to UPLINK_ECM1_POLL_INTERVAL_MS (500ms) so the
+        // 20ms main loop does not hammer QNX io-pkt with getifaddrs().
+        let mut ecm1_calls = 0usize;
+        assert!(!manual_gate.poll_ecm1_up(1_000, || {
+            ecm1_calls += 1;
+            false
+        }));
+        assert!(!manual_gate.poll_ecm1_up(1_000 + UPLINK_ECM1_POLL_INTERVAL_MS - 1, || {
+            ecm1_calls += 1;
+            true
+        }));
+        assert_eq!(ecm1_calls, 1);
+        assert!(manual_gate.poll_ecm1_up(1_000 + UPLINK_ECM1_POLL_INTERVAL_MS, || {
+            ecm1_calls += 1;
+            true
+        }));
+        assert_eq!(ecm1_calls, 2);
+
         assert!(manual_gate.is_waiting_with(5_000, true, false));
         manual_gate.mark_ready("manual HMI tap");
         assert!(!manual_gate.is_waiting_with(5_001, true, false));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_new_probe_defers_across_occupied_expires_and_forgets_peer() {
+        let peer_a = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+        let peer_b = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
+        let mut pending = PendingNewProbe::default();
+
+        // While occupied, probe stays buffered and is dispatched once idle inside TTL.
+        pending.defer(peer_a, 1_000);
+        assert_eq!(pending.take_ready(2_000, true), None);
+        assert_eq!(pending.take_ready(2_000, false), Some(peer_a));
+        assert_eq!(pending.take_ready(2_001, false), None);
+
+        // Past NEW_PROBE_DEFER_MS TTL, stale probe is discarded cleanly.
+        pending.defer(peer_a, 10_000);
+        assert_eq!(
+            pending.take_ready(10_000 + NEW_PROBE_DEFER_MS + 1, false),
+            None
+        );
+
+        // Forgetting the buffered peer clears only that peer.
+        pending.defer(peer_a, 50_000);
+        pending.forget_peer("bt:11:12:13:14:15:16");
+        assert_eq!(pending.take_ready(51_000, true), None);
+        pending.forget_peer("bt:01:02:03:04:05:06");
+        assert_eq!(pending.take_ready(51_000, false), None);
+
+        // A newer probe overwrites an older buffered probe.
+        pending.defer(peer_a, 60_000);
+        pending.defer(peer_b, 61_000);
+        assert_eq!(pending.take_ready(62_000, false), Some(peer_b));
     }
 
     #[test]
@@ -6247,5 +6617,230 @@ mod tests {
             "no AA probe pending: the parked link is never yielded"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn iap2_link_dead_resets_generation_without_dropping_bridge() {
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        struct TestAuth;
+        impl control::AuthProvider for TestAuth {
+            fn certificate(&mut self) -> Result<Vec<u8>, String> {
+                Ok(vec![0xAA, 0xBB])
+            }
+            fn sign(&mut self, _challenge: &[u8]) -> Result<Vec<u8>, String> {
+                Ok(vec![0xCC, 0xDD])
+            }
+        }
+
+        struct TestBridge {
+            inbound: Arc<Mutex<VecDeque<u8>>>,
+            outbound: Arc<Mutex<Vec<BridgeFrame>>>,
+            dec: FrameDecoder,
+            stop: Arc<AtomicBool>,
+        }
+        impl Read for TestBridge {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let mut q = self.inbound.lock().unwrap();
+                if q.is_empty() {
+                    if self.stop.load(Ordering::Acquire) {
+                        return Ok(0);
+                    }
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "wait"));
+                }
+                let n = q.len().min(buf.len());
+                for b in buf.iter_mut().take(n) {
+                    *b = q.pop_front().unwrap();
+                }
+                Ok(n)
+            }
+        }
+        impl Write for TestBridge {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let frames = self.dec.feed(buf)?;
+                self.outbound.lock().unwrap().extend(frames);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn csm(id: u16, body: &[u8]) -> Vec<u8> {
+            let len = (6 + body.len()) as u16;
+            let mut out = vec![0x40, 0x40];
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(&id.to_be_bytes());
+            out.extend_from_slice(body);
+            out
+        }
+
+        let now_ms = Arc::new(AtomicU64::new(0));
+        let inbound = Arc::new(Mutex::new(VecDeque::<u8>::new()));
+        let outbound = Arc::new(Mutex::new(Vec::<BridgeFrame>::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let peer_sdk = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let policy_path = std::env::temp_dir().join(format!(
+            "carplay_link_dead_test_{}.conf",
+            std::process::id()
+        ));
+        let _ = std::fs::write(&policy_path, "wireless=1\n");
+
+        let receiver = receiver_control::ReceiverWorker::new(RejectReceiver);
+
+        // Start RFCOMM gen=1 and send iAP2 marker.
+        {
+            let mut inb = inbound.lock().unwrap();
+            inb.extend(
+                BridgeFrame {
+                    kind: TYPE_CONNECTED,
+                    generation: 1,
+                    data: peer_sdk.to_vec(),
+                }
+                .encode()
+                .unwrap(),
+            );
+            inb.extend(
+                BridgeFrame {
+                    kind: TYPE_DATA,
+                    generation: 1,
+                    data: IAP2_MARKER.to_vec(),
+                }
+                .encode()
+                .unwrap(),
+            );
+        }
+
+        let now_bg = Arc::clone(&now_ms);
+        let inb_bg = Arc::clone(&inbound);
+        let out_bg = Arc::clone(&outbound);
+        let stop_bg = Arc::clone(&stop);
+
+        let driver = std::thread::spawn(move || {
+            let mut phone_link = LinkEngine::new(LinkConfig::default());
+            phone_link.start(true, 0);
+            let mut sent_auth_req = false;
+            let mut triggered_dead = false;
+            let mut saw_disconnect_gen1 = false;
+            let mut read_idx = 0usize;
+
+            let wall_start = Instant::now();
+            while wall_start.elapsed() < Duration::from_secs(4) {
+                let t = now_bg.load(Ordering::Acquire);
+                let mut new_data = Vec::new();
+                let mut saw_gen2_data = false;
+                {
+                    let frames = out_bg.lock().unwrap();
+                    while read_idx < frames.len() {
+                        let f = &frames[read_idx];
+                        read_idx += 1;
+                        if f.kind == TYPE_DATA && f.generation == 1 && !triggered_dead {
+                            new_data.extend_from_slice(&f.data);
+                        } else if f.kind == TYPE_DISCONNECTED && f.generation == 1 {
+                            saw_disconnect_gen1 = true;
+                        } else if f.kind == TYPE_DATA && f.generation == 2 {
+                            saw_gen2_data = true;
+                        }
+                    }
+                }
+                if saw_gen2_data {
+                    break;
+                }
+
+                if !new_data.is_empty() && !triggered_dead {
+                    phone_link.feed(&new_data, t);
+                }
+                if !triggered_dead {
+                    phone_link.advance_time(t);
+                    if phone_link.state() == LinkState::Normal && !sent_auth_req {
+                        sent_auth_req = true;
+                        phone_link.send(CONTROL_SESSION_ID, csm(0xAA00, &[]), t);
+                    }
+                    let out = phone_link.take_output();
+                    if !out.is_empty() {
+                        inb_bg.lock().unwrap().extend(
+                            BridgeFrame {
+                                kind: TYPE_DATA,
+                                generation: 1,
+                                data: out,
+                            }
+                            .encode()
+                            .unwrap(),
+                        );
+                        if sent_auth_req {
+                            // Stop ACKing from here so daemon's 0xAA01 packet exhausts retransmissions.
+                            triggered_dead = true;
+                        }
+                    }
+                } else if !saw_disconnect_gen1 {
+                    now_bg.fetch_add(1_000, Ordering::Release);
+                } else {
+                    inb_bg.lock().unwrap().extend(
+                        BridgeFrame {
+                            kind: TYPE_CONNECTED,
+                            generation: 2,
+                            data: peer_sdk.to_vec(),
+                        }
+                        .encode()
+                        .unwrap(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stop_bg.store(true, Ordering::Release);
+        });
+
+        let mut bridge = TestBridge {
+            inbound,
+            outbound: Arc::clone(&outbound),
+            dec: FrameDecoder::default(),
+            stop,
+        };
+        let mut tunnel = iap_tunnel::TunnelServer::<TestAuth>::default();
+        let now_fn = || now_ms.load(Ordering::Acquire);
+        let result = serve_stream_inner(
+            &mut bridge,
+            now_fn,
+            &carplay_control::testing::config(),
+            || TestAuth,
+            &receiver,
+            None,
+            &mut tunnel,
+            None,
+            policy_path.clone(),
+            carplay_control::ConnectorSlot::new(carplay_control::testing::ScriptedOps::default()),
+        );
+        driver.join().unwrap();
+        let _ = std::fs::remove_file(&policy_path);
+
+        assert!(
+            result.is_ok(),
+            "link.dead() must not drop the bridge TCP session: {result:?}"
+        );
+        let frames = outbound.lock().unwrap();
+        assert!(
+            frames
+                .iter()
+                .any(|f| f.kind == TYPE_DISCONNECTED && f.generation == 1),
+            "daemon must request graft disconnect for dead gen=1; got {frames:?}"
+        );
+    }
+
+    #[test]
+    fn applinks_control_msg_classifier_blocks_only_applinks_outgoing() {
+        for id in [0xad00u16, 0xad02, 0xad03] {
+            let f = [0x40, 0x40, 0x00, 0x06, (id >> 8) as u8, id as u8];
+            assert!(is_applinks_control_msg(&f), "expected 0x{id:04x} blocked on RFCOMM");
+        }
+        // StartNowPlaying (0x5000), StartCallState (0x4154), and short/malformed frames pass through.
+        for id in [0x5000u16, 0x4154, 0xae00, 0xad01, 0xad04] {
+            let f = [0x40, 0x40, 0x00, 0x06, (id >> 8) as u8, id as u8];
+            assert!(!is_applinks_control_msg(&f), "0x{id:04x} must not be classified as outgoing AppLinks");
+        }
+        assert!(!is_applinks_control_msg(&[0x40, 0x40, 0x00, 0x05, 0xad]));
+        assert!(!is_applinks_control_msg(&[0x00, 0x00, 0x00, 0x06, 0xad, 0x00]));
     }
 }

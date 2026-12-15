@@ -451,6 +451,9 @@ impl LoopbackReceiverControl {
                         | 0x4160
                         | 0x4170
                         | 0xae00
+                        | 0xad00
+                        | 0xad02
+                        | 0xad03
                 ) {
                     return Err((io::Error::other("forbidden semantic output"), false));
                 }
@@ -678,13 +681,18 @@ enum Command {
 pub struct PolicySender {
     commands: Sender<Command>,
     standby: Arc<AtomicBool>,
+    standby_wake_epoch: Arc<AtomicU32>,
 }
 
 impl PolicySender {
     /// MMI power standby (DSIPowerManagement not ON/ON_TEL) as published by Java.
     /// Returns true when the value changed.
     pub fn set_standby(&self, standby: bool) -> bool {
-        self.standby.swap(standby, Ordering::AcqRel) != standby
+        let prev = self.standby.swap(standby, Ordering::AcqRel);
+        if prev && !standby {
+            self.standby_wake_epoch.fetch_add(1, Ordering::AcqRel);
+        }
+        prev != standby
     }
 
     pub fn set_policy(&self, flags: u8) {
@@ -732,6 +740,7 @@ pub struct ReceiverWorker {
     /// connection, so slot rotation, cooldown and the Streaming marker survive a
     /// graft reconnect (a session streaming before it can still end after it).
     drop_capture: std::sync::Mutex<crate::drop_capture::DropCapture>,
+    standby_wake_epoch: Arc<AtomicU32>,
 }
 
 impl ReceiverWorker {
@@ -760,6 +769,7 @@ impl ReceiverWorker {
         let (wake_tx, wakes) = mpsc::sync_channel::<()>(4);
         let thread = thread::spawn(move || {
             const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
+            const IDLE_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 
             let mut lease = ReceiverLease::new(control);
             let mut current: Option<(u32, u32)> = None;
@@ -1113,7 +1123,14 @@ impl ReceiverWorker {
                         }
                     }
                 }
-                if polled.elapsed() >= HEARTBEAT_INTERVAL {
+                let poll_interval = if current.is_none()
+                    && !worker_media_active.load(Ordering::Acquire)
+                {
+                    IDLE_WATCH_INTERVAL
+                } else {
+                    HEARTBEAT_INTERVAL
+                };
+                if polled.elapsed() >= poll_interval {
                     match lease.control.poll() {
                         Ok(phase) => {
                             let is_active = matches!(
@@ -1195,9 +1212,16 @@ impl ReceiverWorker {
                     polled = std::time::Instant::now();
                 }
                 if !did_work {
+                    let wait_interval = if current.is_none()
+                        && !worker_media_active.load(Ordering::Acquire)
+                    {
+                        IDLE_WATCH_INTERVAL
+                    } else {
+                        HEARTBEAT_INTERVAL
+                    };
                     match requests.recv_timeout(
                         Duration::from_millis(10)
-                            .min(HEARTBEAT_INTERVAL.saturating_sub(polled.elapsed())),
+                            .min(wait_interval.saturating_sub(polled.elapsed())),
                     ) {
                         Ok(command) => next_command = Some(command),
                         Err(mpsc::RecvTimeoutError::Disconnected) => break 'worker,
@@ -1225,6 +1249,7 @@ impl ReceiverWorker {
             wakes,
             standby: Arc::new(AtomicBool::new(false)),
             drop_capture: std::sync::Mutex::new(crate::drop_capture::DropCapture::default()),
+            standby_wake_epoch: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -1237,6 +1262,7 @@ impl ReceiverWorker {
         PolicySender {
             commands: self.commands.clone(),
             standby: self.standby.clone(),
+            standby_wake_epoch: self.standby_wake_epoch.clone(),
         }
     }
 
@@ -1244,6 +1270,14 @@ impl ReceiverWorker {
     /// DNS-SD probes, RFCOMM admission) must not spawn dio_manager with uap0 down.
     pub fn is_standby(&self) -> bool {
         self.standby.load(Ordering::Acquire)
+    }
+
+    pub fn standby_flag(&self) -> Arc<AtomicBool> {
+        self.standby.clone()
+    }
+
+    pub fn standby_wake_epoch_flag(&self) -> Arc<AtomicU32> {
+        self.standby_wake_epoch.clone()
     }
 
     /// Fence all in-flight and queued `Start` results/phases from a prior graft
@@ -1510,7 +1544,7 @@ mod tests {
             streaming:Arc::new(AtomicBool::new(false)),
             active_media_peer:Arc::new(std::sync::Mutex::new(None)),
             events,peeked:std::sync::Mutex::new(None),renamed_peers,forgotten_peers,wakes,
-            standby:Arc::new(AtomicBool::new(false)),thread:None,
+            standby:Arc::new(AtomicBool::new(false)),standby_wake_epoch:Arc::new(AtomicU32::new(0)),thread:None,
             drop_capture:std::sync::Mutex::new(crate::drop_capture::DropCapture::default())};
         tx.send((7,2,vec![1])).unwrap();tx.send((7,3,vec![2])).unwrap();
         assert_eq!(worker.try_outgoing(),Some((7,vec![2])));
@@ -1637,6 +1671,46 @@ mod tests {
         );
         assert_eq!(client.observe(3).unwrap(), ReceiverPhase::Streaming);
         assert!(client.semantic_outgoing(3).unwrap().is_none());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn semantic_outgoing_allows_applinks_messages_and_rejects_unknown() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let std::net::SocketAddr::V4(address) = listener.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let allowed_ids: [u16; 3] = [0xad00, 0xad02, 0xad03];
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut poll_req = [0u8; 36];
+            for (i, &id) in allowed_ids.iter().enumerate() {
+                stream.read_exact(&mut poll_req).unwrap();
+                let seq = (i + 1) as u32;
+                let frame = [0x40, 0x40, 0, 6, (id >> 8) as u8, id as u8];
+                stream.write_all(b"CPRA\x02\0\0\0").unwrap();
+                stream.write_all(&seq.to_le_bytes()).unwrap();
+                stream.write_all(&(frame.len() as u16).to_le_bytes()).unwrap();
+                stream.write_all(&frame).unwrap();
+            }
+            // Reject an undeclared message ID.
+            stream.read_exact(&mut poll_req).unwrap();
+            let bad = [0x40, 0x40, 0, 6, 0xde, 0xad];
+            stream.write_all(b"CPRA\x02\0\0\0").unwrap();
+            stream.write_all(&4u32.to_le_bytes()).unwrap();
+            stream.write_all(&(bad.len() as u16).to_le_bytes()).unwrap();
+            stream.write_all(&bad).unwrap();
+        });
+        let mut client = LoopbackReceiverControl::new(5000).unwrap();
+        client.test_endpoint(address);
+        client.bind_si(42, 7);
+        client.bind_child(1234);
+        for &id in &allowed_ids {
+            let expected = vec![0x40, 0x40, 0, 6, (id >> 8) as u8, id as u8];
+            assert_eq!(client.semantic_outgoing(3).unwrap(), Some(expected));
+        }
+        let err = client.semantic_outgoing(3).unwrap_err();
+        assert!(err.to_string().contains("forbidden semantic output"), "unexpected err: {err}");
         server.join().unwrap();
     }
     use super::*;

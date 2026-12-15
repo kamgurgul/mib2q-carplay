@@ -42,6 +42,26 @@ cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
     -o "$OUT/coverart_safety"
 "$OUT/coverart_safety"
 
+printf '%-32s ' stock210_profile_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -Ihook \
+    tests/stock210_profile_test.c -o "$OUT/stock210_profile"
+"$OUT/stock210_profile" tests/fixtures/airplay210_cn_k1004.profile
+
+printf '%-32s ' applinks_hook_test
+cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook \
+    tests/applinks_hook_test.c hook/applinks/applinks_hook.c \
+    hook/coverart/coverart_stream.c hook/framework/iap2_protocol.c -lpthread -o "$OUT/applinks"
+"$OUT/applinks"
+
+printf '%-32s ' media_nav_hook_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
+    -DENABLE_LOGGING=0 -DMEDIA_NAV_HOOK_TESTING -Ihook tests/media_nav_hook_test.c hook/media/media_nav_hook.c \
+    hook/framework/iap2_protocol.c -lpthread -o "$OUT/media_nav_hook"
+"$OUT/media_nav_hook"
+
+python3 tests/test_airplay_profile.py
+python3 wireless/si/test_si_guard_layout.py
+
 printf '%-32s ' coverart_stream_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook \
     tests/coverart_stream_test.c hook/coverart/coverart_stream.c \

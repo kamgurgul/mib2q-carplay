@@ -12,6 +12,8 @@
 #include "framework/hook_framework.h"
 
 #include "routeguidance/rgd_hook.h"
+#include "applinks/applinks_hook.h"
+#include "media/media_nav_hook.h"
 #include "coverart/coverart_hook.h"
 #include "altzoom/altzoom_hook.h"
 #include "telephony/tel_hook.h"
@@ -28,8 +30,8 @@ const hook_module_def_t* const hook_module_table[] = {
      * dio_manager runs in wireless owner mode. */
     &wireless_module_def,
 #endif
-    &rgd_module_def,      &coverart_module_def, &altzoom_module_def,
-    &tel_module_def,      &vehicle_module_def,  &maps_profile_module_def,
+    &rgd_module_def,      &coverart_module_def, &applinks_module_def,     &altzoom_module_def,
+    &tel_module_def,      &vehicle_module_def,  &maps_profile_module_def, &media_nav_module_def,
 };
 
 const size_t hook_module_table_count = sizeof(hook_module_table) / sizeof(hook_module_table[0]);

@@ -1259,6 +1259,9 @@ mod tests {
     fn test_config() -> Config {
         Config {
             name: "Audi MMI".into(),
+            language: "en".into(),
+            supported_languages: vec!["en".into()],
+            vehicle_display_name: "Audi".into(),
             manufacturer: "Audi".into(),
             model: "MHI2Q".into(),
             serial: "SERIAL123".into(),

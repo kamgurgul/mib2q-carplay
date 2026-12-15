@@ -379,23 +379,33 @@ public class GatedPhoneService implements CombiBAPServicePhone {
      */
     private boolean dialFavoriteContact(String name) {
         if (name == null || name.length() == 0) return false;
-        for (int i = 0; i < favorites.length && i < favoriteIds.length && i < favoriteHasNumber.length; i++) {
-            if (favoriteHasNumber[i] || !name.equals(favorites[i].getName()) || favoriteIds[i].length() == 0) continue;
-            byte[] id;
-            try {
-                id = favoriteIds[i].getBytes("UTF-8");
-            } catch (java.io.UnsupportedEncodingException e) {
-                return false;
-            }
-            byte[] cmd = new byte[2 + id.length];
-            cmd[0] = (byte) TEL_CMD_DIAL_CONTACT;
-            cmd[1] = (byte) favoriteServices[i];
-            System.arraycopy(id, 0, cmd, 2, id.length);
-            boolean sent = telSink.send(cmd);
-            Log.i(TAG, "dial: favorite " + i + " without a number -> InitiateCall " + (sent ? "sent" : "not sent"));
-            return sent;
+        // A VC name can represent several contacts after stripping emoji or truncating UTF-8.
+        // Never initiate a call by name alone when another displayed row has that label.
+        for (int j = 0; j < recents.length; j++) if (name.equals(recents[j].getPbName())) return false;
+        int i = -1;
+        for (int j = 0; j < favorites.length; j++) {
+            if (!name.equals(favorites[j].getName())) continue;
+            if (i >= 0) return false;
+            i = j;
         }
-        return false;
+        if (i < 0
+                || i >= favoriteIds.length
+                || i >= favoriteHasNumber.length
+                || favoriteHasNumber[i]
+                || favoriteIds[i].length() == 0) return false;
+        byte[] id;
+        try {
+            id = favoriteIds[i].getBytes("UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return false;
+        }
+        byte[] cmd = new byte[2 + id.length];
+        cmd[0] = (byte) TEL_CMD_DIAL_CONTACT;
+        cmd[1] = (byte) favoriteServices[i];
+        System.arraycopy(id, 0, cmd, 2, id.length);
+        boolean sent = telSink.send(cmd);
+        Log.i(TAG, "dial: favorite " + i + " without a number -> InitiateCall " + (sent ? "sent" : "not sent"));
+        return sent;
     }
 
     private static boolean tel(int action, boolean on) {
@@ -680,7 +690,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             r[i] =
                     recent(
                             i,
-                            isNumber(name) ? "" : name,
+                            isNumber(name) ? "" : CockpitContactName.clean(name),
                             num,
                             callMode(d.num("r." + i + ".type", -1)),
                             d.num64("r." + i + ".ts", 0));
@@ -691,7 +701,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         boolean[] fhas = new boolean[fn];
         for (int i = 0; i < fn; i++) {
             String num = d.str("f." + i + ".a", ""), name = d.str("f." + i + ".b", "");
-            f[i] = new CombiBAPFavoriteNumberEntry(i, isNumber(name) ? "" : name, num);
+            f[i] = new CombiBAPFavoriteNumberEntry(i, isNumber(name) ? "" : CockpitContactName.clean(name), num);
             fid[i] = d.str("f." + i + ".id", "");
             fsvc[i] = d.num("f." + i + ".svc", 0);
             fhas[i] = dialable(num) != null;
@@ -999,7 +1009,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     /* Stock shows an empty name when it equals the number (TelBAPCall.getDisplayName). */
     private static String name(CallState c) {
-        String n = str(c.callerName);
+        String n = CockpitContactName.clean(str(c.callerName));
         return n.equals(str(c.phoneNumber)) ? "" : n;
     }
 

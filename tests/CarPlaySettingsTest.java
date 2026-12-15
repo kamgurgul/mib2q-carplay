@@ -99,7 +99,7 @@ public final class CarPlaySettingsTest {
 
         String[] langs = {"en", "de", "ru", "uk", "es", "fr", "it", "nl", "pl", "pt", "cs", "tr", "zh", "zh_HK"};
         Properties english = load("en");
-        check(english.size() == 52, "all UI text keys present");
+        check(english.size() == 86, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1
@@ -131,11 +131,18 @@ public final class CarPlaySettingsTest {
                 check(SettingsTexts.get(langs[i], key).equals(p.getProperty(key)), "lookup " + langs[i] + ":" + key);
             }
         }
+        String[] additional = {"ar", "da", "el", "fi", "hu", "ja", "ms", "nb", "ro", "sl", "sv"};
+        for (int i = 0; i < additional.length; i++) {
+            Properties p = load(additional[i]);
+            check(p.size() >= 50, "missing upstream labels " + additional[i]);
+            check(SettingsTexts.get(additional[i], "timing").equals(p.getProperty("timing")), "timing locale");
+            check(SettingsTexts.get(additional[i], "aa_map").equals(english.getProperty("aa_map")), "fallback");
+        }
         check(SettingsTexts.get("pl_PL", "title").equals(load("pl").getProperty("title")), "MMI Polish locale");
         check(SettingsTexts.get("zh_TW", "title").equals(load("zh_HK").getProperty("title")), "traditional Chinese");
-        check(SettingsTexts.get("ja_JP", "title").equals(english.getProperty("title")), "unsupported locale fallback");
+        check(SettingsTexts.get("xx", "title").equals(english.getProperty("title")), "unsupported locale fallback");
         System.out.println(
-                "CarPlaySettingsTest: GEM parity, persistence, failure handling and 14 translation bundles PASS");
+                "CarPlaySettingsTest: GEM parity, persistence, failure handling and 25 translation bundles PASS");
     }
 
     static Properties load(String lang) throws Exception {

@@ -38,10 +38,12 @@ impl WifiIeGuard {
     fn start(
         bt_mac: [u8; 6],
         device_id: [u8; 6],
+        standby: Arc<AtomicBool>,
+        standby_wake_epoch: Arc<std::sync::atomic::AtomicU32>,
         wifi_session_busy: impl Fn() -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
-        let (started, applied_internet) =
-            match wifi_ie::install_on_qnx_with_bss_and_internet(bt_mac, device_id, &wifi_session_busy) {
+        let (started, applied_internet, initial_snapshot) =
+            match wifi_ie::install_on_qnx_with_state(bt_mac, device_id, Some(&standby), Some(&standby_wake_epoch), &wifi_session_busy) {
                 Ok(state) => state,
                 Err(error) => {
                     let _ = wifi_ie::remove_on_qnx(bt_mac, device_id);
@@ -64,12 +66,15 @@ impl WifiIeGuard {
                     }
                 }
                 let mut guard = FailOpenOnExit(&monitor_bss, true);
-                match wifi_ie::monitor_on_qnx_with_bss_and_internet(
+                match wifi_ie::monitor_on_qnx_with_signals(
                     bt_mac,
                     device_id,
                     &monitor_active,
                     Some(&monitor_bss),
                     applied_internet,
+                    initial_snapshot,
+                    Some(&standby),
+                    Some(&standby_wake_epoch),
                     &wifi_session_busy,
                 ) {
                     Ok(()) => {
@@ -330,7 +335,7 @@ fn main() -> std::io::Result<()> {
                     || tunnel_present.load(Ordering::Acquire)
                     || wireless_daemon::aa_wireless::is_aa_session_active()
             };
-            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id, wifi_session_busy)?);
+            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id, receiver.standby_flag(), receiver.standby_wake_epoch_flag(), wifi_session_busy)?);
         }
         #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
         let auth_factory = || MfiChip::with_shared_cache(mfi_bus.clone(), mfi_cert_cache.clone());

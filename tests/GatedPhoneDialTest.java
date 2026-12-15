@@ -107,6 +107,11 @@ public final class GatedPhoneDialTest {
         lastResult = -1;
         check(GatedPhoneService.onVcDial("", "Nobody"), "unknown favorite not handled");
         check(telCmd == null && lastResult == 1, "unknown name must fail, not dial");
+        byte[] ambiguous = lists.replace("Bob", "Mom\u2764\ufe0f").getBytes("UTF-8");
+        set.invoke(g, new Object[] {com.luka.carplay.bus.CarplayBus.parseText(ambiguous, ambiguous.length)});
+        lastResult = -1;
+        check(GatedPhoneService.onVcDial("", "Mom"), "ambiguous name not handled");
+        check(telCmd == null && lastResult == 1, "emoji removal must not dial the first matching contact");
         System.out.println(
                 "GatedPhoneDialTest: favorite formatting stripped, recent unchanged, "
                         + "*/# and pauses kept, number-less favorite via AddressBookID, unknown entry fails PASS");

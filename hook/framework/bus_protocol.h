@@ -76,12 +76,15 @@
 #define EVT_SYNC_END   0x0003  /* snapshot replay finished          */
 #define EVT_PONG       0x0004  /* reply to CMD_PING                 */
 
-#define EVT_COVERART     0x0010  /* text: crc:n:<u32> path:s:<path>   */
-#define EVT_RGD_UPDATE   0x0020  /* text: route_state + all fields    */
-#define EVT_DEVICE_STATE 0x0030  /* reserved                          */
-#define EVT_TEL_LISTS    0x0040  /* sticky text: r.n / r.<i>.a|b|type|ts|occ, */
+#define EVT_APPLINKS_CATALOG 0x0047 /* sticky catalog, chunked for large app lists */
+#define EVT_APPLINKS_ICON    0x0048
+#define CMD_APPLINKS_REFRESH 0x011F
+#define EVT_COVERART         0x0010  /* text: crc:n:<u32> path:s:<path>   */
+#define EVT_RGD_UPDATE       0x0020  /* text: route_state + all fields    */
+#define EVT_DEVICE_STATE     0x0030  /* reserved                          */
+#define EVT_TEL_LISTS        0x0040  /* sticky text: r.n / r.<i>.a|b|type|ts|occ, */
                                         /* f.n / f.<i>.a|b (iAP2 ListUpdate)  */
-#define EVT_TEL_COMM     0x0041  /* sticky text: signal, registration,  */
+#define EVT_TEL_COMM         0x0041  /* sticky text: signal, registration,  */
                                         /* airplane, carrier (iAP2 0x4158);   */
                                         /* battery (0-100, -1 unknown) and    */
                                         /* charging (0 off/1 charging/2 full, */

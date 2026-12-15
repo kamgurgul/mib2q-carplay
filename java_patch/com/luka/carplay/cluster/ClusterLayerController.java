@@ -250,8 +250,8 @@ public final class ClusterLayerController {
     }
 
     /**
-     * Cold-boot fallback before the first stock KDK model update. The first real update replaces the conservative popup
-     * geometry with the authoritative popup/in-tube layout.
+     * Bind the cluster DisplayManager before CombiMapController.connected() publishes the authoritative Layout; keep
+     * haveLayout false until updateLayout() or apply().
      */
     public static void bind(IDisplayManagerKombiControl dm, int terminal) {
         synchronized (LOCK) {
@@ -261,7 +261,6 @@ public final class ClusterLayerController {
             }
             lastDm = dm;
             lastTerminal = terminal;
-            haveLayout = true;
         }
     }
 

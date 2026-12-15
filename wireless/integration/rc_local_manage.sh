@@ -15,6 +15,8 @@ BACKUP="${RC_PATH}.carplay-stock"
 CREATED_MARK="${RC_PATH}.carplay-created"
 BEGIN_MARK="# >>> wireless-carplay-autostart >>>"
 END_MARK="# <<< wireless-carplay-autostart <<<"
+LEGACY_BEGIN_MARK="# >>> mhi2q-wireless-carplay-autostart >>>"
+LEGACY_END_MARK="# <<< mhi2q-wireless-carplay-autostart <<<"
 BOOT_HOOK='[ -x /mnt/app/root/rc.local ] && on -p 10 /mnt/app/root/rc.local &'
 
 case "$ACTION" in
@@ -70,17 +72,29 @@ SCAFFOLD
 }
 
 strip_block() {
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-        $0 == b { skip = 1; just_ended = 0; next }
-        $0 == e { skip = 0; just_ended = 1; next }
-        skip { next }
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v lb="$LEGACY_BEGIN_MARK" -v le="$LEGACY_END_MARK" '
+        $0 == b || $0 == lb {
+            if (expected != "") exit 1
+            expected = ($0 == b ? e : le)
+            next
+        }
+        $0 == e || $0 == le {
+            if ($0 != expected) exit 1
+            expected = ""
+            just_ended = 1
+            next
+        }
+        expected != "" { next }
         just_ended && $0 == "" { just_ended = 0; next }
         { just_ended = 0; print }
+        END { if (expected != "") exit 1 }
     ' "$1"
 }
 
 has_block() {
-    [ -f "$1" ] && grep -Fq "$BEGIN_MARK" "$1" && grep -Fq "$END_MARK" "$1"
+    [ -f "$1" ] || return 1
+    { grep -Fq "$BEGIN_MARK" "$1" && grep -Fq "$END_MARK" "$1"; } ||
+        { grep -Fq "$LEGACY_BEGIN_MARK" "$1" && grep -Fq "$LEGACY_END_MARK" "$1"; }
 }
 
 # Exactly one managed block, begin before end: what a staged rc.local must hold.
@@ -106,6 +120,12 @@ atomic_backup() {
     _btmp="${2}.carplay-tmp.$$"
     cp -p "$1" "$_btmp" && mv -f "$_btmp" "$2" || { rm -f "$_btmp"; return 1; }
 }
+
+# A damaged or mixed marker pair must never swallow the user's other startup commands.
+if [ -f "$RC_PATH" ] && ! strip_block "$RC_PATH" >/dev/null; then
+    echo "rc_local_manage: cannot safely read autostart block in $RC_PATH" >&2
+    exit 1
+fi
 
 if [ "$ACTION" = preflight ]; then
     if [ -n "$BOOT_PATH" ]; then
