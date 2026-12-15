@@ -26,7 +26,12 @@ public final class CarPlaySettings {
     public static final int WIRELESS_AA = 18;
     public static final int PREVIEW_TIMING = 19, HOLD_STOCK = 20;
     public static final int MENU = 21, NAV = 22, MEDIA = 23, TEL = 24, RADIO = 25;
-    public static final int COUNT = 26;
+    /* Spatial Audio and UpMix (luka-dev hook/audio): the hook gets both over CarplayBus
+     * (CMD_SPATIAL / CMD_UPMIX), and only processes audio on an external amplifier. */
+    public static final int SPATIAL = 26, UPMIX = 27;
+    public static final int COUNT = 28;
+    /* UpMix levels, the hook's SPA_UPMIX_LEVEL_*. */
+    public static final int UPMIX_OFF = 0, UPMIX_NORMAL = 1, UPMIX_INTENSE = 2;
     /* Frame rates offered: 30 (default, no file) or 60, the two Android Auto knows; the CarPlay
      * hook takes the same file. The cockpit itself captures the map at 30 fps. */
     private static final int[] FPS_VALUES = {30, 60};
@@ -59,10 +64,12 @@ public final class CarPlaySettings {
         "root/carplay_key_nav",
         "root/carplay_key_media",
         "root/carplay_key_tel",
-        "root/carplay_key_radio"
+        "root/carplay_key_radio",
+        "root/carplay_spatial.off",
+        "root/carplay_upmix"
     };
     private static final int[] DEFAULTS = {
-        1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4
+        1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4, 1, UPMIX_INTENSE
     };
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
@@ -82,7 +89,7 @@ public final class CarPlaySettings {
 
     public static int choices(int key) {
         if (key >= MENU && key <= RADIO) return 6;
-        if (key == PREVIEW || key == PREVIEW_TIMING) return 3;
+        if (key == PREVIEW || key == PREVIEW_TIMING || key == UPMIX) return 3;
         return key == LAYOUT ? 4 : key == FPS ? FPS_VALUES.length : (key == SPEED || key == COMPASS ? 3 : 2);
     }
 
@@ -103,7 +110,13 @@ public final class CarPlaySettings {
                 || key == AA_MAP
                 || key == WIRELESS
                 || key == CONSOLE_KEYS
-                || key == WIRELESS_AA;
+                || key == WIRELESS_AA
+                || key == SPATIAL;
+    }
+
+    /** Settings stored as a number in their file (absent or invalid = the default). */
+    private static boolean valueFile(int key) {
+        return key == PREVIEW_TIMING || (key >= MENU && key <= RADIO) || key == UPMIX;
     }
 
     private static boolean onMarker(int key) {
@@ -139,7 +152,7 @@ public final class CarPlaySettings {
         }
         // Legacy marker (including an empty file) means always show the next turn.
         if (key == PREVIEW) return !f.exists() ? 1 : "hidden".equals(read(f)) ? 2 : 0;
-        if (key == PREVIEW_TIMING || key >= MENU) {
+        if (valueFile(key)) {
             try {
                 int value = Integer.parseInt(read(f));
                 if (valid(key, value)) return value;
@@ -190,7 +203,7 @@ public final class CarPlaySettings {
         }
         if (value != DEFAULTS[key]) {
             if (key == PREVIEW) text = value == 2 ? "hidden" : "";
-            else if (key == PREVIEW_TIMING || key >= MENU) text = Integer.toString(value);
+            else if (valueFile(key)) text = Integer.toString(value);
             else if (offMarker(key) || onMarker(key)) text = "";
             else if (key == LAYOUT) text = LAYOUTS[value];
             else if (key == CARDS) text = "yes";

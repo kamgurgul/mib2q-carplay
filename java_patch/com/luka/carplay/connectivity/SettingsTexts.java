@@ -2,20 +2,41 @@
  * Copyright (c) 2026; SPDX-License-Identifier: GPL-3.0-or-later */
 package com.luka.carplay.connectivity;
 
+import de.audi.atip.base.IFrameworkAccess;
+
 import java.io.InputStream;
 import java.util.Hashtable;
 import java.util.Properties;
 
 public final class SettingsTexts {
+    /** CarPlay settings (connectivity/) and the Sound menu's processing texts (tone/). */
+    public static final String CONNECTIVITY = "connectivity", TONE = "tone";
+
     private static final Hashtable cache = new Hashtable();
 
     private SettingsTexts() {}
 
     public static synchronized String get(String locale, String key) {
-        String language = language(locale);
-        String text = table(language).getProperty(key);
-        if (text == null) text = table("en").getProperty(key);
+        String text = find(CONNECTIVITY, locale, key);
         return text == null ? key : text;
+    }
+
+    /** The text in the MMI language, else English, else null. */
+    public static synchronized String find(String bundle, String locale, String key) {
+        String text = table(bundle, language(locale)).getProperty(key);
+        if (text == null) text = table(bundle, "en").getProperty(key);
+        return text;
+    }
+
+    /** Locale of the HMI language ("en" before the language service starts). */
+    public static String hmiLocale(IFrameworkAccess fw) {
+        try {
+            de.audi.atip.i18n.Language l = fw.getLanguageMgr().getCurrentLanguage("LANG_COMPONENT_HMI");
+            if (l != null && l.getLocale() != null) return l.getLocale().toString();
+        } catch (Throwable t) {
+            /* English before the language service starts */
+        }
+        return "en";
     }
 
     static String language(String locale) {
@@ -29,12 +50,12 @@ public final class SettingsTexts {
         return supported.indexOf("|" + language + "|") >= 0 ? language : "en";
     }
 
-    private static Properties table(String language) {
-        Properties p = (Properties) cache.get(language);
+    private static Properties table(String bundle, String language) {
+        String name = bundle + "/" + language;
+        Properties p = (Properties) cache.get(name);
         if (p != null) return p;
         p = new Properties();
-        InputStream in =
-                SettingsTexts.class.getResourceAsStream("/com/luka/carplay/connectivity/" + language + ".properties");
+        InputStream in = SettingsTexts.class.getResourceAsStream("/com/luka/carplay/" + name + ".properties");
         try {
             if (in != null) p.load(in);
         } catch (java.io.IOException e) {
@@ -46,7 +67,7 @@ public final class SettingsTexts {
                 } catch (java.io.IOException e) {
                 }
         }
-        cache.put(language, p);
+        cache.put(name, p);
         return p;
     }
 }

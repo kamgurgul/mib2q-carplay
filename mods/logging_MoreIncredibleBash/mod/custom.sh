@@ -204,6 +204,21 @@ done
     done
 } > "$OUT/wireless/binary_hashes.txt" 2>&1
 
+# ---- Spatial Audio / UpMix (luka-dev hook/audio) ----
+# What the installer recorded, what dio_manager got, and which audio driver is live.
+mkdir "$OUT/audio"
+[ -f /mnt/app/root/hooks/carplay_audio.env ] && cp /mnt/app/root/hooks/carplay_audio.env "$OUT/audio/" 2>/dev/null
+{ pidin -p dio_manager env 2>&1 || echo "(exit $?)"; } | grep -E 'AUDIO_|^ *pid' > "$OUT/audio/dio_audio_env.txt" 2>&1
+{
+    for b in /mnt/app/armle/lib/dll/deva-ctrl-qc.so /mnt/app/armle/lib/dll/deva-ctrl-qc.so.carplay-stock \
+             /mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb /mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb.carplay-stock \
+             /mnt/app/root/hooks/libcarplay_apac.so /mnt/app/root/hooks/scene_masknet_c.bin; do
+        [ -f "$b" ] || continue
+        if command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$b" 2>&1; else cksum "$b" 2>&1; fi
+    done
+    ls -la /HBpersistence/SWDL/amp_512 2>&1
+} > "$OUT/audio/files.txt" 2>&1
+
 # ---- hardware H.264 decoder discovery (AltScreen OMX feasibility) ----
 # Which Qualcomm OMX / video-decoder libraries the unit has, and the stock
 # CarPlay receiver that already drives one (COMXVideoDecoder in dio_manager).

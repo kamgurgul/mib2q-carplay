@@ -31,6 +31,9 @@ final verified fact. `reconciles:` frontmatter records which legacy docs were fo
 - [vc-route-text](rgd/vc-route-text.md) - FctID 19 route text, ETA toggle, grapheme-safe scrolling, vc-text.bin
 - [navsd-catalogue](rgd/navsd-catalogue.md) - complete NavSD FctID catalogue (1-56)
 
+## 🔊 Audio - Spatial Audio, Dolby Atmos, UpMix  [x]
+- [audio](audio/README.md) - what the fork ships from luka-dev's audio mod, installer policy (external amplifiers only), differences from upstream, checking a unit
+
 ## 🖥️ Cluster  [x]
 - [display-contexts](cluster/display-contexts.md) - dc[74]/dc[80], displayables 98/33/101/102, switch worker
 - [compositing](cluster/compositing.md) - maneuver overlay over native map, HU->MOST->VC H.264

@@ -1,5 +1,6 @@
 package de.audi.app.terminalmode.statemachine.commands;
 
+import com.luka.carplay.core.CarPlayAudioFocusPolicy;
 import de.audi.app.terminalmode.IContext;
 import de.audi.app.terminalmode.audio.IAudioManager;
 import de.audi.app.terminalmode.device.TMDevice;
@@ -37,10 +38,21 @@ public class ReleaseAudioFocus extends AbstractCommand {
                 );
                 scheduleDeferredRelease(this.context, this.audioManager, this.logger, gen, delayMs);
             } else {
+                onCarPlayRelease(this.context, activeDevice);
                 this.audioManager.releaseAudioFocus();
             }
         }
         this.commandList.commandFinished();
+    }
+
+    /**
+     * Entertainment focus leaves CarPlay (disconnect, or the phone stopped playing): the last-source marker is cleared
+     * 5 s later unless the MMI shuts down first, so ignition off keeps CarPlay as the source of the next start.
+     */
+    private static void onCarPlayRelease(IContext ctx, TMDevice activeDevice) {
+        if (activeDevice == null || activeDevice.isCarplayDevice()) {
+            if (com.luka.carplay.connectivity.AudioSettings.INCLUDED) CarPlayAudioFocusPolicy.onDisconnectRelease(ctx);
+        }
     }
 
     private static void scheduleDeferredRelease(
@@ -81,6 +93,7 @@ public class ReleaseAudioFocus extends AbstractCommand {
                         "[%1.execute] releasing deferred audio focus after call/speech guard",
                         LOGCLASS
                     );
+                    onCarPlayRelease(ctx, activeDevice);
                     audioMgr.releaseAudioFocus();
                 }
             },

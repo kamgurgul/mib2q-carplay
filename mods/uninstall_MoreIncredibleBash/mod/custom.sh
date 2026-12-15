@@ -32,6 +32,12 @@ OWNED="/mnt/app/root/hooks/libcarplay_hook.so
 /mnt/app/root/hooks/libaa_cluster_hook.so
 /mnt/app/root/hooks/aa_startup.sh
 /mnt/app/root/hooks/nav_boost
+/mnt/app/root/hooks/libcarplay_apac.so
+/mnt/app/root/hooks/scene_masknet_c.bin
+/mnt/app/root/hooks/carplay_audio.env
+/mnt/app/eso/hmi/lsd/images/carplay_badge_20.png
+/mnt/app/eso/hmi/lsd/images/carplay_badge_51.png
+/mnt/app/eso/hmi/lsd/images/carplay_dolby_atmos.png
 /mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh/2199999.png
 /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
 /mnt/app/root/hooks/wireless-daemon
@@ -86,6 +92,97 @@ is_live_si_launcher() {
         grep -q '/si-wireless/smartphone_integrator' "$1" 2>/dev/null
 }
 
+# BEGIN shared audio rollback (both mods must work from custom.sh alone)
+DEVA_LIB=/mnt/app/armle/lib/dll/deva-ctrl-qc.so
+ACDB_FILE=/mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb
+AUDIO_ENV=/mnt/app/root/hooks/carplay_audio.env
+
+# POSIX cksum includes the byte count. Read through stdin so renames do not
+# affect it. These receipts detect firmware replacements, not malicious input.
+audio_id() {
+    [ -s "$1" ] && [ ! -L "$1" ] || return 1
+    sum=$(cksum < "$1") || return 1
+    set -- $sum
+    [ "$#" -ge 2 ] || return 1
+    printf '%s-%s\n' "$1" "$2"
+}
+
+# 0 = installed by us with the corresponding backup, 2 = unowned/replaced,
+# 1 = our patch is still live but we cannot safely recover it.
+audio_owned() {
+    [ -f "$1.carplay-audio" ] || return 2
+    read -r variant installed original < "$1.carplay-audio" || return 1
+    case $1:$variant in
+        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$ACDB_FILE":acdb_512) ;;
+        *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
+    esac
+    current=$(audio_id "$1") || return 1
+    [ "$current" = "$installed" ] || return 2
+    saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$original" ] || {
+        echo "FAILED missing or changed audio backup for $1"; return 1
+    }
+}
+
+# Stage next to each destination. Keep the previous pair and policy until
+# every rename succeeds, including across /mnt/app and /mnt/system.
+audio_begin() { audio_targets=; audio_drop=; }
+audio_stage() {
+    [ -s "$1" ] && [ ! -L "$2" ] || return 1
+    audio_targets="$audio_targets $2"
+    cp -p "$1" "$2.audio-new.$$" && chmod "$3" "$2.audio-new.$$" || return 1
+    if [ -e "$2" ]; then
+        [ -f "$2" ] && cp -p "$2" "$2.audio-prev.$$" || return 1
+    fi
+}
+audio_cancel() {
+    for f in $audio_targets; do rm -f "$f.audio-new.$$" "$f.audio-prev.$$"; done
+}
+audio_commit() {
+    applied=
+    for dest in $audio_targets; do
+        if ! mv -f "$dest.audio-new.$$" "$dest"; then
+            echo "FAILED activate $dest; rolling back audio"
+            for f in $applied; do
+                if [ -f "$f.audio-prev.$$" ]; then
+                    mv -f "$f.audio-prev.$$" "$f" || {
+                        echo "FAILED rollback $f; saved previous copy in $f.audio-prev.$$"; return 1
+                    }
+                else
+                    rm -f "$f" || return 1
+                fi
+            done
+            audio_cancel
+            return 1
+        fi
+        applied="$dest $applied"
+    done
+    audio_cancel
+    for f in $audio_drop; do rm -f "$f" || return 1; done
+    return 0
+}
+
+audio_stage_restore() {
+    audio_owned "$1"; owned=$?
+    case $owned in
+        0) audio_stage "$1.carplay-stock" "$1" "$2" || return 1
+           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio" ;;
+        2) if [ -e "$1.carplay-stock" ]; then
+               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched"
+           fi ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+restore_audio() {
+    audio_begin
+    audio_stage_restore "$DEVA_LIB" 755 && audio_stage_restore "$ACDB_FILE" 644 ||
+        { audio_cancel; return 1; }
+    audio_commit
+}
+# END shared audio rollback
+
+restore_audio || { echo "FAILED restore audio; installation left intact"; exit 1; }
+
 restore_fail=0
 restore_stock() {
     bak=$1
@@ -111,6 +208,7 @@ find /mnt/app /mnt/system -name '*.carplay-stock' > "$LIST" 2>/dev/null || true
 while IFS= read -r bak || [ -n "$bak" ]; do
     [ -n "$bak" ] || continue
     case $bak in
+        "$DEVA_LIB.carplay-stock"|"$ACDB_FILE.carplay-stock") continue ;;
         "$CFG.carplay-stock"|"$DIO.carplay-stock"|"$USB.carplay-stock"|\
         "$SI_BIN.carplay-stock"|"$BT_BIN.carplay-stock"|"$WIFI_SO.carplay-stock"|\
         "$PF_CONF.carplay-stock"|"$PF_ECM0.carplay-stock"|"$PF_MLAN0.carplay-stock"|"$PF_PPP0.carplay-stock") continue ;;

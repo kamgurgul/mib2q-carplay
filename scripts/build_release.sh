@@ -41,10 +41,24 @@ fi
 RELEASE_FILES="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh
 carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar
 carplay_child.json altscreen_render libaltscreen111_mhi2q.so
-libaa_cluster_hook.so aa_startup.sh aa_child.json nav_boost 2199999.png"
+libaa_cluster_hook.so aa_startup.sh aa_child.json nav_boost 2199999.png audio.mode"
 for f in $RELEASE_FILES; do
     [ -s "$STAGED/$f" ] || { echo "ERROR: $STAGED/$f missing - run without NO_BUILD=1"; exit 1; }
 done
+# Spatial Audio / UpMix (build_all.sh AUDIO=1): all of these or none.
+AUDIO_RELEASE_FILES="libcarplay_apac.so scene_masknet_c.bin carplay_badge_20.png carplay_badge_51.png
+carplay_dolby_atmos.png binpatch.py"
+AUDIO_STAGED=0
+for f in $AUDIO_RELEASE_FILES; do
+    [ -e "$STAGED/$f" ] || continue
+    [ -f "$STAGED/$f" ] && [ -s "$STAGED/$f" ] || { echo "ERROR: invalid audio file $f"; exit 1; }
+    AUDIO_STAGED=$((AUDIO_STAGED + 1))
+done
+case "$(cat "$STAGED/audio.mode"):$AUDIO_STAGED" in
+    0:0) echo "Audio: not in this release (AUDIO=0)" ;;
+    1:6) ;;
+    *) echo "ERROR: audio.mode inconsistent with $AUDIO_STAGED staged audio files - run without NO_BUILD=1"; exit 1 ;;
+esac
 [ -s "$MODS/menu_install_MoreIncredibleBash/mod/carplay_menu/mib2q-carplay.esd" ] \
     || bash "$PROJECT_DIR/scripts/build_gem_menu.sh"
 
@@ -55,6 +69,7 @@ mkdir -p "$OUT/SD-CARD/mod/install" "$OUT/SD-CARD/mod/menu" "$OUT/SD-CARD/carpla
 
 # SD card: release payload
 for f in $RELEASE_FILES; do cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"; done
+[ "$AUDIO_STAGED" = 0 ] || for f in $AUDIO_RELEASE_FILES; do cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"; done
 echo "$VERSION" > "$OUT/SD-CARD/carplay/VERSION"
 # Wireless CarPlay stage (scripts/build_all.sh WIRELESS=1): checked file by file on the unit.
 if [ -f "$STAGED/wireless/manifest.json" ]; then

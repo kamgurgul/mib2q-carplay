@@ -46,6 +46,25 @@
         carplay_wireless_alt_claim;
         carplay_wireless_alt_release;
         carplay_wireless_alt_open;
+        AirPlayReceiverServerPlatformCopyProperty;
+        AirTunesServer_EnsureCreated;
+        AudioSessionGetSupportedInputFormats;
+        AudioSessionGetSupportedOutputFormats;
+        AudioStreamPrepare;
+        AudioStreamStop;
+        _ZN3dio11CQNXSoundIFINS_16ObjectLockPolicyILNS_6CMutex10en_mutex_tE2ELNS_14en_lock_type_tE0EEEE14createMetadataEjjj;
+        _ZN3dio11CQNXSoundIFINS_16ObjectLockPolicyILNS_6CMutex10en_mutex_tE2ELNS_14en_lock_type_tE0EEEE14createMetadataEjjjNS_15en_encryption_tENS_10en_codec_tE;
+        _ZN3dio11CQNXSoundIFINS_18SingleThreadPolicyEE14createMetadataEjjj;
+        _ZN3dio11CQNXSoundIFINS_18SingleThreadPolicyEE14createMetadataEjjjNS_15en_encryption_tENS_10en_codec_tE;
+        snd_pcm_close;
+        snd_pcm_open_name;
+        snd_pcm_plugin_flush;
+        snd_pcm_plugin_params;
+        snd_pcm_plugin_prepare;
+        snd_pcm_plugin_read;
+        snd_pcm_plugin_setup;
+        snd_pcm_plugin_write;
+        snd_pcm_write_internal;
     local:
         *;
 };

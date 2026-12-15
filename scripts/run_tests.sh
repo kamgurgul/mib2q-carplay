@@ -59,6 +59,98 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
     hook/framework/iap2_protocol.c -lpthread -o "$OUT/media_nav_hook"
 "$OUT/media_nav_hook"
 
+# ---- Audio: Spatial Audio, Dolby Atmos and UpMix (luka-dev hook/audio) ----
+# scripts/test_hook_audio.sh runs the same set on its own; the APAC decoder port has its
+# own suite upstream (make -C apac_decoder check, fixtures not carried in this fork).
+printf '%-32s ' spatial_downmix_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -Ihook \
+    tests/spatial_downmix_test.c hook/audio/spatial_downmix.c -lm -o "$OUT/downmix"
+"$OUT/downmix" && echo OK
+
+printf '%-32s ' stereo_upmix_test
+cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ihook -DSPA_STEREO_UPMIX_TESTING \
+    tests/stereo_upmix_test.c hook/audio/stereo_upmix.c \
+    hook/audio/scene_engine_math.c hook/audio/scene_clusters.c hook/audio/scene_engine.c hook/audio/scene_mask.c \
+    hook/audio/scene_voc.c hook/audio/scene_mask_worker.c -lm -lpthread -o "$OUT/upmix"
+"$OUT/upmix" | tail -1
+
+printf '%-32s ' scene_centre_test
+cc -std=gnu99 -O2 -ffp-contract=off -Wall -Wextra -Werror -pedantic -Ihook \
+    tests/scene_centre_test.c hook/audio/scene_engine_math.c hook/audio/scene_clusters.c hook/audio/scene_engine.c \
+    -lm -o "$OUT/centre"
+"$OUT/centre"
+
+printf '%-32s ' rt_upmix_guard_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/rt_upmix_guard_test.c -o "$OUT/rtguard"
+"$OUT/rtguard"
+
+printf '%-32s ' buffered_pcm_switch_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
+    tests/buffered_pcm_switch_test.c hook/audio/spatial_downmix.c hook/audio/stereo_upmix.c \
+    hook/audio/scene_engine_math.c hook/audio/scene_clusters.c hook/audio/scene_engine.c hook/audio/scene_mask.c \
+    hook/audio/scene_voc.c -lm -o "$OUT/switch"
+"$OUT/switch"
+
+printf '%-32s ' media_route_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/media_route_test.c -lpthread -o "$OUT/media_route"
+"$OUT/media_route"
+
+printf '%-32s ' pcm_io_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/pcm_io_test.c -o "$OUT/pcm_io"
+"$OUT/pcm_io"
+
+printf '%-32s ' media_transport_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/media_transport_test.c -o "$OUT/media_transport"
+"$OUT/media_transport"
+
+printf '%-32s ' receiver_wait_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/receiver_wait_test.c -lpthread -o "$OUT/receiver_wait"
+"$OUT/receiver_wait"
+
+printf '%-32s ' aac_fifo_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook tests/aac_fifo_test.c -o "$OUT/aac_fifo"
+"$OUT/aac_fifo"
+
+printf '%-32s ' feedback_clock_test
+cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook -Ihook/audio tests/feedback_clock_test.c -o "$OUT/feedback_clock"
+"$OUT/feedback_clock"
+
+printf '%-32s ' apap_lifecycle_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
+    tests/apap_lifecycle_test.c hook/audio/apap_lifecycle.c -o "$OUT/apap_lifecycle"
+"$OUT/apap_lifecycle"
+
+printf '%-32s ' soundcheck_test
+cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
+    tests/soundcheck_test.c hook/audio/soundcheck.c -lm -o "$OUT/soundcheck"
+"$OUT/soundcheck"
+
+# The production audio_hook.c with injected QSA/AirPlay/CF/loader boundaries, including the
+# installer policies AUDIO_EXTERNAL_AMP and AUDIO_DEVA_PATCHED.
+printf '%-32s ' audio_interposer_test
+sh scripts/test_audio_interposers.sh | tail -1
+
+# The whole type-103 path (APAP framing, decrypt, TLV split, APAC decode, reorder) against the
+# PCM Apple's decoder produced for the same six packets.  The decoder is C++, the test C.
+printf '%-32s ' apac_type103_test
+mkdir -p "$OUT/apac"
+for f in apac_decoder/src/*.cpp hook/audio/apac_bridge.cpp; do
+    c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iapac_decoder/include -Ihook/audio \
+        -c "$f" -o "$OUT/apac/$(basename "$f" .cpp).o"
+done
+for f in tests/apac_type103_test.c hook/audio/apap_crypto.c hook/audio/spatial_downmix.c; do
+    cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook -Ihook/audio -c "$f" -o "$OUT/apac/$(basename "$f" .c).o"
+done
+c++ "$OUT"/apac/*.o -o "$OUT/apac_type103" -lm
+"$OUT/apac_type103" apac_decoder/tests/fixtures/frames.bin
+
+# Needs a live session capture under captures/ (never committed): skips without one.
+printf '%-32s ' apac_integration_test
+c++ -std=c++11 -O2 -w -fno-exceptions -fno-rtti -Iapac_decoder/include -Ihook -Ihook/audio -x c++ \
+    tests/apac_integration_test.c hook/audio/apap_crypto.c hook/audio/spatial_downmix.c \
+    hook/audio/apac_bridge.cpp apac_decoder/src/*.cpp -o "$OUT/apac_integration"
+"$OUT/apac_integration"
+
 python3 tests/test_airplay_profile.py
 python3 wireless/si/test_si_guard_layout.py
 
@@ -170,6 +262,9 @@ sh scripts/test_install_payload.sh
 
 printf '%-32s ' install_wireless_test
 sh scripts/test_install_wireless.sh
+
+printf '%-32s ' install_audio_test
+sh scripts/test_install_audio.sh
 
 printf '%-32s ' altscreen_view_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ialtscreen_render \

@@ -36,6 +36,9 @@ service; it exits only on its own failure, a reboot or an explicit maintenance a
 
 Lifecycle semantics:
 
+- `carplay_startup.sh` derives the hook's `AUDIO_*` policy from the one line
+  (`AUDIO_AMP_MODE`) the installer wrote to `hooks/carplay_audio.env`; no file means
+  stock audio ([`docs/audio/README.md`](../../docs/audio/README.md));
 - `carplay_startup.sh` checks `dio_manager`, the hook and both helper scripts,
   atomically writes its PID to `/tmp/carplay_supervisor.owner`, starts
   `carplay_monitor.sh` in the background with `LD_PRELOAD` cleared, then `exec`s

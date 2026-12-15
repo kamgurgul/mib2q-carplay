@@ -13,6 +13,8 @@
 #       * smartphone_integrator.json  - replace the "carplay" child by path, and the
 #                                       "gal" (Android Auto) child when the release has it
 #       * dio_manager.json            - register every iAP2 message ID the hook relies on
+#       * deva-ctrl-qc.so (+ Speaker_cal.acdb for 5.1.2) - multichannel audio driver patch,
+#                                       only with an external amplifier (Spatial Audio stage)
 # No CRC gymnastics, no lock dir. All or nothing: every file is copied next to its
 # destination and both configs are edited into temporary files first; only when all of
 # that worked does anything go live, by renames. A failure before that replaces nothing.
@@ -50,6 +52,9 @@ flat_dest() {
         libaltscreen111_mhi2q.so|altscreen_render) echo "$HOOKS/$1" ;;  # optional AltScreen
         libaa_cluster_hook.so|aa_startup.sh) echo "$HOOKS/$1" ;;          # optional Android Auto
         nav_boost) echo "$HOOKS/$1" ;;                                   # optional power-on navigation boost
+        libcarplay_apac.so|scene_masknet_c.bin) echo "$HOOKS/$1" ;;      # optional Spatial Audio decoder, UpMix net
+        carplay_badge_20.png|carplay_badge_51.png|carplay_dolby_atmos.png)
+            echo "/mnt/app/eso/hmi/lsd/images/$1" ;;                     # optional audio format badges
         2199999.png) echo "/mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh/$1" ;;  # optional PDC OPS background over CarPlay
         *) return 1 ;;
     esac
@@ -58,6 +63,7 @@ flat_dest() {
 # unaffected. AltScreen (cluster VIDEO renderer + CarPlay hook, see
 # docs/deploy/altscreen-mhi2q.md) and Android Auto (gal launcher + cluster hook,
 # see docs/android-auto/overview.md).
+AUDIO_ASSETS="libcarplay_apac.so scene_masknet_c.bin carplay_badge_20.png carplay_badge_51.png carplay_dolby_atmos.png"
 OPTIONAL_ASSETS="libaltscreen111_mhi2q.so altscreen_render libaa_cluster_hook.so aa_startup.sh nav_boost 2199999.png"
 
 CFG=/mnt/system/etc/eso/production/smartphone_integrator.json
@@ -682,6 +688,304 @@ prepare_wireless_and_flush() {
     return 0
 }
 
+# ==== Spatial Audio, Dolby Atmos and UpMix (luka-dev hook/audio) ==========================
+# Optional stage, run before activating the wired payload, for a release that carries binpatch.py.
+# The hook processes samples only on an external amplifier (Bang & Olufsen / Bose) with the
+# 6-channel deva-ctrl-qc.so patch (8-channel + Speaker_cal.acdb on a B&O J525 flashed with
+# upstream's 5.1.2 firmware, which leaves /HBpersistence/SWDL/amp_512).  This stage records the
+# result as one line, AUDIO_AMP_MODE, in $AUDIO_ENV; carplay_startup.sh and the MMI derive
+# everything from it (no file = stock).  Unlike upstream, the driver of an internal amplifier
+# stays stock: it has no 5.1 path, and its 24 kHz voice / 48 kHz navigation formats come only
+# with the patch.  binpatch.py (upstream's, run under M.I.B.'s MicroPython) finds every patch
+# site by its stock bytes; a driver it does not know stays stock.  Uninstall restores
+# deva-ctrl-qc.so and Speaker_cal.acdb from *.carplay-stock.
+# BEGIN shared audio rollback (both mods must work from custom.sh alone)
+DEVA_LIB=/mnt/app/armle/lib/dll/deva-ctrl-qc.so
+ACDB_FILE=/mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb
+AUDIO_ENV=/mnt/app/root/hooks/carplay_audio.env
+
+# POSIX cksum includes the byte count. Read through stdin so renames do not
+# affect it. These receipts detect firmware replacements, not malicious input.
+audio_id() {
+    [ -s "$1" ] && [ ! -L "$1" ] || return 1
+    sum=$(cksum < "$1") || return 1
+    set -- $sum
+    [ "$#" -ge 2 ] || return 1
+    printf '%s-%s\n' "$1" "$2"
+}
+
+# 0 = installed by us with the corresponding backup, 2 = unowned/replaced,
+# 1 = our patch is still live but we cannot safely recover it.
+audio_owned() {
+    [ -f "$1.carplay-audio" ] || return 2
+    read -r variant installed original < "$1.carplay-audio" || return 1
+    case $1:$variant in
+        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$ACDB_FILE":acdb_512) ;;
+        *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
+    esac
+    current=$(audio_id "$1") || return 1
+    [ "$current" = "$installed" ] || return 2
+    saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$original" ] || {
+        echo "FAILED missing or changed audio backup for $1"; return 1
+    }
+}
+
+# Stage next to each destination. Keep the previous pair and policy until
+# every rename succeeds, including across /mnt/app and /mnt/system.
+audio_begin() { audio_targets=; audio_drop=; }
+audio_stage() {
+    [ -s "$1" ] && [ ! -L "$2" ] || return 1
+    audio_targets="$audio_targets $2"
+    cp -p "$1" "$2.audio-new.$$" && chmod "$3" "$2.audio-new.$$" || return 1
+    if [ -e "$2" ]; then
+        [ -f "$2" ] && cp -p "$2" "$2.audio-prev.$$" || return 1
+    fi
+}
+audio_cancel() {
+    for f in $audio_targets; do rm -f "$f.audio-new.$$" "$f.audio-prev.$$"; done
+}
+audio_commit() {
+    applied=
+    for dest in $audio_targets; do
+        if ! mv -f "$dest.audio-new.$$" "$dest"; then
+            echo "FAILED activate $dest; rolling back audio"
+            for f in $applied; do
+                if [ -f "$f.audio-prev.$$" ]; then
+                    mv -f "$f.audio-prev.$$" "$f" || {
+                        echo "FAILED rollback $f; saved previous copy in $f.audio-prev.$$"; return 1
+                    }
+                else
+                    rm -f "$f" || return 1
+                fi
+            done
+            audio_cancel
+            return 1
+        fi
+        applied="$dest $applied"
+    done
+    audio_cancel
+    for f in $audio_drop; do rm -f "$f" || return 1; done
+    return 0
+}
+
+audio_stage_restore() {
+    audio_owned "$1"; owned=$?
+    case $owned in
+        0) audio_stage "$1.carplay-stock" "$1" "$2" || return 1
+           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio" ;;
+        2) if [ -e "$1.carplay-stock" ]; then
+               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched"
+           fi ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+restore_audio() {
+    audio_begin
+    audio_stage_restore "$DEVA_LIB" 755 && audio_stage_restore "$ACDB_FILE" 644 ||
+        { audio_cancel; return 1; }
+    audio_commit
+}
+# END shared audio rollback
+
+AUDIO_FILES="$HOOKS/libcarplay_apac.so $HOOKS/scene_masknet_c.bin /mnt/app/eso/hmi/lsd/images/carplay_badge_20.png
+/mnt/app/eso/hmi/lsd/images/carplay_badge_51.png /mnt/app/eso/hmi/lsd/images/carplay_dolby_atmos.png"
+
+# Bytes of an RCC E2P read ("0xADDR b0 b1 ..." lines), one per line; empty on any failure.
+e2p_bytes() {
+    out=/tmp/carplay_e2p.$$
+    $1 > "$out" 2>/dev/null &
+    p=$!; i=0
+    while kill -0 $p 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+    kill $p 2>/dev/null
+    while read -r addr rest; do
+        case $addr in 0x*|0X*) ;; *) continue ;; esac
+        for tok in $rest; do
+            while [ -n "$tok" ]; do
+                b=${tok%"${tok#??}"}; tok=${tok#??}
+                case $b in [0-9a-fA-F][0-9a-fA-F]) echo "$b" ;; *) break ;; esac
+            done
+        done
+    done < "$out"
+    rm -f "$out"
+}
+
+# Coding byte 0xFC: 02 = Sound_System 2 (external amplifier), 01 = internal.
+E2P_AMP_READ=${E2P_AMP_READ:-"on -f rcc /usr/apps/modifyE2P r FC 1"}
+read_amp() {
+    set -- $(e2p_bytes "$E2P_AMP_READ")
+    case ${1:-} in 02) AMP=external ;; 01) AMP=internal ;; *) AMP=unknown ;; esac
+}
+
+# Left on RCC by upstream's amp_upgrade_SWUP (B&O J525 5.1.2 firmware).
+AMP512_MARKERS=${CARPLAY_AMP512_MARKERS:-"/net/rcc/mnt/efs-persist/SWDL/amp_512 /HBpersistence/SWDL/amp_512"}
+has_amp_512_marker() {
+    for m in $AMP512_MARKERS; do [ -f "$m" ] && return 0; done
+    return 1
+}
+swdl_reachable() {
+    for m in $AMP512_MARKERS; do [ -d "${m%/*}" ] && return 0; done
+    return 1
+}
+
+# A legacy installation has no receipt. Only adopt its backup if applying
+# this patch to the backup reproduces the entire live file byte for byte.
+audio_receipt() {
+    live_id=$(audio_id "$2") && stock_id=$(audio_id "$3") || return 1
+    printf '%s %s %s\n' "$1" "$live_id" "$stock_id" > "$audio_work.id" &&
+        audio_stage "$audio_work.id" "$4.carplay-audio" 644
+}
+binpatch() { "$mp" -X heapsize=8M "$RES/binpatch.py" "$@"; }
+audio_probe() {
+    rm -f "$audio_work.check"
+    binpatch "$1" "$2" "$audio_work.check" >/dev/null 2>&1
+}
+
+# Resolve the exact stock source before changing variants. Never use an
+# arbitrary .carplay-stock just because a previous installation left it there.
+audio_source() {
+    source_file=$1
+    active_variant=stock
+    audio_owned "$1"; owned=$?
+    case $owned in
+        0) source_file=$1.carplay-stock; active_variant=$variant; return 0 ;;
+        1) return 1 ;;
+    esac
+    for v in $2; do
+        audio_probe "$v" "$1"; probe=$?
+        if [ "$probe" = 3 ]; then
+            if ! audio_probe "$v" "$1.carplay-stock" || ! cmp -s "$audio_work.check" "$1"; then
+                echo "FAILED $1 is patched without a matching stock backup"; return 1
+            fi
+            source_file=$1.carplay-stock
+            active_variant=$v
+            return 0
+        fi
+    done
+    return 0
+}
+
+# $1 = target path, $2 = stock source, $3 = patch name, $4 = mode.
+# Only a stock file which the patcher accepts can refresh a stale backup.
+stage_patch() {
+    rm -f "$audio_work.patch"
+    binpatch "$3" "$2" "$audio_work.patch" >/dev/null || return 2
+    [ -s "$audio_work.patch" ] || return 1
+    if [ "$2" = "$1" ]; then
+        audio_stage "$1" "$1.carplay-stock" "$4" || return 1
+    fi
+    audio_receipt "$3" "$audio_work.patch" "$2" "$1" || return 1
+    if ! cmp -s "$audio_work.patch" "$1"; then
+        audio_stage "$audio_work.patch" "$1" "$4" || return 1
+    fi
+    return 0
+}
+
+stage_audio_mode() {
+    echo "  AUDIO_AMP_MODE=$1"
+    printf 'export AUDIO_AMP_MODE=%s\n' "$1" > "$audio_work.env" &&
+        audio_stage "$audio_work.env" "$AUDIO_ENV" 644
+}
+
+prepare_audio() {
+    read_amp
+    if ! find_mp || [ ! -s "$DEVA_LIB" ]; then
+        echo "  WARN no MicroPython or audio driver; keeping stock audio policy"
+        stage_audio_mode stock; return $?
+    fi
+    audio_source "$DEVA_LIB" "deva_512 deva" || return 1
+    driver_src=$source_file; driver_live=$active_variant
+    if [ "$AMP" != external ]; then
+        case $driver_live in
+            stock) echo "  $DEVA_LIB left stock ($AMP amplifier: no 5.1 path)"
+                   stage_audio_mode stock; return $? ;;
+            deva)  # Keep a verified existing rate upgrade without enabling surround.
+                   audio_receipt deva "$DEVA_LIB" "$driver_src" "$DEVA_LIB" &&
+                       stage_audio_mode internal; return $? ;;
+            deva_512) # Keep an existing matched pair only while hardware is uncertain.
+                   if [ "$AMP" != unknown ] || { swdl_reachable && ! has_amp_512_marker; }; then
+                       echo "FAILED 8ch driver present but amplifier upgrade not confirmed"; return 1
+                   fi ;;
+            *) return 1 ;;
+        esac
+    fi
+    if has_amp_512_marker || { [ "$driver_live" = deva_512 ] && ! swdl_reachable; }; then
+        if [ -s "$ACDB_FILE" ]; then
+            audio_source "$ACDB_FILE" acdb_512 || return 1
+            stage_patch "$ACDB_FILE" "$source_file" acdb_512 644; rc=$?
+            if [ "$rc" = 0 ]; then
+                stage_patch "$DEVA_LIB" "$driver_src" deva_512 755; rc=$?
+                if [ "$rc" = 0 ]; then
+                    stage_audio_mode external_512; return $?
+                fi
+            fi
+            [ "$rc" = 2 ] || return 1
+            audio_cancel
+            audio_begin
+        fi
+        [ "$driver_live" != deva_512 ] || {
+            echo "FAILED cannot verify the existing 8ch driver and calibration"; return 1
+        }
+        echo "  WARN 5.1.2 unavailable; checking 5.1"
+    fi
+    stage_patch "$DEVA_LIB" "$driver_src" deva 755; rc=$?
+    case $rc in
+        0) ;;
+        2) [ "$driver_live" = stock ] || {
+               echo "FAILED cannot convert the current driver to 6ch"; return 1
+           }
+           echo "  WARN unrecognized audio driver; leaving it untouched"
+           stage_audio_mode stock; return $? ;;
+        *) return 1 ;;
+    esac
+    # A downgrade needs both stock calibration and the six-channel driver.
+    if [ "$driver_live" = deva_512 ] || [ -f "$ACDB_FILE.carplay-audio" ]; then
+        audio_source "$ACDB_FILE" acdb_512 || return 1
+        if [ "$active_variant" = acdb_512 ]; then
+            audio_stage "$source_file" "$ACDB_FILE" 644 || return 1
+            audio_drop="$audio_drop $ACDB_FILE.carplay-stock $ACDB_FILE.carplay-audio"
+        elif [ "$driver_live" = deva_512 ]; then
+            audio_probe acdb_512 "$ACDB_FILE" || return 1
+        fi
+    fi
+    stage_audio_mode external
+}
+
+install_audio() {
+    audio_work=/tmp/carplay_audio.$$
+    audio_begin
+    if prepare_audio; then
+        audio_commit; result=$?
+    else
+        audio_cancel; result=1
+    fi
+    rm -f "$audio_work.check" "$audio_work.patch" "$audio_work.env" "$audio_work.id"
+    return "$result"
+}
+
+# An explicit build mode handles copying a new release over an older SD card.
+# Legacy cards without a mode can have either all six files or none.
+audio_count=0
+audio_mode=auto
+if [ "$ACTION" = install ] && [ -e "$RES/audio.mode" ]; then
+    audio_mode=$(cat "$RES/audio.mode") || exit 1
+    case $audio_mode in 0|1) ;; *) echo "FAILED invalid audio.mode"; exit 1 ;; esac
+fi
+if [ "$audio_mode" != 0 ]; then
+    OPTIONAL_ASSETS="$OPTIONAL_ASSETS $AUDIO_ASSETS"
+    if [ "$ACTION" = install ]; then
+        for a in binpatch.py $AUDIO_ASSETS; do
+            [ -e "$RES/$a" ] || continue
+            [ -s "$RES/$a" ] && [ -f "$RES/$a" ] || { echo "FAILED empty audio asset $a"; exit 1; }
+            audio_count=$((audio_count+1))
+        done
+        case $audio_mode:$audio_count in
+            auto:0|auto:6|1:6) ;;
+            *) echo "FAILED incomplete audio stage ($audio_count of 6 files)"; exit 1 ;;
+        esac
+    fi
+fi
+
 echo "custom.sh: CarPlay $ACTION"
 echo "Remounting app and system read-write..."
 mount -uw /mnt/app    2>/dev/null || true
@@ -731,6 +1035,13 @@ install)
     # 2. Both config edits, into temporary files next to the live ones.
     patch_json || abort_install
     patch_dio || abort_install
+    # Complete audio preparation before replacing the running installation.
+    if [ "$audio_count" = 6 ]; then
+        echo "Audio (Spatial Audio, UpMix):"
+        install_audio || { echo "FAILED audio setup"; abort_install; }
+    else
+        restore_audio || { echo "FAILED restore stock audio"; abort_install; }
+    fi
     # 3. Go live: renames only.
     while IFS='|' read -r tmp dest; do
         mv -f "$tmp" "$dest" || { echo "FAILED activate $dest"; partial_install; }
@@ -755,6 +1066,9 @@ install)
         [ -e "$m" ] && rm -f "$m" && echo "  removed $m (1.5 setting, no longer read)"
     done
     sync
+    if [ "$audio_count" = 0 ]; then
+        rm -f $AUDIO_FILES "$AUDIO_ENV" || partial_install
+    fi
     # 4. Wireless CarPlay (optional; wired CarPlay above is already complete).
     WIRELESS_WARN=
     if [ -f "$RES/wireless/manifest.json" ]; then
@@ -799,8 +1113,10 @@ install)
     fi
     ;;
 uninstall)
-    # Restore in-place patched configs first; keep wrapper scripts intact if restore fails.
+    # Restore in-place patched configs and the audio driver first; keep wrapper scripts intact
+    # if a restore fails.
     restore_fail=0
+    restore_audio || { rm -f "$LIST"; echo "FAILED restore audio"; exit 1; }
     for orig in "$CFG" "$DIO"; do
         bak=$orig.carplay-stock
         [ -e "$bak" ] || continue
@@ -827,6 +1143,8 @@ uninstall)
         rm -f "$dest"
     done < "$LIST"
     rm -f "$LIST"
+    # Audio: also what an earlier release installed when this one does not carry it.
+    rm -f $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
     # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.
     uninstall_wireless_status=0
     if [ -e "$SI_BIN.carplay-stock" ]; then

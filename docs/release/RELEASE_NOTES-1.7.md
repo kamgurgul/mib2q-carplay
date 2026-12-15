@@ -2,6 +2,29 @@
 
 **Unreleased.** You can now assign a CarPlay screen to each console button, launch
 iPhone apps from favorite buttons 1–8 and choose when turns appear on the cockpit and HUD.
+Cars with a Bang & Olufsen or Bose amplifier get Spatial Audio and UpMix.
+
+## Spatial Audio and UpMix
+
+With an external amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays in
+5.1. Stereo apps can be upmixed: open **Connection Manager → Options → CarPlay settings**
+and set **UpMix** to **Off**, **Normal** or **Intense** (default). **Sound → Sound effects →
+Sound processing** keeps separate settings for radio and media, CarPlay stereo and CarPlay 5.1.
+Reconnect the iPhone after changing **Spatial Audio**.
+
+The installer checks the amplifier. For an external amplifier it patches the audio
+driver and saves a backup. Uninstall verifies both files before restoring the backup
+and leaves newer firmware files in place. Cars with the MMI's built-in amplifier
+keep stereo sound and the stock driver. The two settings are greyed out.
+
+## Faster Siri and calls, CarPlay remembered
+
+On every car, Siri, navigation prompts and calls start sooner over CarPlay.
+
+If CarPlay was playing when you switched the car off, the MMI no longer starts the radio
+at the next start. It stays silent until the iPhone connects and CarPlay continues. Pick
+another source, or let CarPlay stop playing while the car is on, and the radio is
+remembered again. Using Android Auto does not set the CarPlay restart flag.
 
 ## Console button shortcuts
 
@@ -33,7 +56,7 @@ for 600 ms for the Audi function. Turn it off to open CarPlay as soon as you pre
 - When wireless CarPlay is active, USB takeover requires a matching address or a
   matching, non-generic phone name. Use distinct names for iPhones that share the car.
 - Wireless startup, hotspot recovery and disconnect diagnostics have been updated.
-  The existing audio setup and hardware MFi authentication are unchanged.
+  Hardware MFi authentication is unchanged.
 
 ## Install or update
 

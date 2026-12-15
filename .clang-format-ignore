@@ -23,3 +23,23 @@ hook/framework/airplay_seams.c
 hook/framework/http210_seams.*
 hook/framework/ap_status.h
 tests/wireless_media_contract_test.c
+# Spatial Audio / UpMix from luka-dev/mib2q-carplay-rgi main 5de7216, verbatim (with hook/audio/**
+# above): the APAC decoder port and upstream's audio host tests.
+apac_decoder/**
+tests/mocks/**
+tests/aac_fifo_test.c
+tests/apac_integration_test.c
+tests/apac_type103_test.c
+tests/apap_lifecycle_test.c
+tests/audio_interposer_test.c
+tests/buffered_pcm_switch_test.c
+tests/feedback_clock_test.c
+tests/media_route_test.c
+tests/media_transport_test.c
+tests/pcm_io_test.c
+tests/receiver_wait_test.c
+tests/rt_upmix_guard_test.c
+tests/scene_centre_test.c
+tests/soundcheck_test.c
+tests/spatial_downmix_test.c
+tests/stereo_upmix_test.c

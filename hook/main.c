@@ -22,6 +22,12 @@
 #if HOOK_WIRELESS
 #include "wireless/wireless_hook.h"
 #endif
+/* HOOK_AUDIO=0 (scripts/build_hook.sh) leaves the type-103 audio module (Spatial Audio,
+ * UpMix, luka-dev hook/audio) and its QSA/AirPlay audio interposers out of the build:
+ * stock CarPlay audio, no libcarplay_apac.so. */
+#if HOOK_AUDIO
+#include "audio/audio_hook.h"
+#endif
 
 const hook_module_def_t* const hook_module_table[] = {
 #if HOOK_WIRELESS
@@ -30,8 +36,20 @@ const hook_module_def_t* const hook_module_table[] = {
      * dio_manager runs in wireless owner mode. */
     &wireless_module_def,
 #endif
-    &rgd_module_def,      &coverart_module_def, &applinks_module_def,     &altzoom_module_def,
-    &tel_module_def,      &vehicle_module_def,  &maps_profile_module_def, &media_nav_module_def,
+    &rgd_module_def,
+    &coverart_module_def,
+    &applinks_module_def,
+    &altzoom_module_def,
+    &tel_module_def,
+    &vehicle_module_def,
+    &maps_profile_module_def,
+    &media_nav_module_def,
+#if HOOK_AUDIO
+    /* Last, as upstream.  Processes samples only when the installer found an external
+     * amplifier (AUDIO_EXTERNAL_AMP=1 from carplay_startup.sh). */
+    &audio_module_def,
+    &upmix_level_module_def,
+#endif
 };
 
 const size_t hook_module_table_count = sizeof(hook_module_table) / sizeof(hook_module_table[0]);

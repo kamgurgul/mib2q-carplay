@@ -1,12 +1,13 @@
 #!/bin/bash
-# Build the CarPlay LD_PRELOAD hook (libcarplay_hook.so) for QNX/ARMv7 in Docker.
+# Build the CarPlay LD_PRELOAD hook (libcarplay_hook.so + libcarplay_apac.so) for QNX/ARMv7 in Docker.
 #
 # Uses the self-contained image `qnx65-armv7-toolchain`
 # (https://github.com/luka-dev/qnx65-armv7-toolchain, GCC 8.5).  The hook links only -lz -lsocket (both in the SDP),
 # plus, for wireless CarPlay, Opus built here from the pinned xiph.org release.
 #
-#   ./scripts/build_hook.sh                        # the one production image (wired + wireless)
+#   ./scripts/build_hook.sh                        # the one production image (wired + wireless + audio)
 #   HOOK_WIRELESS=0 ./scripts/build_hook.sh        # wired only: no wireless module, seams or bridge
+#   HOOK_AUDIO=0 ./scripts/build_hook.sh           # no type-103 audio module (stock CarPlay audio)
 #   LOG_RGD_PACKET_RAW=1 ./scripts/build_hook.sh   # + raw RGD packet hex dumps
 #
 # Wireless CarPlay (luka-dev MHI2Q-2026-12-06): hook/wireless, the receiver bridge
@@ -14,11 +15,18 @@
 # carplay_startup.sh runs dio_manager in wireless owner mode (CARPLAY_DIO_OWNER_MODE=wireless).
 # Pairing is hook/wireless/pairing_oss.c (Monocypher), not upstream's AccessorySDK build.
 #
+# Audio (luka-dev hook/audio: Spatial Audio, Dolby Atmos, UpMix): the type-103 module and its
+# QSA/AirPlay audio interposers, plus the optional APAC decoder libcarplay_apac.so, dlopen'd
+# only for an enabled buffered Spatial stream (no DT_NEEDED edge).  It is C++ with a C seam,
+# linked with gcc so libstdc++ (absent on the unit) never lands in DT_NEEDED.  Every sample
+# path is inert unless carplay_startup.sh exports AUDIO_EXTERNAL_AMP=1 (installer: external
+# amplifier and patched deva-ctrl-qc.so).
+#
 # NOTE: this is GCC 8.5, not the stock QNX 4.4.2.  The hook uses no __thread
 # (verified) so the emutls trap does not apply; the build asserts emutls==0 below.
 set -e
 
-[ "$#" -eq 0 ] || { echo "usage: [HOOK_WIRELESS=0] ./scripts/build_hook.sh"; exit 2; }
+[ "$#" -eq 0 ] || { echo "usage: [HOOK_WIRELESS=0] [HOOK_AUDIO=0] ./scripts/build_hook.sh"; exit 2; }
 
 IMG=qnx65-armv7-toolchain:latest
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -34,9 +42,13 @@ LOG_RGD_PACKET_RAW="${LOG_RGD_PACKET_RAW:-0}"
 HOOK_WIRELESS="${HOOK_WIRELESS:-1}"
 [[ "$HOOK_WIRELESS" == "0" || "$HOOK_WIRELESS" == "1" ]] || { echo "Invalid HOOK_WIRELESS (0|1)"; exit 1; }
 
-# HOOK_AUDIO=0: this fork has no type-103 audio module (upstream's Spatial Audio / UpMix);
-# wireless audio then owns AirPlayAudioFormatToASBD for its AAC/Opus streams.
-CFLAGS_EXTRA="-D__QNX__ -DHOOK_WIRELESS=$HOOK_WIRELESS -DHOOK_AUDIO=0"
+# HOOK_AUDIO=1 builds the type-103 audio module and libcarplay_apac.so.  Whether it touches any
+# sample is decided on the unit, from the amplifier and audio driver the installer found.
+HOOK_AUDIO="${HOOK_AUDIO:-1}"
+[[ "$HOOK_AUDIO" == "0" || "$HOOK_AUDIO" == "1" ]] || { echo "Invalid HOOK_AUDIO (0|1)"; exit 1; }
+# The one definition of the APAC decoder and upmix DSP compiler flags.
+. "$SCRIPT_DIR/apac_flags.sh"
+CFLAGS_EXTRA="-D__QNX__ -DHOOK_WIRELESS=$HOOK_WIRELESS -DHOOK_AUDIO=$HOOK_AUDIO"
 # CARPLAY_WIRELESS_ALT: the wireless module admits stream 111 (cluster) and derives its key;
 # libaltscreen111_mhi2q.so takes it through hook/wireless/altscreen_bridge.c.
 [ "$HOOK_WIRELESS" = 1 ] && CFLAGS_EXTRA="$CFLAGS_EXTRA -DCARPLAY_WIRELESS_ALT=1"
@@ -93,50 +105,104 @@ if [ "$HOOK_WIRELESS" = 1 ]; then
     fi
 fi
 
-echo "=== CarPlay Hook Build (Docker $IMG, wireless=$HOOK_WIRELESS) ==="
+echo "=== CarPlay Hook Build (Docker $IMG, wireless=$HOOK_WIRELESS, audio=$HOOK_AUDIO) ==="
 
-MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src -e HOOK_WIRELESS="$HOOK_WIRELESS" "$IMG" bash -c '
+MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src -e HOOK_AUDIO="$HOOK_AUDIO" -e HOOK_WIRELESS="$HOOK_WIRELESS" "$IMG" bash -c '
   set -e
   export PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
   export QNX_HOST=/opt/qnx650/host/linux/x86 QNX_TARGET=/opt/qnx650/target/qnx6
   CC=arm-unknown-nto-qnx6.5.0eabi-gcc
   NM=arm-unknown-nto-qnx6.5.0eabi-nm
   READELF=arm-unknown-nto-qnx6.5.0eabi-readelf
+  CXX=arm-unknown-nto-qnx6.5.0eabi-g++
+  OBJ=/tmp/hookobj
+  rm -rf $OBJ; mkdir -p $OBJ
+  fail() { echo "REJECTED: $*"; exit 1; }
+  DSP_OBJS=""
+  rm -f /src/build/libcarplay_apac.so
+  if [ "$HOOK_AUDIO" = 1 ]; then
+    # The APAC decoder port and its C shim (flags: scripts/apac_flags.sh).
+    CXXFLAGS="'"$APAC_CXXFLAGS_NOINC"' -I/src/apac_decoder/include -I/src/hook/audio"
+    for f in /src/apac_decoder/src/*.cpp /src/hook/audio/apac_bridge.cpp; do
+        $CXX $CXXFLAGS -c "$f" -o "$OBJ/cxx_$(basename "$f" .cpp).o"
+    done
+    echo "  compiled $(ls $OBJ/cxx_*.o | wc -l | tr -d " ") APAC decoder objects"
+    # Optional decoder library. One versioned C function table is its only
+    # contract with libcarplay_hook.so.
+    APAC_SO=$OBJ/libcarplay_apac.so
+    $CC -shared -fPIC -O2 $OBJ/cxx_*.o -o $APAC_SO \
+        -Wl,--gc-sections -Wl,-soname,libcarplay_apac.so -lm
+    n=$($NM $APAC_SO 2>/dev/null | grep -ci emutls || true)
+    [ "$n" = "0" ] || fail "APAC: $n emutls symbols present"
+    n=$($NM $APAC_SO 2>/dev/null | grep -cE "__cxa_throw|__cxa_allocate_exception|__gxx_personality|_ZTI|_ZTS|_ZTV" || true)
+    [ "$n" = "0" ] || fail "APAC: $n exception/RTTI symbols"
+    n=$($NM -D --undefined-only $APAC_SO 2>/dev/null | grep -cE "_Znw|_Zna|_ZdlPv|_ZdaPv|__cxa_guard|_ZSt|_ZNSt" || true)
+    [ "$n" = "0" ] || fail "APAC: $n C++ runtime/STL symbols"
+    n=$($READELF -d $APAC_SO | grep -c libstdc || true)
+    [ "$n" = "0" ] || fail "APAC links libstdc++"
+    init_size=$($READELF -W -S $APAC_SO | awk "\$2 == \".init_array\" { print \$6 }")
+    [ "$init_size" = "000004" ] || fail "APAC: .init_array size=$init_size (expected compiler-only 000004)"
+    n=$($NM -D $APAC_SO | grep -c " T spa_apac_codec_get_api" || true)
+    [ "$n" = "1" ] || fail "APAC: versioned C API export missing/duplicated"
+    cp "$APAC_SO" /src/build/libcarplay_apac.so
+    echo "  built build/libcarplay_apac.so (emutls=0 exceptions=0 rtti=0 stl=0)"
+  fi
   cd /src/hook
   SRCS="framework/logging.c framework/state_trace.c framework/signal_guard.c framework/bus.c \
         framework/iap2_protocol.c framework/hook_framework.c \
         routeguidance/rgd_tlv.c routeguidance/rgd_hook.c coverart/jpeg_safety.c coverart/coverart_stream.c coverart/coverart_hook.c applinks/applinks_hook.c \
         altzoom/altzoom_hook.c telephony/tel_hook.c vehicle/vehicle_hook.c mapsprofile/maps_profile.c media/media_nav_hook.c \
         main.c"
+  if [ "$HOOK_AUDIO" = 1 ] || [ "$HOOK_WIRELESS" = 1 ]; then
+      SRCS="$SRCS framework/airplay_seams.c audio/aac_bridge.c"
+  fi
   WIRELESS_LIBS=""
   INCLUDES="-I."
   if [ "$HOOK_WIRELESS" = 1 ]; then
       # AirPlay/HTTP seams, the wireless module, pairing (Monocypher), the AAC converter and
       # the receiver bridge (one wrapper per wireless/receiver_bridge source).
-      SRCS="$SRCS framework/airplay_seams.c framework/http210_seams.c \
+      SRCS="$SRCS framework/http210_seams.c \
             wireless/stock210_abi.c wireless/wireless_hook.c wireless/media.c wireless/mainhigh_control.c \
             wireless/iap_channel.c wireless/advertisement.c wireless/audio_codec.c wireless/audio_queue.c \
             wireless/audio_stream.c wireless/pairing_oss.c wireless/pairing_crypto.c \
-            wireless/monocypher/monocypher.c wireless/monocypher/monocypher-ed25519.c audio/aac_bridge.c \
+            wireless/monocypher/monocypher.c wireless/monocypher/monocypher-ed25519.c \
             wireless/dio_bridge_capture.c wireless/dio_bridge_control.c wireless/dio_bridge_property.c \
             wireless/dio_bridge_si_transport.c wireless/dio_bridge_now_playing.c wireless/dio_bridge_si_state.c \
             wireless/dio_bridge_si_location.c wireless/altscreen_bridge.c"
       INCLUDES="$INCLUDES -I/src/build/wireless-codecs/opus-qnx/include"
       WIRELESS_LIBS="/src/build/wireless-codecs/opus-qnx/libopus.a"
   fi
+  if [ "$HOOK_AUDIO" = 1 ]; then
+      SRCS="$SRCS audio/spatial_downmix.c audio/apap_crypto.c audio/apap_lifecycle.c \
+            audio/apac_codec_loader.c audio/audio_hook.c audio/upmix_level.c"
+      # The upmix DSP (per-period realtime work) gets its own optimisation flags.
+      DSP_CFLAGS="-fPIC -O2 -std=gnu99 -fvisibility=hidden -fdata-sections -ffunction-sections \
+                  -mfpu=neon -mfloat-abi=softfp '"$CFLAGS_EXTRA"' -I. '"$UPMIX_DSP_CFLAGS"'"
+      for f in '"$UPMIX_DSP_SRCS"'; do
+          o=$OBJ/dsp_$(basename "$f" .c).o
+          $CC $DSP_CFLAGS -c "$f" -o "$o"
+          DSP_OBJS="$DSP_OBJS $o"
+      done
+  fi
   $CC -shared -fPIC -O2 -std=gnu99 -fvisibility=hidden -fdata-sections -ffunction-sections \
       -mfpu=neon -mfloat-abi=softfp '"$CFLAGS_EXTRA"' \
-      $INCLUDES $SRCS $WIRELESS_LIBS -o /tmp/libcarplay_hook.so -Wl,--gc-sections \
+      $INCLUDES $SRCS $DSP_OBJS $WIRELESS_LIBS -o /tmp/libcarplay_hook.so -Wl,--gc-sections \
       -Wl,--version-script=/src/hook/carplay_hook.exports.map -lz -lsocket -lm
   cp /tmp/libcarplay_hook.so /src/build/libcarplay_hook.so
   # The LD_PRELOAD ABI is an exact allowlist: hidden-by-default compilation plus
   # the version script, checked against what actually landed in .dynsym.
   awk "/global:/{g=1;next} /local:/{g=0} g{gsub(/[;[:space:]]/,\"\"); if(length) print}" \
       /src/hook/carplay_hook.exports.map | sort > /tmp/exports_expected
+  if [ "$HOOK_AUDIO" = 0 ]; then
+      grep -Ev "^(AudioSession|AudioStream|AirTunesServer_|AirPlayReceiverServerPlatformCopyProperty|snd_pcm_|_ZN3dio)" /tmp/exports_expected > /tmp/no_audio
+      mv /tmp/no_audio /tmp/exports_expected
+  fi
   if [ "$HOOK_WIRELESS" = 0 ]; then
-      # The wired build also handles the Media App console key.
-      grep -E "^(AirPlayReceiverSessionRequestUI|CinemoCreateIAP|_ZN12NmeTransport4RecvER8NmeArrayIhE|_ZN12NmeTransport4SendEPKhjPj|_ZN14NmeIAP2Message6DecodeEPKhi|_ZNK14NmeIAP2Message6EncodeER8NmeArrayIhE)$" \
-          /tmp/exports_expected > /tmp/exports_expected_wired
+      pat="CinemoCreateIAP|_ZN12NmeTransport|_ZN14NmeIAP2Message|_ZNK14NmeIAP2Message|AirPlayReceiverSessionRequestUI"
+      if [ "$HOOK_AUDIO" = 1 ]; then
+          pat="$pat|AirPlayCopyServerInfo|AirPlayReceiverSession(Control|Setup|TearDown)|AirPlayAudioFormatToASBD|AudioSession|AudioStream|AirTunesServer_|AirPlayReceiverServerPlatformCopyProperty|snd_pcm_|_ZN3dio"
+      fi
+      grep -E "^($pat)" /tmp/exports_expected > /tmp/exports_expected_wired
       mv /tmp/exports_expected_wired /tmp/exports_expected
   fi
   # nm reads a container-local copy: on some bind mounts (Docker Desktop on Windows)
@@ -154,6 +220,17 @@ MSYS_NO_PATHCONV=1 docker run --rm --platform=linux/amd64 -v "$DOCKER_SRC":/src 
   # No C++ runtime: the head unit has no libstdc++ for this library.
   n=$($READELF -d /tmp/check_hook.so | grep -c libstdc || true)
   [ "$n" = "0" ] || { echo "REJECTED: the hook links libstdc++"; exit 1; }
+  n=$($NM -D --undefined-only /tmp/check_hook.so | grep -cE "_Znw|_Zna|_ZdlPv|_ZdaPv|__cxa_guard|_ZSt|_ZNSt" || true)
+  [ "$n" = "0" ] || fail "$n C++ runtime/STL symbols in the hook"
+  # libcarplay_apac.so is opened with dlopen on demand: never a load-time dependency.
+  n=$($READELF -d /tmp/check_hook.so | grep -c libcarplay_apac || true)
+  [ "$n" = "0" ] || fail "the hook has a hard dependency on libcarplay_apac"
+  n=$($NM -D /tmp/check_hook.so | grep -cE " T snd_pcm_(open_name|plugin_params|plugin_setup|plugin_write|close)$" || true)
+  if [ "$HOOK_AUDIO" = 1 ]; then
+      [ "$n" = "5" ] || fail "QSA bridge exports=$n (expected open/params/setup/write/close)"
+  else
+      [ "$n" = "0" ] || fail "audio-less build still exports $n QSA symbols"
+  fi
   if [ "$HOOK_WIRELESS" = 1 ]; then
       # Upstream scripts/build_hook_wireless.sh: the merged receiver bridge keeps its helpers
       # private and carries no capture-only / QEMU lab code.

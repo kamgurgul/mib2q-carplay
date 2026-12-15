@@ -109,7 +109,15 @@ public final class CarplayBus {
     private int txSeq = 1;
     public static final int EVT_APPLINKS_CATALOG = 0x0047;
     public static final int EVT_APPLINKS_ICON = 0x0048;
+    /* Spatial Audio / UpMix (luka-dev hook/audio, upmix_level.c).  Upstream's CMD_UPMIX is
+     * 0x0119, which this fork already gave CMD_ALT_HIDDEN, so UpMix moved to 0x011B here. */
+    public static final int EVT_AUDIO_FORMAT = 0x0049; /* hook -> Java [u8 fmt] 0=none 1=2.0 2=5.1 3=5.1.2 */
+    public static final int CMD_SPATIAL = 0x011A; /* [u8 enable] */
+    public static final int CMD_UPMIX = 0x011B; /* [u8 level] 0=off 1=normal 2=intense */
+    public static final int CMD_AUDIO_CFG = 0x011E; /* [u8 height_20][u8 height_51] */
     public static final int CMD_APPLINKS_REFRESH = 0x011F;
+    /* Last payload of every sendStickyBinary() type, re-sent to each newly connected hook. */
+    private final byte[][] stickyOutbound = new byte[MAX_TYPES][];
     private volatile int connectionGeneration;
 
     public int getDispatchGeneration() {
@@ -260,6 +268,34 @@ public final class CarplayBus {
             generation = connectionGeneration;
         }
 
+        /* Never perform a socket write on a stock HMI/BAP callback.  The sole
+         * writer owns blocking I/O; connection generations discard commands
+         * queued for a preempted hook instance. */
+        synchronized (lock) {
+            if (!running || out == null || generation != connectionGeneration) return false;
+            return enqueueLocked(type, flags, payload, len, generation);
+        }
+    }
+
+    /**
+     * Send a binary state command and keep it: every hook that connects later gets the last payload of each sticky type
+     * first (FLAG_REPLAY), so a dio_manager restart never runs on defaults. False only means "not sent now"; the value
+     * is still kept for the next connect.
+     */
+    public boolean sendStickyBinary(int type, byte[] payload) {
+        int len = payload == null ? 0 : payload.length;
+        if (type < 0 || type >= MAX_TYPES || len > MAX_PAYLOAD) return false;
+        byte[] copy = new byte[len];
+        if (len > 0) System.arraycopy(payload, 0, copy, 0, len);
+        synchronized (lock) {
+            stickyOutbound[type] = copy;
+            if (!running || out == null) return false;
+            return enqueueLocked(type, FLAG_BINARY | FLAG_STICKY, copy, len, connectionGeneration);
+        }
+    }
+
+    /* Caller holds lock and has checked running && out != null. */
+    private boolean enqueueLocked(int type, int flags, byte[] payload, int len, int generation) {
         byte[] packet = new byte[HEADER_SIZE + len];
         putBE32(packet, 0, MAGIC);
         putBE16(packet, 8, type);
@@ -267,34 +303,27 @@ public final class CarplayBus {
         packet[11] = 0;
         putBE32(packet, 12, len);
         if (len > 0) System.arraycopy(payload, 0, packet, HEADER_SIZE, len);
-
-        /* Never perform a socket write on a stock HMI/BAP callback.  The sole
-         * writer owns blocking I/O; connection generations discard commands
-         * queued for a preempted hook instance. */
-        synchronized (lock) {
-            if (!running || out == null || generation != connectionGeneration) return false;
-            synchronized (writeLock) {
-                PendingWrite pending = new PendingWrite();
-                putBE32(packet, 4, txSeq++);
-                if (writeCount == WRITE_QUEUE_CAPACITY) {
-                    PendingWrite dropped = writeQueue[writeHead];
-                    writeQueue[writeHead] = null;
-                    writeHead = (writeHead + 1) % WRITE_QUEUE_CAPACITY;
-                    writeCount--;
-                    Log.w(
-                            TAG,
-                            "writer queue full; dropped oldest type=0x"
-                                    + Integer.toHexString(dropped == null ? -1 : dropped.type));
-                }
-                pending.packet = packet;
-                pending.generation = generation;
-                pending.type = type;
-                writeQueue[writeTail] = pending;
-                writeTail = (writeTail + 1) % WRITE_QUEUE_CAPACITY;
-                writeCount++;
-                writeLock.notifyAll();
-                return true;
+        synchronized (writeLock) {
+            PendingWrite pending = new PendingWrite();
+            putBE32(packet, 4, txSeq++);
+            if (writeCount == WRITE_QUEUE_CAPACITY) {
+                PendingWrite dropped = writeQueue[writeHead];
+                writeQueue[writeHead] = null;
+                writeHead = (writeHead + 1) % WRITE_QUEUE_CAPACITY;
+                writeCount--;
+                Log.w(
+                        TAG,
+                        "writer queue full; dropped oldest type=0x"
+                                + Integer.toHexString(dropped == null ? -1 : dropped.type));
             }
+            pending.packet = packet;
+            pending.generation = generation;
+            pending.type = type;
+            writeQueue[writeTail] = pending;
+            writeTail = (writeTail + 1) % WRITE_QUEUE_CAPACITY;
+            writeCount++;
+            writeLock.notifyAll();
+            return true;
         }
     }
 
@@ -568,6 +597,16 @@ public final class CarplayBus {
                 out = oout;
                 connectionGeneration++;
                 clearWriteQueue();
+                for (int t = 0; t < MAX_TYPES; t++) {
+                    byte[] sticky = stickyOutbound[t];
+                    if (sticky != null)
+                        enqueueLocked(
+                                t,
+                                FLAG_BINARY | FLAG_STICKY | FLAG_REPLAY,
+                                sticky,
+                                sticky.length,
+                                connectionGeneration);
+                }
                 lock.notifyAll(); /* wake the reader onto the new socket */
             }
             Log.i(TAG, "hook connected");

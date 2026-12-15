@@ -16,6 +16,26 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar" com.luka.carplay.bus.CarplayBusTransportTest
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar" com.luka.carplay.rgd.RendererServerTransportTest
 
+# Spatial Audio / UpMix settings and the Sound processing profiles (luka-dev hook/audio, tone):
+# installer policy, 4 profiles with zero-dropout switches, the OEM submenu, drawer format badges.
+# SoundProcessingProfilesTest reads the badge PNGs from deploy/hmi, relative to the repo root.
+"$TEST_JDK/bin/javac" -nowarn -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/SoundControlAvailabilityTest.java" \
+    "$PROJECT_DIR/tests/SoundProcessingPersistTest.java" "$PROJECT_DIR/tests/SoundProcessingProfilesTest.java" \
+    "$PROJECT_DIR/tests/UpmixSettingTest.java"
+for t in SoundControlAvailabilityTest SoundProcessingPersistTest SoundProcessingProfilesTest com.luka.carplay.core.UpmixSettingTest; do
+    (cd "$PROJECT_DIR" && "$TEST_JDK/bin/java" -Xverify:none \
+        -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" "$t")
+done
+
+# CarPlay speech/call audio without the serial route wait, CarPlay kept as the last audio source
+# (scripts/AudioLatencyPatch.java + CarPlayAudioFocusPolicy), on the real patched stock classes.
+"$TEST_JDK/bin/javac" -nowarn -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/AudioLatencyPatchTest.java" "$PROJECT_DIR/tests/ReleaseAudioFocusPolicyTest.java"
+for t in AudioLatencyPatchTest ReleaseAudioFocusPolicyTest; do
+    "$TEST_JDK/bin/java" -Xverify:none -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" "$t"
+done
+
 # Cluster now playing: metadata / artwork clears, YouTube Music track-skip guard, call/speech
 # audio focus (luka-dev 2026-11). Recents and ETA in the HU's local time.
 "$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \

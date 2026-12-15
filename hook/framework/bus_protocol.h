@@ -78,6 +78,12 @@
 
 #define EVT_APPLINKS_CATALOG 0x0047 /* sticky catalog, chunked for large app lists */
 #define EVT_APPLINKS_ICON    0x0048
+/* Spatial Audio / UpMix (hook/audio/upmix_level.c).  Upstream's CMD_UPMIX is 0x0119, which
+ * this fork gave CMD_ALT_HIDDEN, so UpMix moved to 0x011B; the others keep upstream's ids. */
+#define EVT_AUDIO_FORMAT     0x0049 /* sticky binary [u8 fmt] 0=none 1=2.0 2=5.1 3=5.1.2 */
+#define CMD_SPATIAL          0x011A /* binary [u8 enable] */
+#define CMD_UPMIX            0x011B /* binary [u8 level] 0=off 1=normal 2=intense */
+#define CMD_AUDIO_CFG        0x011E /* binary [u8 height_20 0/1][u8 height_51 0/1] */
 #define CMD_APPLINKS_REFRESH 0x011F
 #define EVT_COVERART         0x0010  /* text: crc:n:<u32> path:s:<path>   */
 #define EVT_RGD_UPDATE       0x0020  /* text: route_state + all fields    */

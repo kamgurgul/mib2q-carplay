@@ -5,6 +5,46 @@ for setup and upgrade guidance. In-car testing is pending.
 
 ## Added
 
+### Spatial Audio, Dolby Atmos and UpMix
+
+Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)
+(`main` at `5de7216`). It needs an external amplifier (Bang & Olufsen or Bose).
+
+- **Spatial Audio**: Apple Music Spatial Audio tracks play as discrete 5.1. A B&O J525
+  with upstream's custom amplifier firmware plays discrete 5.1.2 Dolby Atmos.
+- **UpMix**: stereo apps are spread to 5.1: **Off**, **Normal** or **Intense** (default).
+- **Sound processing**: **Sound → Sound effects → Sound processing** keeps separate
+  surround and height settings for General, CarPlay 2.0, CarPlay 5.1 and CarPlay 5.1.2.
+  Switching between them does not mute the amplifier. **Subwoofer** is unlocked on
+  amplifiers that have one.
+- **Format badges**: **2.0**, **5.1** or the Dolby Double-D in the Now Playing bar and the
+  Entertainment drawer.
+
+**Spatial Audio** and **UpMix** are the last two rows of **CarPlay settings**. On the
+MMI's built-in amplifier they stay greyed out and the sound stays stereo. The installer
+detects the amplifier from the car's coding. On an external amplifier it patches the
+audio driver `deva-ctrl-qc.so` in place. Both uninstallers verify the live file and
+its backup before restoring stock audio, so a newer firmware file stays in place.
+The installer rejects incomplete audio packages and rolls back driver, calibration
+and policy changes together if activation fails. An `AUDIO=0` build removes a verified
+audio installation and leaves the stock audio menus in place.
+The built-in amplifier keeps its stock driver. The texts come in 25
+languages without changes to `lang_data.zip`. Details and the remaining differences from
+upstream are in [`docs/audio/README.md`](../audio/README.md).
+
+### Faster Siri and call audio, CarPlay remembered as the audio source
+
+Also from luka-dev, on every car whatever the amplifier:
+
+- Siri, navigation prompts and call audio start without waiting for the MMI's audio
+  route, and a call opens its output and the microphone together. Android Auto is
+  unchanged.
+- If CarPlay was playing when the car was switched off, the MMI keeps entertainment audio
+  for CarPlay at the next start instead of starting the radio. It stays silent until the
+  phone connects. Picking another source, or CarPlay stopping while the car stays on,
+  makes the radio the remembered source again. Android Auto can use the same audio
+  channel without setting the CarPlay restart flag.
+
 ### Console button shortcuts
 
 Open **Connection Manager → Options → CarPlay settings**. Leave **Console Keys Open CarPlay**
@@ -65,6 +105,11 @@ and HUD while route guidance continues. **Follow road when far** remains the def
   counters. The wireless log warns when the MMI hides the hotspot name.
 - **Languages.** CarPlay settings now have 25 language bundles, up from 14. Missing
   translations for fork-specific settings fall back to English.
+- **Bus.** The jar now keeps the last value of each state command and sends it again to
+  every hook that connects (`sendStickyBinary`), so a `dio_manager` restart keeps the
+  audio settings.
+- **Logs.** The logging mod saves `audio/`: the installer's audio profile, the `AUDIO_*`
+  environment of `dio_manager` and hashes of the audio driver and its backup.
 
 ## Fixed
 

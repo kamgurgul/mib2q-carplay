@@ -5,6 +5,7 @@
 #   ./scripts/build_all.sh               # base + AltScreen + Android Auto
 #   ALTSCREEN=0 ./scripts/build_all.sh   # no cluster video renderer / CarPlay video hook
 #   ANDROID_AUTO=0 ./scripts/build_all.sh   # no Android Auto gal launcher / cluster hook
+#   AUDIO=0 ./scripts/build_all.sh       # no Spatial Audio / UpMix (stock CarPlay audio)
 #
 # Android Auto route guidance (cluster arrow, HUD, lanes) lives in the jar and works
 # with ANDROID_AUTO=0 too; ANDROID_AUTO adds the Android Auto cluster map video, which
@@ -16,7 +17,7 @@
 # to the SD card afterwards.
 set -e
 
-[ "$#" -eq 0 ] || { echo "usage: [ALTSCREEN=0] [ANDROID_AUTO=0] [WIRELESS=0] ./scripts/build_all.sh"; exit 2; }
+[ "$#" -eq 0 ] || { echo "usage: [ALTSCREEN=0] [ANDROID_AUTO=0] [WIRELESS=0] [AUDIO=0] ./scripts/build_all.sh"; exit 2; }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -28,13 +29,18 @@ ANDROID_AUTO="${ANDROID_AUTO:-1}"
 # wireless-capable hook (inert without the stage), but ships no wireless/ stage.
 WIRELESS="${WIRELESS:-1}"
 [[ "$WIRELESS" == "0" || "$WIRELESS" == "1" ]] || { echo "Invalid WIRELESS"; exit 1; }
+# AUDIO: Spatial Audio, Dolby Atmos and UpMix (luka-dev hook/audio): the hook's audio module,
+# libcarplay_apac.so, the UpMix mask net, the MMI format badges and binpatch.py for the
+# installer's audio stage (deva-ctrl-qc.so, external amplifiers only).
+AUDIO="${AUDIO:-1}"
+[[ "$AUDIO" == "0" || "$AUDIO" == "1" ]] || { echo "Invalid AUDIO"; exit 1; }
 B="$PROJECT_DIR/build"
 DEST="$PROJECT_DIR/mods/install_MoreIncredibleBash/mod/carplay"
 
-bash "$SCRIPT_DIR/build_hook.sh"
+HOOK_AUDIO="$AUDIO" bash "$SCRIPT_DIR/build_hook.sh"
 [ "$WIRELESS" = 1 ] && bash "$SCRIPT_DIR/build_wireless.sh"
 bash "$SCRIPT_DIR/build_renderers.sh"
-bash "$SCRIPT_DIR/build_java.sh"
+AUDIO="$AUDIO" bash "$SCRIPT_DIR/build_java.sh"
 if [ "$ALTSCREEN" = 1 ]; then
     bash "$SCRIPT_DIR/build_altscreen_render.sh"
     bash "$SCRIPT_DIR/build_altscreen_hook.sh"
@@ -60,6 +66,12 @@ FILES=(
 [ "$ANDROID_AUTO" = 1 ] && FILES+=("$B/libaa_cluster_hook.so"
     "$PROJECT_DIR/deploy/smartphone_integrator/aa_startup.sh"
     "$PROJECT_DIR/deploy/smartphone_integrator/aa_child.json")
+[ "$AUDIO" = 1 ] && FILES+=("$B/libcarplay_apac.so"
+    "$PROJECT_DIR/models/scene-masknet-c/scene_masknet_c.bin"
+    "$PROJECT_DIR/deploy/hmi/carplay_badge_20.png"
+    "$PROJECT_DIR/deploy/hmi/carplay_badge_51.png"
+    "$PROJECT_DIR/deploy/hmi/carplay_dolby_atmos.png"
+    "$PROJECT_DIR/deploy/binpatch/binpatch.py")
 
 for f in "${FILES[@]}"; do
     [ -s "$f" ] || { echo "ERROR: missing build output $f"; exit 1; }
@@ -69,6 +81,7 @@ echo "=== Staging $DEST ==="
 mkdir -p "$DEST"
 find "$DEST" -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 cp "${FILES[@]}" "$DEST/"
+echo "$AUDIO" > "$DEST/audio.mode"
 
 if [ "$WIRELESS" = 1 ]; then
     # Wireless stage, verified file by file on the unit (wireless_install.py verify-stage)
@@ -111,4 +124,4 @@ if [ "$WIRELESS" = 1 ]; then
 fi
 
 (cd "$DEST" && ls -l | sed 1d)
-echo "Release staged ($(( ${#FILES[@]} )) files, ALTSCREEN=$ALTSCREEN ANDROID_AUTO=$ANDROID_AUTO WIRELESS=$WIRELESS). Copy mods/install_MoreIncredibleBash/ to the SD card."
+echo "Release staged ($(( ${#FILES[@]} )) files, ALTSCREEN=$ALTSCREEN ANDROID_AUTO=$ANDROID_AUTO WIRELESS=$WIRELESS AUDIO=$AUDIO). Copy mods/install_MoreIncredibleBash/ to the SD card."

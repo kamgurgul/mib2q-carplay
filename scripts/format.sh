@@ -13,7 +13,9 @@
 # Not formatted:
 #   java_patch/de/   full replacements of stock classes. tests/audit_java_sources.py diffs them
 #                    line by line against the decompiled stock code, so they keep its layout.
-#   .clang-format-ignore lists the vendored C headers.
+#   java_patch/com/luka/carplay/tone/ and its upstream tests: luka-dev's audio code, kept
+#                    verbatim so it re-syncs from upstream.
+#   .clang-format-ignore lists the vendored C headers and the upstream C code.
 #
 # The tools are fetched once into build/format-tools/ (git-ignored) and run in Docker like the
 # builds, so every machine and CI formats alike. Works from Git Bash on Windows as well.
@@ -23,7 +25,9 @@ CLANG_FORMAT_VERSION=23.1.5
 GJF_VERSION=2.0.0
 GJF_SHA256=c351f587e6dd1f11836be7296894ea2ab3bd91847dbd14101f4f04d390380fe9   # google-java-format_linux-x86-64
 GJF_ARGS="--aosp --max-line-length=120"
-JAVA_EXCLUDE="java_patch/de/"
+JAVA_EXCLUDES="java_patch/de/ java_patch/com/luka/carplay/tone/ java_patch/com/luka/carplay/core/CarPlayAudioFocusPolicy.java
+tests/SoundControlAvailabilityTest.java tests/SoundProcessingPersistTest.java tests/SoundProcessingProfilesTest.java
+tests/AudioLatencyPatchTest.java"
 PY_IMAGE=python:3.12-slim      # glibc: runs the clang-format wheel and the gjf native binary
 
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -72,13 +76,16 @@ list_files() {
                 c:*.c|c:*.h|java:*.java) ;;
                 *) continue ;;
             esac
-            case "$lang:$f" in java:"$JAVA_EXCLUDE"*) echo "skipped (stock replacement): $f" >&2; continue ;; esac
+            skip=
+            for x in $JAVA_EXCLUDES; do case "$lang:$f" in java:"$x"*) skip=1 ;; esac; done
+            [ -n "$skip" ] && { echo "skipped (stock replacement or upstream code): $f" >&2; continue; }
             printf '%s\0' "$f" >> "$out"
         done
     else
         case "$lang" in
             c)    git ls-files -z -- '*.c' '*.h' ;;
-            java) git ls-files -z -- '*.java' ":(exclude)$JAVA_EXCLUDE" ;;
+            java) excl=(); for x in $JAVA_EXCLUDES; do excl+=(":(exclude)$x"); done
+                  git ls-files -z -- '*.java' "${excl[@]}" ;;
         esac | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s\0' "$f"; done > "$out"
     fi
     [ -s "$out" ]

@@ -99,7 +99,7 @@ public final class CarPlaySettingsTest {
 
         String[] langs = {"en", "de", "ru", "uk", "es", "fr", "it", "nl", "pl", "pt", "cs", "tr", "zh", "zh_HK"};
         Properties english = load("en");
-        check(english.size() == 86, "all UI text keys present");
+        check(english.size() == 95, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1

@@ -80,7 +80,9 @@ public final class CarPlaySettingsUi {
         "key_nav",
         "key_media",
         "key_tel",
-        "key_radio"
+        "key_radio",
+        "spatial",
+        "upmix"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -171,7 +173,17 @@ public final class CarPlaySettingsUi {
         "fav_empty",
         "fav_empty_disconnected_hint",
         "fav_empty_enhanced_hint",
-        "fav_empty_refresh_hint"
+        "fav_empty_refresh_hint",
+        /* 1.7 Spatial Audio and UpMix (luka-dev hook/audio), appended: older offsets stay put. */
+        "spatial",
+        "spatial.hint",
+        "spatial.hint_512",
+        "upmix",
+        "upmix.hint",
+        "upmix.hint_512",
+        "upmix_normal",
+        "upmix_intense",
+        "audio_unavailable"
     };
     private static final int[][] CHOICES = {
         null,
@@ -199,7 +211,9 @@ public final class CarPlaySettingsUi {
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
-        {39, 69, 70, 71, 72, 73}
+        {39, 69, 70, 71, 72, 73},
+        null,
+        {39, 92, 93}
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];
@@ -213,8 +227,12 @@ public final class CarPlaySettingsUi {
 
     /** TEXT_KEYS index of a setting's label; its hint follows it. */
     static int labelOffset(int key) {
-        for (int i = 1; i < TEXT_KEYS.length; i++) if (TEXT_KEYS[i].equals(LABELS[key])) return i;
-        throw new IllegalStateException("no label text for " + LABELS[key]);
+        return textOffset(LABELS[key]);
+    }
+
+    static int textOffset(String name) {
+        for (int i = 1; i < TEXT_KEYS.length; i++) if (TEXT_KEYS[i].equals(name)) return i;
+        throw new IllegalStateException("no text for " + name);
     }
 
     /* ---- Wireless CarPlay (luka-dev MHI2Q-2026-12-06): the names upstream's
@@ -246,6 +264,57 @@ public final class CarPlaySettingsUi {
 
     public static boolean isPowerStandby() {
         return WirelessSettings.isPowerStandby();
+    }
+
+    /* ---- Spatial Audio / UpMix (luka-dev hook/audio): the names upstream's tone classes
+     * (Sound -> Sound effects -> Sound processing) call; state lives in AudioSettings. */
+    public static final int LEVEL_OFF = CarPlaySettings.UPMIX_OFF;
+    public static final int LEVEL_NORMAL = CarPlaySettings.UPMIX_NORMAL;
+    public static final int LEVEL_INTENSE = CarPlaySettings.UPMIX_INTENSE;
+    public static final int CHOICE_OFF = 0, CHOICE_NORMAL = 1, CHOICE_INTENSE = 2;
+
+    /** UpMix level (0..2) to its choice in the Off | Normal | Intense combo box. */
+    public static int levelToChoice(int level) {
+        if (level <= LEVEL_OFF) return CHOICE_OFF;
+        return level >= LEVEL_INTENSE ? CHOICE_INTENSE : CHOICE_NORMAL;
+    }
+
+    public static int choiceToLevel(int choice) {
+        if (choice <= CHOICE_OFF) return LEVEL_OFF;
+        return choice >= CHOICE_INTENSE ? LEVEL_INTENSE : LEVEL_NORMAL;
+    }
+
+    public static boolean available() {
+        return AudioSettings.available();
+    }
+
+    public static int currentLevel() {
+        return AudioSettings.currentLevel();
+    }
+
+    public static boolean isAmp512() {
+        return AudioSettings.isAmp512();
+    }
+
+    public static boolean isSpatialEnabled() {
+        return AudioSettings.isSpatialEnabled();
+    }
+
+    /** UpMix level picked in the tone menu (HMI thread). */
+    public static void select(int level) {
+        AudioSettings.selectUpmix(level);
+    }
+
+    public static int storedSoundProcessing() {
+        return AudioSettings.storedSoundProcessing();
+    }
+
+    public static void storeSoundProcessing(int on) {
+        AudioSettings.storeSoundProcessing(on);
+    }
+
+    public static IFrameworkAccess getFramework() {
+        return AudioSettings.framework();
     }
 
     private static volatile boolean consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
@@ -296,6 +365,11 @@ public final class CarPlaySettingsUi {
     /** Coalesce rapid choices; filesystem/mount/sync work never blocks the HMI thread. */
     static void select(int key, int value) {
         if (!CarPlaySettings.valid(key, value)) return;
+        if (AudioSettings.isAudioKey(key)) {
+            AudioSettings.onSelected(key, value);
+            if (models[key] != null) models[key].setValue(value);
+            if (!AudioSettings.persists()) return;
+        }
         synchronized (pendingLock) {
             pending[key] = value;
             if (worker == null) {
@@ -359,10 +433,14 @@ public final class CarPlaySettingsUi {
             } catch (Throwable t) {
                 Log.w(TAG, "Could not save " + LABELS[key] + ": " + t);
             } finally {
+                boolean settled;
                 synchronized (pendingLock) {
                     if (pending[key] == value) pending[key] = -1;
-                    if (models[key] != null && pending[key] < 0) models[key].setValue(settings.get(key));
+                    settled = pending[key] < 0;
+                    if (models[key] != null && settled) models[key].setValue(settings.get(key));
                 }
+                /* A save that failed keeps the old value: the hook follows the file. */
+                if (settled && AudioSettings.isAudioKey(key)) AudioSettings.onStored(key, settings.get(key));
             }
         }
     }
@@ -485,6 +563,69 @@ public final class CarPlaySettingsUi {
             }
         }
         return -1;
+    }
+
+    public static int getScreenTitleTextId(AbstractScreenWidget screen) {
+        if (screen == null) return -1;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return -1;
+        List titles = titleBar.getTitleWidgets();
+        if (titles == null) return -1;
+        for (int i = 0; i < titles.size(); i++) {
+            Object w = titles.get(i);
+            if (w instanceof LabelController) {
+                int[] ids = ((LabelController) w).getTextIds();
+                if (ids != null && ids.length > 0) return ids[0];
+            }
+        }
+        return -1;
+    }
+
+    /** Copies of the textId arrays of every breadcrumb label (multi-slot ChoiceModel and Media/Radio crumbs). */
+    public static int[][] getScreenBreadcrumbTextIds(AbstractScreenWidget screen) {
+        if (screen == null) return null;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return null;
+        List crumbs = titleBar.getBreadcrumbWidgets();
+        if (crumbs == null || crumbs.isEmpty()) return null;
+        int[][] saved = new int[crumbs.size()][];
+        for (int i = 0; i < crumbs.size(); i++) {
+            Object w = crumbs.get(i);
+            if (w instanceof LabelController) {
+                int[] ids = ((LabelController) w).getTextIds();
+                if (ids != null) {
+                    int[] copy = new int[ids.length];
+                    System.arraycopy(ids, 0, copy, 0, ids.length);
+                    saved[i] = copy;
+                }
+            }
+        }
+        return saved;
+    }
+
+    public static void restoreScreenTitleAndBreadcrumbs(
+            AbstractScreenWidget screen, int titleTextId, int[][] savedBreadcrumbs) {
+        if (screen == null) return;
+        TitleBarWidget titleBar = findTitleBar(screen);
+        if (titleBar == null) return;
+        if (savedBreadcrumbs != null) {
+            List crumbs = titleBar.getBreadcrumbWidgets();
+            if (crumbs != null) {
+                int count = Math.min(crumbs.size(), savedBreadcrumbs.length);
+                for (int i = 0; i < count; i++) {
+                    if (savedBreadcrumbs[i] != null) {
+                        int[] copy = new int[savedBreadcrumbs[i].length];
+                        System.arraycopy(savedBreadcrumbs[i], 0, copy, 0, copy.length);
+                        setLabelTextIds(titleBar, (AbstractWidget) crumbs.get(i), copy);
+                    }
+                }
+            }
+        }
+        if (applyTitleText(titleBar, titleBar.getTitleWidgets(), titleTextId, false)) return;
+        for (int j = 0; j < titleBar.getChildrenSize(); j++) {
+            AbstractWidget w = titleBar.getChild(j);
+            if (setLabelTextId(titleBar, w, titleTextId, false)) return;
+        }
     }
 
     /**
@@ -808,15 +949,22 @@ public final class CarPlaySettingsUi {
                 else if (row > CarPlaySettings.PREVIEW + 1 && row <= CarPlaySettings.PREVIEW_TIMING) key = row - 1;
                 /* The wireless rows only on a unit the installer gave wireless CarPlay. */
                 if (WirelessSettings.isWirelessKey(key) && !wireless) continue;
+                if (!AudioSettings.INCLUDED && AudioSettings.isAudioKey(key)) continue;
                 int label = TEXT_TITLE + labelOffset(key);
                 int model = MODEL_FIRST + key;
+                /* Audio hints: the 5.1.2 wording on an upgraded amplifier (label + 2). */
+                int hint = label + (AudioSettings.isAudioKey(key) && AudioSettings.isAmp512() ? 2 : 1);
                 MenuItemController item;
                 if (CHOICES[key] == null) {
-                    item = createCheckboxItem(terminal, model, label, label + 1, 2509910 + key);
+                    item = createCheckboxItem(terminal, model, label, hint, 2509910 + key);
                 } else {
                     int[] texts = new int[CHOICES[key].length];
                     for (int i = 0; i < texts.length; i++) texts[i] = TEXT_TITLE + CHOICES[key][i];
-                    item = createComboItem(terminal, model, label, texts, label + 1, 2509910 + key);
+                    item = createComboItem(terminal, model, label, texts, hint, 2509910 + key);
+                }
+                if (AudioSettings.isAudioKey(key)) {
+                    item.setInfolineTextIdsDisabled(new int[] {TEXT_TITLE + textOffset("audio_unavailable")});
+                    AudioSettings.registerRow(key, item);
                 }
                 registerScreenView(screen, model, item);
                 menu.addWithPosition(item, position++);

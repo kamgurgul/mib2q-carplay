@@ -91,6 +91,34 @@ export IAP2_VEHICLE_ENGINE=$ENGINE
 export IAP2_VEHICLE_SPEED=on
 export IAP2_PHONE_BATTERY=on
 
+# ---- audio policy (Spatial Audio, Dolby Atmos, UpMix: luka-dev hook/audio) ----
+# The installer records this unit's audio hardware as one line in carplay_audio.env; the hook's
+# policy is derived from it here, so no file, a garbled one or an unknown mode is stock audio:
+#   stock         deva-ctrl-qc.so not patched: stock formats, no sample processing
+#   internal      patched driver, internal amplifier: 48 kHz navigation, 24 kHz voice only
+#   external      B&O / Bose 5.1: 5.1 Spatial Audio, UpMix, SoundCheck, voice boost
+#   external_512  B&O J525 with the 5.1.2 firmware: discrete 5.1.2 Dolby Atmos passthrough
+# The line is parsed, never sourced.  UpMix level and Spatial Audio on/off come from the MMI.
+AUDIO_AMP_MODE=stock
+if [ -r "$H/carplay_audio.env" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "export AUDIO_AMP_MODE="*|"AUDIO_AMP_MODE="*) AUDIO_AMP_MODE=${line#*=} ;; esac
+    done < "$H/carplay_audio.env"
+fi
+AUDIO_DEVA_PATCHED=0; AUDIO_EXTERNAL_AMP=0; AUDIO_SPATIAL=0; AUDIO_SPATIAL_ATMOS=0
+AUDIO_SPATIAL_ATMOS_MODE=downmix; AUDIO_UPMIX_PROFILE=stock_51
+case "$AUDIO_AMP_MODE" in
+    internal) AUDIO_DEVA_PATCHED=1 ;;
+    external) AUDIO_DEVA_PATCHED=1; AUDIO_EXTERNAL_AMP=1; AUDIO_SPATIAL=1 ;;
+    external_512) AUDIO_DEVA_PATCHED=1; AUDIO_EXTERNAL_AMP=1; AUDIO_SPATIAL=1; AUDIO_SPATIAL_ATMOS=1
+        AUDIO_SPATIAL_ATMOS_MODE=passthrough; AUDIO_UPMIX_PROFILE=clear_512 ;;
+    *) AUDIO_AMP_MODE=stock ;;
+esac
+export AUDIO_AMP_MODE AUDIO_DEVA_PATCHED AUDIO_EXTERNAL_AMP AUDIO_SPATIAL AUDIO_SPATIAL_ATMOS
+export AUDIO_SPATIAL_ATMOS_MODE AUDIO_UPMIX_PROFILE
+export AUDIO_SCENE_MASK_BLOB="$H/scene_masknet_c.bin" AUDIO_SPATIAL_CODEC_LIB="$H/libcarplay_apac.so"
+# ---- end audio policy ----
+
 #
 # AltScreen (optional): if the CarPlay cluster-VIDEO hook is installed, preload
 # it AFTER libcarplay_hook.so. Both hooks interpose AirPlayCopyServerInfo and

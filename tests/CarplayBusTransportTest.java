@@ -333,14 +333,50 @@ public final class CarplayBusTransportTest {
         check(art[0] == 9, "held frame not delivered once dispatchLock was free");
     }
 
+    private static void readCommand(DataInputStream in, int type, int flags, int value, String why) throws Exception {
+        check(in.readInt() == CarplayBus.MAGIC, why + ": magic");
+        in.readInt();
+        check(in.readUnsignedShort() == type, why + ": type");
+        check(in.readUnsignedByte() == flags, why + ": flags");
+        in.readByte();
+        check(in.readInt() == 1 && in.readByte() == value, why + ": body");
+    }
+
+    /* Spatial Audio / UpMix: sticky state commands are kept and replayed to every hook that connects. */
+    private static void stickyOutboundReplay() throws Exception {
+        final CarplayBus bus = new CarplayBus(0);
+        check(!bus.sendStickyBinary(CarplayBus.CMD_UPMIX, new byte[] {1}), "no hook yet: kept, not sent");
+        check(!bus.sendStickyBinary(0xffff, new byte[] {1}), "out-of-range sticky type");
+        bus.start();
+        Socket peer = new Socket("127.0.0.1", port(bus));
+        peer.setSoTimeout(3000);
+        DataInputStream in = new DataInputStream(peer.getInputStream());
+        int replay = CarplayBus.FLAG_BINARY | CarplayBus.FLAG_STICKY | CarplayBus.FLAG_REPLAY;
+        readCommand(in, CarplayBus.CMD_UPMIX, replay, 1, "value set before the hook connected");
+        check(bus.sendStickyBinary(CarplayBus.CMD_UPMIX, new byte[] {2}), "live sticky send");
+        readCommand(in, CarplayBus.CMD_UPMIX, CarplayBus.FLAG_BINARY | CarplayBus.FLAG_STICKY, 2, "live change");
+        check(bus.sendStickyBinary(CarplayBus.CMD_SPATIAL, new byte[] {0}), "second sticky type");
+        readCommand(in, CarplayBus.CMD_SPATIAL, CarplayBus.FLAG_BINARY | CarplayBus.FLAG_STICKY, 0, "spatial");
+        /* A dio_manager restart: the new hook preempts the old one and gets the latest values. */
+        Socket again = new Socket("127.0.0.1", port(bus));
+        again.setSoTimeout(3000);
+        DataInputStream in2 = new DataInputStream(again.getInputStream());
+        readCommand(in2, CarplayBus.CMD_SPATIAL, replay, 0, "replay after reconnect (type order)");
+        readCommand(in2, CarplayBus.CMD_UPMIX, replay, 2, "latest UpMix after reconnect");
+        bus.stop();
+        peer.close();
+        again.close();
+    }
+
     public static void main(String[] args) throws Exception {
         Log.setLevel(-1);
         malformedLists();
         realWireAndRestart();
         delayedOldRead();
         lateListenerGetsSticky();
+        stickyOutboundReplay();
         System.out.println(
                 "CarplayBusTransportTest: malformed lists, 30 restarts, fragmented wire, stale bind/read, outbound"
-                        + " bounds and late sticky listener PASS");
+                        + " bounds, late sticky listener and sticky command replay PASS");
     }
 }

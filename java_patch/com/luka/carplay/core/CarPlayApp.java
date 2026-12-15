@@ -214,6 +214,7 @@ public final class CarPlayApp {
             }
         }
         if (notify) notifyBtGuard(notifyActivated);
+        syncSoundProfiles((IContext) context);
     }
 
     /* Caller holds lock. Clears wireless flags and returns true if an established wireless session ended. */
@@ -308,6 +309,34 @@ public final class CarPlayApp {
         } catch (Throwable t) {
             Log.w(TAG, "wireless settings: " + t);
         }
+        /* Spatial Audio / UpMix: stored values to the hook (sticky), amplifier watch. */
+        try {
+            com.luka.carplay.connectivity.AudioSettings.boot(framework());
+        } catch (Throwable t) {
+            Log.w(TAG, "audio settings: " + t);
+        }
+    }
+
+    /* ---- Sound processing profiles (luka-dev tone, SoundProcessingProfiles) -----------------
+     * They switch the amplifier between the General and the CarPlay profiles; they need to know
+     * when a CarPlay session starts and ends, and who holds entertainment audio focus then
+     * (ExternalEventsListener.audioFocusChanged reports later changes).  Called outside lock. */
+    private static final Object soundProfilesLock = new Object();
+    private static boolean soundProfilesCarPlay;
+
+    private static void syncSoundProfiles(IContext context) {
+        if (!com.luka.carplay.connectivity.AudioSettings.INCLUDED) return;
+        if (context != null) CarPlayAudioFocusPolicy.onProjectionActivated(context);
+        boolean carPlay = isActive();
+        synchronized (soundProfilesLock) {
+            if (soundProfilesCarPlay == carPlay) return;
+            soundProfilesCarPlay = carPlay;
+            try {
+                com.luka.carplay.connectivity.AudioSettings.onCarPlaySession(context, carPlay);
+            } catch (Throwable t) {
+                Log.w(TAG, "sound profiles: " + t);
+            }
+        }
     }
 
     public static void onActivate(Object context) {
@@ -322,6 +351,7 @@ public final class CarPlayApp {
             publishActivateLocked((IContext) context, OWNER_CARPLAY, null);
         }
         if (wasWireless) notifyBtGuard(false);
+        syncSoundProfiles((IContext) context);
     }
 
     /**
@@ -341,6 +371,7 @@ public final class CarPlayApp {
             publishActivateLocked((IContext) context, OWNER_ANDROID_AUTO, null);
         }
         if (wasWireless) notifyBtGuard(false);
+        syncSoundProfiles((IContext) context);
     }
 
     private static boolean sameDevice(Object a, Object b) {
@@ -391,6 +422,7 @@ public final class CarPlayApp {
             }
         }
         if (wasWireless) notifyBtGuard(false);
+        syncSoundProfiles(null);
         return gen;
     }
 

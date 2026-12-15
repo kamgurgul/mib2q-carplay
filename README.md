@@ -56,6 +56,14 @@ CarPlay or Android Auto automatically.
   MENU only remaps while CarPlay is on screen. *Media App* opens the current player's
   app or falls back to Now Playing if the player is unknown.
   With *Hold Key for Car Function* enabled, hold a mapped key for 600 ms to use its Audi function.
+- **Spatial Audio, Dolby Atmos and UpMix (1.7, from luka-dev).** With an external
+  amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays as discrete 5.1, stereo
+  apps can be upmixed to 5.1 (*UpMix*: Off / Normal / Intense) and **Sound → Sound effects →
+  Sound processing** keeps separate profiles for General, CarPlay 2.0 and CarPlay 5.1. A B&O
+  J525 flashed with upstream's custom firmware plays discrete 5.1.2 Dolby Atmos. The
+  installer patches the audio driver `deva-ctrl-qc.so` only on external amplifiers; the MMI's
+  built-in amplifier stays stock and stereo, with *Spatial Audio* and *UpMix* greyed out.
+  Car validation pending. See [`docs/audio/README.md`](docs/audio/README.md).
 - **CarPlay apps on favorite buttons (1.7).** In *Assign App to Favorite*, highlight an app
   and hold button 1–8 to assign it. If the list is empty, connect the iPhone and select
   *Refresh app list*. The iPhone may require Enhanced Integration when pairing.
@@ -267,7 +275,7 @@ the card (see [Install](#install)).
 The individual builds write to `build/`:
 
 ```sh
-./scripts/build_hook.sh                 # → build/libcarplay_hook.so
+./scripts/build_hook.sh                 # → build/libcarplay_hook.so, build/libcarplay_apac.so
 ./scripts/build_renderers.sh            # → build/maneuver_render
 ./scripts/build_java.sh                 # → build/carplay_hook.jar
 # optional: AltScreen (CarPlay map video on the cluster)
@@ -282,6 +290,7 @@ bash scripts/build_altscreen_render.sh  # → build/altscreen_render
 | Artifact | Runs as | Needed for |
 | --- | --- | --- |
 | `libcarplay_hook.so` | `LD_PRELOAD` in `dio_manager` | everything (route guidance, cover art) |
+| `libcarplay_apac.so` + `scene_masknet_c.bin` | loaded by the hook on demand | Spatial Audio / UpMix only (external amplifier) |
 | `maneuver_render` | cluster overlay process | maneuver arrow on the cluster |
 | `carplay_hook.jar` | on the HMI's J9 boot classpath | cluster/HUD/BAP bridge, PDC, touchpad |
 | `altscreen_render` | cluster video process | AltScreen only |
@@ -481,10 +490,10 @@ the HMI's `j9` cores and error dumps).
 These run on the host and need no unit:
 
 ```sh
-./scripts/run_tests.sh                 # C + shell: parser, bus, cover art, installer, supervisor
+./scripts/run_tests.sh                 # C + shell: parser, bus, cover art, audio, installer, supervisor
 SANITIZE=1 ./scripts/run_tests.sh      # the same, every C test built with ASan + UBSan
 bash scripts/test_route_info.sh        # Java route guidance / BAP bridge against the stock jar
-bash scripts/test_java_transports.sh   # Java bus, renderer sockets, touchpad, PDC
+bash scripts/test_java_transports.sh   # Java bus, renderer sockets, touchpad, PDC, sound profiles
 bash scripts/test_mmi_settings.sh      # MMI CarPlay settings, translations, cover-art clear
 bash scripts/test_maneuver_native.sh   # renderer engine (ASan/UBSan)
 ```
@@ -520,7 +529,8 @@ directly (clang-format 16 or newer).
 
 | Path | Contents |
 | --- | --- |
-| `hook/` | `libcarplay_hook.so`: route guidance (iAP2 → BAP), cover art, runtime Identify patch |
+| `hook/` | `libcarplay_hook.so`: route guidance (iAP2 → BAP), cover art, runtime Identify patch, Spatial Audio / UpMix (`hook/audio/`) |
+| `apac_decoder/`, `models/` | APAC decoder port (`libcarplay_apac.so`) and the UpMix mask net, from luka-dev ([audio](docs/audio/README.md)) |
 | `java_patch/`, `java_resources/` | Java patch for the HMI and its packed resources |
 | `maneuver_render/`, `common/` | GLES maneuver renderer and shared QNX Screen/GL code |
 | `altscreen_hook/` | AltScreen hook: `/info` advertisement, stream-111 receiver, decrypt, local tee |
