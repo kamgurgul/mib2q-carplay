@@ -29,7 +29,8 @@ public final class CarPlaySettings {
     /* Spatial Audio and UpMix (luka-dev hook/audio): the hook gets both over CarplayBus
      * (CMD_SPATIAL / CMD_UPMIX), and only processes audio on an external amplifier. */
     public static final int SPATIAL = 26, UPMIX = 27;
-    public static final int COUNT = 28;
+    public static final int ALWAYS_DARK = 28;
+    public static final int COUNT = 29;
     /* UpMix levels, the hook's SPA_UPMIX_LEVEL_*. */
     public static final int UPMIX_OFF = 0, UPMIX_NORMAL = 1, UPMIX_INTENSE = 2;
     /* Frame rates offered: 30 (default, no file) or 60, the two Android Auto knows; the CarPlay
@@ -66,10 +67,11 @@ public final class CarPlaySettings {
         "root/carplay_key_tel",
         "root/carplay_key_radio",
         "root/carplay_spatial.off",
-        "root/carplay_upmix"
+        "root/carplay_upmix",
+        "root/carplay_always_dark"
     };
     private static final int[] DEFAULTS = {
-        1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4, 1, UPMIX_INTENSE
+        1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4, 1, UPMIX_INTENSE, 0
     };
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
     private final File root, temporary;
@@ -120,7 +122,7 @@ public final class CarPlaySettings {
     }
 
     private static boolean onMarker(int key) {
-        return key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
+        return key == ALWAYS_DARK || key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
     }
 
     /** Settings that change the CarPlay cluster URL (the hook re-sends showUI for them). */

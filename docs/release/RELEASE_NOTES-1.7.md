@@ -48,6 +48,12 @@ for 600 ms for the Audi function. Turn it off to open CarPlay as soon as you pre
 
 ## Other changes
 
+- **Connection Manager → Options → CarPlay settings → Always Dark** requests night
+  mode on both CarPlay displays. Turn it off to follow the MMI again.
+- Built-in wireless CarPlay now sends live call states to the cockpit phone tab.
+- Navigation prompts keep CarPlay audio focus while an audiobook pauses. On external
+  amplifiers the prompts bypass the extra voice boost and may sound quieter.
+
 - In **Assign App to Favorite**, highlight an app and hold a button from **1 to 8**.
   If no apps appear, connect the iPhone and select **Refresh app list**. Check that
   the iPhone allows Enhanced Integration.

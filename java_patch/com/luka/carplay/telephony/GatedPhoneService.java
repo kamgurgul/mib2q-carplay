@@ -6,7 +6,7 @@
  * (BAPPropertyTelFSGSetup: TerminalModeDevice active && connection method 1).
  * While the gate is on, the VC sees an HFP phone instead (type 3, Tel_State 15 =
  * MobileOn, as stock sends for a Bluetooth phone), and the call functions 22/23/24 carry CarPlay's calls from
- * DSICarplay.updateCallState.  Stock's values for the gated functions are cached and
+ * DSICarplay.updateCallState (USB) or EVT_TEL_CALLS (built-in wireless).  Stock's values for the gated functions are cached and
  * replayed when the gate goes off.  Every other method passes straight through.
  *
  * VC actions (accept, hangup, hold/resume/swap, dial, mic mute) come back through
@@ -204,6 +204,34 @@ public class GatedPhoneService implements CombiBAPServicePhone {
                                 setComm(CarplayBus.parseText(payload, len));
                             }
                         });
+        CarplayBus.getInstance()
+                .on(
+                        CarplayBus.EVT_TEL_CALLS,
+                        new CarplayBus.Listener() {
+                            public void onFrame(int type, int flags, byte[] payload, int len) {
+                                setWirelessCalls(CarplayBus.parseText(payload, len));
+                            }
+                        });
+    }
+
+    /* Only the wireless hook emits these snapshots. Its iAP2 table already
+     * resolves partial updates and removes disconnected entries. */
+    private synchronized void setWirelessCalls(CarplayBus.Data data) {
+        int count = data.num("c.n", -1);
+        if (count < 0 || count > SLOTS || data.overflowed()) return;
+        CallState[] next = new CallState[count];
+        for (int i = 0; i < count; i++) {
+            String prefix = "c." + i + ".";
+            int status = data.num(prefix + "st", -1);
+            int direction = data.num(prefix + "dir", -1);
+            if (status < DSI_ACTIVE || status > DSI_CONNECTING || direction < 0 || direction > 2) return;
+            next[i] = new CallState(data.str(prefix + "num", ""), data.str(prefix + "name", ""),
+                    status, direction, data.str(prefix + "id", ""));
+        }
+        hangupSeq++;
+        ignoredCallKeys.clear();
+        calls = next;
+        if (gated) publishCalls();
     }
 
     /** Wraps once: a second registration must not stack wrappers. */
@@ -218,7 +246,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         synchronized (GatedPhoneService.class) {
             g = instance;
         }
-        if (g != null) g.setCalls(cs);
+        /* An empty stock DSI notification cannot end a wireless iAP2 call. */
+        if (g != null && !com.luka.carplay.core.CarPlayApp.isWirelessEstablished()) g.setCalls(cs);
     }
 
     /** True while at least one CarPlay call is ringing, dialing, active, or held. */

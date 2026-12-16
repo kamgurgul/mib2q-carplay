@@ -1,4 +1,6 @@
+import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.core.CarPlayApp;
+import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController;
 
 import de.audi.app.terminalmode.combi.TerminalModeBapCombi;
 import de.audi.app.terminalmode.dsi.IDSIResource;
@@ -289,6 +291,36 @@ public final class NowPlayingClearTest {
                 forwardedAudioTypes.size() == 3 && forwardedAudioTypes.get(2).intValue() == 0,
                 "genuine stop must forward updateMainAudioType(0) after 1500ms");
 
+        Field owner = CarPlayApp.class.getDeclaredField("owner");
+        owner.setAccessible(true);
+        owner.setInt(null, CarPlayApp.OWNER_CARPLAY);
+        setCarPlayActive(true);
+        Method listen = DSICarplayListenerImpl.class.getDeclaredMethod("listenForNavAudio");
+        listen.setAccessible(true);
+        listen.invoke(audioListener);
+        Method reset = DSICarplayListenerImpl.class.getDeclaredMethod("resetPlaybackState");
+        reset.setAccessible(true);
+        for (boolean duck : new boolean[] {true, false}) {
+            audioListener.updateMainAudioType(2, 1);
+            audioListener.updateMainAudioType(0, 1);
+            if (duck) audioListener.duckAudio(200, 0.1);
+            else CarplayBus.getInstance().injectLocal(CarplayBus.EVT_NAV_AUDIO, CarplayBus.FLAG_BINARY, new byte[] {1});
+            check(CarplayDSILifecycleController.shouldKeepAudioFocusOnRelease(), "prompt keeps focus");
+            int before = forwardedAudioTypes.size();
+            delayedTasks.remove(0).run();
+            check(forwardedAudioTypes.size() == before && delayedTasks.size() == 1, "long prompt keeps media");
+            if (duck) audioListener.unduckAudio(200);
+            else CarplayBus.getInstance().injectLocal(CarplayBus.EVT_NAV_AUDIO, CarplayBus.FLAG_BINARY, new byte[] {0});
+            check(CarplayDSILifecycleController.shouldKeepAudioFocusOnRelease(), "reopen grace");
+            audioListener.updateMainAudioType(2, 1);
+            delayedTasks.remove(0).run();
+            check(forwardedAudioTypes.size() == before + 1 && forwardedAudioTypes.get(before) == 2,
+                    "audiobook reopened without a radio switch");
+            reset.invoke(audioListener);
+            check(!CarplayDSILifecycleController.shouldKeepAudioFocusOnRelease(), "no guard on reconnect");
+        }
+        audioListener.duckAudio(200, 0.1);
+        forwardedAudioTypes.clear();
         /* Explicit MMI borrow/take of RESOURCE_MAIN_AUDIO (id=1, owner=1) forwards 0 immediately */
         audioListener.updateMainAudioType(2, 1);
         Method trackReq =
@@ -308,9 +340,12 @@ public final class NowPlayingClearTest {
         trackReq.invoke(audioListener, new Object[] {new IDSIResource[] {mmiAudioTake}});
         audioListener.updateMainAudioType(0, 1);
         check(
-                forwardedAudioTypes.size() == 5 && forwardedAudioTypes.get(4).intValue() == 0 && delayedTasks.isEmpty(),
+                forwardedAudioTypes.size() == 2 && forwardedAudioTypes.get(1).intValue() == 0 && delayedTasks.isEmpty(),
                 "updateMainAudioType(0) after explicit MMI audio borrow must be forwarded immediately");
 
+        reset.invoke(audioListener);
+        setCarPlayActive(false);
+        System.out.println("NowPlayingClearTest: audiobook during DSI duck and navigation audio PASS");
         System.out.println(
                 "NowPlayingClearTest: metadata/artwork clears, cache replay, and mainAudioType skip guard PASS");
     }

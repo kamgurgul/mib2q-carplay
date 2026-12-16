@@ -5,6 +5,9 @@ for setup and upgrade guidance. In-car testing is pending.
 
 ## Added
 
+- **Always Dark** requests night mode on both CarPlay screens. It defaults to off.
+- **Wireless call controls** use the iPhone’s live iAP2 call list on the Virtual Cockpit.
+
 ### Spatial Audio, Dolby Atmos and UpMix
 
 Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)
@@ -112,6 +115,11 @@ and HUD while route guidance continues. **Follow road when far** remains the def
   environment of `dio_manager` and hashes of the audio driver and its backup.
 
 ## Fixed
+
+- **Audiobook pauses during navigation.** The HMI holds media focus through navigation
+  speech and gives the player time to resume before releasing audio to the radio.
+- **Navigation audio.** The external amplifier path skips the voice boost for directions.
+  Wireless CarPlay keeps the patched navigation output at 48 kHz when offering Opus.
 
 - **Cockpit contacts.** Contact labels handle emoji and multilingual names. If several
   displayed entries share a label, name-only dialing no longer picks the first match.

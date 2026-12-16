@@ -16,6 +16,8 @@ void bus_set_sticky(uint16_t t, bool s) {
     (void)s;
 }
 static bus_handler_t cmd_handler;
+static int snapshots, live, status, direction;
+static char number[TEL_TEXT_MAX];
 hook_result_t bus_on(uint16_t t, bus_handler_t h, void* c) {
     (void)c;
     if (t == CMD_TEL) cmd_handler = h;
@@ -26,14 +28,14 @@ void bus_off(uint16_t t) {
 }
 hook_result_t bus_text_begin_heap(bus_text_builder_t* b, const char* o, uint32_t c) {
     (void)b;
-    (void)o;
     (void)c;
-    return HOOK_ERR_IO;
+    return !strcmp(o, "telephony_calls") ? HOOK_OK : HOOK_ERR_IO;
 }
 void bus_text_int(bus_text_builder_t* b, const char* k, int64_t v) {
     (void)b;
-    (void)k;
-    (void)v;
+    if (!strcmp(k, "c.n")) live = (int)v;
+    if (!strcmp(k, "c.0.st")) status = (int)v;
+    if (!strcmp(k, "c.0.dir")) direction = (int)v;
 }
 void bus_text_uint(bus_text_builder_t* b, const char* k, uint64_t v) {
     (void)b;
@@ -42,8 +44,7 @@ void bus_text_uint(bus_text_builder_t* b, const char* k, uint64_t v) {
 }
 void bus_text_str(bus_text_builder_t* b, const char* k, const char* v) {
     (void)b;
-    (void)k;
-    (void)v;
+    if (!strcmp(k, "c.0.num")) snprintf(number, sizeof(number), "%s", v);
 }
 void bus_text_bool(bus_text_builder_t* b, const char* k, bool v) {
     (void)b;
@@ -51,8 +52,8 @@ void bus_text_bool(bus_text_builder_t* b, const char* k, bool v) {
     (void)v;
 }
 hook_result_t bus_send_text(uint16_t t, uint8_t f, bus_text_builder_t* b) {
-    (void)t;
-    (void)f;
+    assert(t == EVT_TEL_CALLS && f == BUS_FLAG_STICKY);
+    ++snapshots;
     (void)b;
     return HOOK_OK;
 }
@@ -127,7 +128,52 @@ static void parse(const uint8_t* frame, size_t n, tel_lists_t* l) {
     assert(tel_parse_list_update(frame + 6, n - 6, l));
 }
 
+static void call_frame(const char* body, size_t n) {
+    hook_context_t ctx = {.direction = MSG_DIR_INCOMING};
+    iap2_frame_t frame = {.msgid = 0x4155, .payload = (const uint8_t*)body, .payload_len = n};
+    assert(!tel_module_def.on_message(&ctx, &frame));
+}
+
+#define CALL(body) call_frame(body, sizeof(body) - 1)
+#define NUMBER "\x00\x08\x00\x00" "123\0"
+#define UUID_A "\x00\x06\x00\x04" "A\0"
+#define UUID_B "\x00\x06\x00\x04" "B\0"
+#define STATUS "\x00\x05\x00\x02"
+
+static void wireless_calls(void) {
+    setenv("CARPLAY_DIO_OWNER_MODE", "wired", 1);
+    CALL(NUMBER STATUS "\x01");
+    assert(!snapshots);
+    setenv("CARPLAY_DIO_OWNER_MODE", "wireless", 1);
+    tel_module_def.on_init();
+    assert(snapshots == 1 && live == 0);
+    CALL(NUMBER STATUS "\x01");
+    assert(live == 1 && status == 3 && direction == 1);
+    CALL(UUID_A STATUS "\x04");
+    assert(live == 1 && status == 1 && direction == 1 && !strcmp(number, "123"));
+    CALL(UUID_A STATUS "\x05");
+    assert(live == 1 && status == 2);
+    CALL(UUID_B NUMBER STATUS "\x02");
+    assert(live == 2);
+    CALL(UUID_A STATUS "\x06");
+    assert(live == 1 && status == 3 && direction == 0);
+    CALL(UUID_A STATUS "\x00");
+    assert(live == 1);
+    int before = snapshots;
+    CALL(UUID_B STATUS "\x00\x00");
+    CALL(UUID_B STATUS "\xff");
+    assert(before == snapshots);
+    CALL(UUID_B STATUS "\x00");
+    assert(live == 0);
+    CALL(STATUS "\x02");
+    assert(live == 1 && status == 3 && direction == 0);
+    tel_module_def.on_state(NULL, HOOK_EVENT_DISCONNECT, NULL);
+    assert(live == 0);
+    unsetenv("CARPLAY_DIO_OWNER_MODE");
+}
+
 int main(void) {
+    wireless_calls();
     uint8_t buf[256];
     size_t n;
     tel_lists_t l, last;

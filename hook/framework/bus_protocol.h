@@ -80,6 +80,7 @@
 #define EVT_APPLINKS_ICON    0x0048
 /* Spatial Audio / UpMix (hook/audio/upmix_level.c).  Upstream's CMD_UPMIX is 0x0119, which
  * this fork gave CMD_ALT_HIDDEN, so UpMix moved to 0x011B; the others keep upstream's ids. */
+#define EVT_NAV_AUDIO        0x004A /* binary [u8 open] ann3 navigation output */
 #define EVT_AUDIO_FORMAT     0x0049 /* sticky binary [u8 fmt] 0=none 1=2.0 2=5.1 3=5.1.2 */
 #define CMD_SPATIAL          0x011A /* binary [u8 enable] */
 #define CMD_UPMIX            0x011B /* binary [u8 level] 0=off 1=normal 2=intense */
@@ -88,6 +89,7 @@
 #define EVT_COVERART         0x0010  /* text: crc:n:<u32> path:s:<path>   */
 #define EVT_RGD_UPDATE       0x0020  /* text: route_state + all fields    */
 #define EVT_DEVICE_STATE     0x0030  /* reserved                          */
+#define EVT_TEL_CALLS        0x0042  /* wireless sticky snapshot, c.n and c.<i>.id/num/name/st/dir */
 #define EVT_TEL_LISTS        0x0040  /* sticky text: r.n / r.<i>.a|b|type|ts|occ, */
                                         /* f.n / f.<i>.a|b (iAP2 ListUpdate)  */
 #define EVT_TEL_COMM         0x0041  /* sticky text: signal, registration,  */

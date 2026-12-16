@@ -14,7 +14,7 @@ sources:
 
 # Phone tab, vehicle data and Siri
 
-Three CarPlay features ported unchanged from
+Three CarPlay features adapted from
 [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi) (`f2141d0`, GPL-3.0).
 Upstream verified them on the car (MU1316); here they are built against our MU1329 HMI and are
 **car test pending**. The full design notes live upstream:
@@ -35,10 +35,17 @@ entry to one press.
 | Piece | Role |
 |---|---|
 | `hook/telephony` | StartListUpdates 0x4170 / ListUpdate 0x4171, CommunicationsUpdate 0x4158, PowerUpdate battery; sends AcceptCall / EndCall / SwapCalls / Hold / Mute on `CMD_TEL` |
-| bus | `EVT_TEL_LISTS 0x0040`, `EVT_TEL_COMM 0x0041` (sticky), `CMD_TEL 0x0117` |
+| bus | `EVT_TEL_LISTS 0x0040`, `EVT_TEL_COMM 0x0041`, `EVT_TEL_CALLS 0x0042` (sticky), `CMD_TEL 0x0117` |
 | `GatedPhoneService` / `GatedPhoneListener` | wrap the stock PHONE 0x28 BAP service; on only while stock reports `mobileConnectionType == 5` (CarPlay), else everything passes through |
 | `ServiceManagerPhone`, `phone/sm/Activator`, `system/sm/Activator` | patched stock classes that install the wrappers and the popup skip (`CarPlayPhoneSMM`, `CarPlaySystemSMM`) |
 | `CarplayDSILifecycleController` | forwards `updateCallState`, dials with `tel:` URLs, drops the duplicate stock Tel key |
+
+For built-in wireless CarPlay the daemon already requests iAP2 CallStateUpdate
+(`0x4155`). The hook merges changes by call UUID, falling back to an unambiguous
+number or setup entry. It sends up to seven live calls in a sticky snapshot. The
+HMI uses this list for the phone tab, including hold, resume and hang-up. Wired
+CarPlay and USB dongles use the stock DSI callback. The status mapping follows
+[luka-dev's telephony hook](https://github.com/luka-dev/mib2q-carplay-rgi/blob/5de7216/hook/telephony/tel_hook.c).
 
 Dialling from the tab uses the stock `tel:<number>` URL, with the contact formatting (spaces,
 dashes, brackets, NBSP, bidi marks) stripped first: a favorite's RemoteID is the number as stored

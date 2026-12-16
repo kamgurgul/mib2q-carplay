@@ -137,6 +137,11 @@ void test_media_reset(void) { reset(); }
 void test_media_encrypted(int value) { encrypted=value; }
 
 int run_media_contract_tests(void) {
+    assert(cp_wireless_voice_output(101,0x4000,CP_AUDIO_OPUS)==CP_AUDIO_OPUS_48K);
+    assert(cp_wireless_voice_output(101,CP_AUDIO_OPUS_48K,CP_AUDIO_OPUS)==CP_AUDIO_OPUS_48K);
+    assert(cp_wireless_voice_output(101,0x10,CP_AUDIO_OPUS)==CP_AUDIO_OPUS);
+    assert(cp_wireless_voice_output(100,0x40,CP_AUDIO_OPUS)==CP_AUDIO_OPUS);
+    assert(!cp_wireless_voice_output(101,0,CP_AUDIO_OPUS));
     check_screen_audio_contention();
     pthread_once(&cf_once,once_done);
     cf.string=str;cf.release=release;cf.type=type;cf.dict_type=dict_type;

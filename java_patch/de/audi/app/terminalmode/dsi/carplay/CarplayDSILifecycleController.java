@@ -53,6 +53,7 @@ import org.dsi.ifc.carplay.TelephonyState;
 import org.dsi.ifc.carplay.TouchEvent;
 import com.luka.carplay.input.TouchpadController;
 import com.luka.carplay.input.ConsoleKeyCarPlay;
+import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.connectivity.CarPlaySettingsUi;
 import com.luka.carplay.connectivity.HmiReadyMarker;
 import com.luka.carplay.core.SteeringWheelInputModule;
@@ -106,6 +107,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         super.init();
         this.startDSI();
         this.dsiCarPlayListener.init();
+        this.dsiCarPlayListener.listenForNavAudio();
         this.carPlayDsiController.init();
         /* The same component object can be deinit/init'd; deinit clears the singleton sink. */
         ((CarplayDSILifecycleController.TerminalModeDSIKeyEventsController)this.keyEventController)
@@ -136,6 +138,17 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
     private static volatile boolean appStatePhoneOrSpeech;
     private static volatile boolean mainAudioPhoneOrSpeech;
     private static volatile long lastPhoneOrSpeechAudioMs;
+    /* A spoken-word player can pause and close MainAudio while guidance plays
+     * on AltAudio. Duck duration is the fade time, not the prompt length.
+     * Bound a lost unduck and allow time for the player to reopen afterwards. */
+    private static final long MAX_DUCK_MS = 30000L;
+    private static volatile long duckUntilMs;
+    private static volatile long navUntilMs;
+
+    private static long promptDelayMs() {
+        long remaining = Math.max(duckUntilMs, navUntilMs) - System.currentTimeMillis();
+        return remaining > 0L && remaining <= MAX_DUCK_MS ? Math.min(remaining, 1000L) : 0L;
+    }
 
     static void noteAppStatePhoneOrSpeech(boolean active) {
         if (active) {
@@ -163,6 +176,8 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
 
     public static long getAudioFocusReleaseDelayMs() {
         if (!com.luka.carplay.core.CarPlayApp.isActive()) return 0L;
+        long prompt = promptDelayMs();
+        if (prompt > 0L) return prompt;
         if (appStatePhoneOrSpeech || mainAudioPhoneOrSpeech || GatedPhoneService.hasActiveCalls()) {
             return 1000L;
         }
@@ -188,6 +203,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
          * connect cycles. */
         TouchpadController.getInstance().setTouchSink(null);
         GatedPhoneService.setCommands(null);
+        CarplayBus.getInstance().off(CarplayBus.EVT_NAV_AUDIO);
         try { ConsoleKeyCarPlay.uninstall(this.fw); } catch (Throwable t) { }
         ConsoleKeyCarPlay.setUiRequester(null);
         ConsoleKeyCarPlay.setUrlRequester(null);
@@ -302,10 +318,8 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             serviceconfiguration.touchpadXResolution = this.this$0.configuration.getTouchPadResolutionX();
             serviceconfiguration.touchpadYResolution = this.this$0.configuration.getTouchPadResolutionY();
             serviceconfiguration.bluetoothIdentities = new String[0];
-            serviceconfiguration.startInNightMode = this.this$0
-                .tmManager
-                .getNightDayModeHandler()
-                .getRequestedNightMode();
+            serviceconfiguration.startInNightMode = CarPlaySettingsUi.carPlayNightMode(
+                this.this$0.tmManager.getNightDayModeHandler().getRequestedNightMode());
             serviceconfiguration.physicalDisplayHeight = this.this$0.configuration.getCarPlayPhysicalDisplayHeight();
             serviceconfiguration.physicalDisplayWidth = this.this$0.configuration.getCarPlayPhysicalDisplayWidth();
             /* Console keys: the HMI button models exist by now even if they did not at init. */
@@ -435,6 +449,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         }
 
         public void requestNightMode(boolean flag) {
+            flag = CarPlaySettingsUi.carPlayNightMode(flag);
             this.this$0.logger.log(1000000, "[%1.requestNightMode] %2", LOGCLASS, Boolean.toString(flag));
             this.this$0.dsiCarplaySafe.requestNightMode(flag);
         }
@@ -755,6 +770,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             appStatePhoneOrSpeech = false;
             mainAudioPhoneOrSpeech = false;
             lastPhoneOrSpeechAudioMs = 0L;
+            duckUntilMs = navUntilMs = 0L;
         }
 
         public void updateMode(Resource[] aresource, AppState[] aappstate, int i) {
@@ -967,7 +983,19 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             }
         }
 
+        void listenForNavAudio() {
+            CarplayBus.getInstance().on(CarplayBus.EVT_NAV_AUDIO, new CarplayBus.Listener() {
+                public void onFrame(int type, int flags, byte[] payload, int len) {
+                    if (len != 1 || (flags & CarplayBus.FLAG_BINARY) == 0) return;
+                    if (payload[0] == 1) navUntilMs = System.currentTimeMillis() + MAX_DUCK_MS;
+                    else if (payload[0] == 0 && navUntilMs != 0L)
+                        navUntilMs = System.currentTimeMillis() + MAIN_AUDIO_MEDIA_RELEASE_DELAY_MS;
+                }
+            });
+        }
+
         public void duckAudio(final int i, final double d0) {
+            duckUntilMs = System.currentTimeMillis() + MAX_DUCK_MS;
             this.dispatcher.execute(new AbstractDispatcherRunnable("digitalIpodOutListener.duckAudio") {
                 private final int val$duration;
                 private final double val$volume;
@@ -987,6 +1015,8 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         }
 
         public void unduckAudio(final int i) {
+            if (duckUntilMs != 0L)
+                duckUntilMs = System.currentTimeMillis() + MAIN_AUDIO_MEDIA_RELEASE_DELAY_MS;
             this.dispatcher
                 .execute(
                     new AbstractDispatcherRunnable("digitalIpodOutListener.unduckAudio") {
@@ -1054,6 +1084,11 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                         new AbstractDispatcherRunnable("digitalIpodOutListener.updateMainAudioType.deferredZero") {
                             public void run() {
                                 if (gen != DSICarplayListenerImpl.this.mainAudioZeroGeneration) {
+                                    return;
+                                }
+                                long wait = promptDelayMs();
+                                if (wait > 0L) {
+                                    DSICarplayListenerImpl.this.dispatcher.execute(this, wait);
                                     return;
                                 }
                                 DSICarplayListenerImpl.this.lastForwardedAudioType = 0;

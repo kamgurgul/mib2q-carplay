@@ -29,6 +29,21 @@ public final class SettingsModelTest {
             if (oldIds[i] >= 2500500 && oldIds[i] < 2500500 + CarPlaySettings.COUNT)
                 throw new AssertionError("model ID collision");
         }
+        boolean[] seen = new boolean[CarPlaySettings.COUNT];
+        for (int row = 0; row < seen.length; row++) {
+            int key = CarPlaySettingsUi.menuKey(row);
+            if (seen[key]) throw new AssertionError("duplicate setting " + key);
+            seen[key] = true;
+            if (row == 1 && key != CarPlaySettings.ALWAYS_DARK) throw new AssertionError("dark mode position");
+            CarPlaySettingsUi.labelOffset(key);
+        }
+        java.lang.reflect.Field dark = CarPlaySettingsUi.class.getDeclaredField("alwaysDark");
+        dark.setAccessible(true);
+        for (boolean enabled : new boolean[] {false, true, false}) {
+            dark.setBoolean(null, enabled);
+            if (!CarPlaySettingsUi.carPlayNightMode(true) || CarPlaySettingsUi.carPlayNightMode(false) != enabled)
+                throw new AssertionError("CarPlay day/night override " + enabled);
+        }
         for (int key = 0; key < CarPlaySettings.COUNT; key++) {
             ChoiceModel m = (ChoiceModel) bank.getModel(2500500 + key);
             if (m.getValue() != CarPlaySettings.defaultValue(key)) throw new AssertionError("default " + key);

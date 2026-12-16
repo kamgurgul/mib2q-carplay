@@ -1,3 +1,4 @@
+import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.core.CarPlayAudioFocusPolicy;
 
 import de.audi.app.terminalmode.IContext;
@@ -7,6 +8,11 @@ import de.audi.app.terminalmode.audio.IAudioManager;
 import de.audi.app.terminalmode.device.IDeviceManager;
 import de.audi.app.terminalmode.device.TMDevice;
 import de.audi.app.terminalmode.device.TMDeviceID;
+import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController;
+import de.audi.app.terminalmode.statemachine.IStateHandler;
+import de.audi.app.terminalmode.statemachine.Resource;
+import de.audi.app.terminalmode.statemachine.ResourceOwner;
+import de.audi.app.terminalmode.statemachine.TMState;
 import de.audi.app.terminalmode.statemachine.commands.ReleaseAudioFocus;
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.log.LogChannel;
@@ -90,7 +96,7 @@ public final class ReleaseAudioFocusPolicyTest {
     private static final String KEY =
             CarPlayAudioFocusPolicy.STORAGE_NAMESPACE + ":" + CarPlayAudioFocusPolicy.KEY_LAST_AUDIO_CARPLAY;
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         IStorageAccess store =
                 proxy(
                         IStorageAccess.class,
@@ -124,11 +130,15 @@ public final class ReleaseAudioFocusPolicyTest {
                         return null;
                     }
                 };
+        TMState media = new TMState();
+        IStateHandler handler = proxy(IStateHandler.class, (n, a) -> n.equals("getCurrentState") ? media : null);
         IContext ctx =
                 proxy(
                         IContext.class,
                         (n, a) -> {
                             switch (n) {
+                                case "get":
+                                    return a[0] == IStateHandler.class ? handler : null;
                                 case "getLogger":
                                     return logger;
                                 case "getAudioManager":
@@ -204,6 +214,35 @@ public final class ReleaseAudioFocusPolicyTest {
         check(released == before && delayed.isEmpty(), "no focus, no release");
         check(finished == 5, "every run finishes its command");
 
+        /* A prompt during an audiobook must neither release entertainment focus nor
+         * clear the last-source marker when media resumes before the retry. */
+        focus[0] = true;
+        java.lang.reflect.Method connect =
+                TMDevice.class.getDeclaredMethod("setConnectionState", TMDevice.ConnectionState.class);
+        connect.setAccessible(true);
+        connect.invoke(carplay, TMDevice.ConnectionState.ACTIVE);
+        java.lang.reflect.Field owner = CarPlayApp.class.getDeclaredField("owner");
+        owner.setAccessible(true);
+        owner.setInt(null, CarPlayApp.OWNER_CARPLAY);
+        java.lang.reflect.Field connected = CarPlayApp.class.getDeclaredField("active");
+        connected.setAccessible(true);
+        connected.setBoolean(null, true);
+        java.lang.reflect.Field prompt = CarplayDSILifecycleController.class.getDeclaredField("navUntilMs");
+        prompt.setAccessible(true);
+        prompt.setLong(null, System.currentTimeMillis() + 10000L);
+        media.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.MAINUNIT);
+        run(ctx, list);
+        check(released == before && delayed.size() == 1 && finished == 6, "prompt defers the release");
+        delayed.remove(0).run();
+        check(released == before && delayed.size() == 1, "long prompt keeps focus");
+        media.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.DEVICE);
+        prompt.setLong(null, 0L);
+        delayed.remove(0).run();
+        check(released == before && delayed.isEmpty(), "resumed book keeps focus without clearing marker");
+        media.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.MAINUNIT);
+        prompt.setLong(null, System.currentTimeMillis() - 1L);
+        run(ctx, list);
+        check(released == before + 1, "expired prompt cannot retain focus");
         CarPlayAudioFocusPolicy.resetForTest();
         System.out.println(
                 "ReleaseAudioFocusPolicyTest: CarPlay / no device / Android Auto release, 5 s marker clear,"

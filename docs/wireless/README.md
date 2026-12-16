@@ -72,14 +72,16 @@ The December 13 port still needs vehicle testing. The P5152 result above predate
   removes the selected entry and sends its wireless identifier to the daemon to clear
   reconnect policy. If a previously deleted entry is still visible, delete it once after
   updating. The phone’s Bluetooth pairing remains available.
-- **No calls on the cluster phone tab during a wireless session yet.** Over Wi-Fi the stock
-  DSI carries no call states; upstream feeds them from iAP2 `0x4155` (`EVT_TEL_CALLS`), which is
-  not ported. Recents, favorites, battery and signal still arrive.
+- **Wireless calls on the cluster phone tab.** The wireless hook merges iAP2 `0x4155`
+  updates into a live call list and sends it to the HMI as `EVT_TEL_CALLS`. The same
+  cockpit controls handle calls dialed from recents, favorites and the phone.
+  See [phone and vehicle](../hook/phone-and-vehicle.md). In-car testing is pending.
 - **InitiateCall (`0x415A`) is declared by the daemon**, which upstream's does not, so the
   cluster favourite dial by AddressBookID is not rejected over Wi-Fi (upstream's daemon refuses
   any hook message outside its list). Not yet tried on a car.
-- **No Spatial Audio / UpMix.** Wireless audio uses the stock path with the wireless module's
-  AAC/Opus converters (`HOOK_AUDIO=0`).
+- **Navigation speech.** The wireless receiver preserves the patched driver's 48 kHz
+  navigation format when offering Opus. Calls retain their existing codec options.
+  See [audio setup and checks](../audio/README.md).
 
 ## Cockpit map over Wi-Fi
 

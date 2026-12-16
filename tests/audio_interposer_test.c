@@ -838,6 +838,13 @@ static const hook_module_def_t teardown_observer = {
 };
 
 /* Framework dependencies are fake native boundaries, not alternative seams. */
+static int nav_open = -1;
+hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t *payload, uint32_t len)
+{
+    assert(type == EVT_NAV_AUDIO && flags == BUS_FLAG_BINARY && len == 1);
+    nav_open = payload[0];
+    return HOOK_OK;
+}
 hook_result_t hook_framework_init(void) { return HOOK_OK; }
 size_t hook_framework_module_count(void) { return 2; }
 const hook_module_def_t *hook_framework_module_at(size_t n)
@@ -1192,7 +1199,16 @@ static void amplifier_policy_fixture(const char *value)
          * is still offered on main audio. */
         assert(AudioSessionGetSupportedOutputFormats(100) ==
                (int64_t)((uint64_t)1 << SPA_DEFAULT_BIT));
-        spa_pcm_sink.ann3Handle = &phone_device;
+        snd_pcm_t *nav = NULL;
+        assert(!snd_pcm_open_name(&nav, "ann3_dio_ann", SND_PCM_OPEN_PLAYBACK));
+        assert(nav == &phone_device && nav_open == 1);
+        for (offset = 0; offset < 65536; offset += 2048) {
+            for (i = 0; i < 2048; ++i) pcm[i] = (int16_t)((int)(offset + i) - 32768);
+            assert(snd_pcm_plugin_write(&phone_device, pcm, sizeof(pcm)) == sizeof(pcm));
+            assert(last_write_buffer == pcm && !memcmp(captured_voice, pcm, sizeof(pcm)));
+        }
+        assert(!snd_pcm_close(nav) && nav_open == 0);
+        spa_pcm_sink.ann4Handle = &phone_device;
         pcm[0] = 1000; pcm[1] = -1000;
         assert(snd_pcm_plugin_write(&phone_device, pcm, 4) == 4);
         assert(captured_voice[0] > pcm[0] && captured_voice[1] < pcm[1]);

@@ -51,7 +51,8 @@ DEFINE_LOG_MODULE(TELEPHONY);
 #define TEL_CMD_SWAP         5       /* [u8 ignored]: SwapCalls has no params */
 #define TEL_CMD_DIAL_CONTACT 6       /* [u8 service][AddressBookID UTF-8]: InitiateCall */
 
-static const uint16_t tel_msg_filter[] = {MSG_START_CALL_STATE, MSG_COMM_UPDATE, MSG_LIST_UPDATE,
+static const uint16_t tel_msg_filter[] = {MSG_START_CALL_STATE, IAP2_MSG_CALL_STATE_UPDATE,
+                                          MSG_COMM_UPDATE, MSG_LIST_UPDATE,
                                           MSG_START_POWER_UPDATES, MSG_POWER_UPDATE};
 
 static pthread_mutex_t tel_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -403,6 +404,124 @@ static void publish_comm(const tel_comm_t* upd, const tel_power_t* pwr) {
     pthread_mutex_unlock(&tel_lock);
 }
 
+/* Wireless DIO has no stock call-state callbacks. The daemon subscribes to
+ * 0x4155 and forwards one partial update per call. Keep a complete snapshot
+ * for bus reconnects. Status mapping follows luka-dev 5de7216, tel_hook.c. */
+#define TEL_CALL_MAX 7
+typedef struct {
+    char id[TEL_TEXT_MAX], number[TEL_TEXT_MAX], name[TEL_TEXT_MAX];
+    int status, direction;
+} tel_call_t;
+
+static tel_call_t calls[TEL_CALL_MAX];
+static int call_count;
+
+static bool parse_call(const iap2_frame_t* f, tel_call_t* update) {
+    static const int dsi_status[] = {0, 3, 3, 3, 1, 2, 0};
+    int status = -1;
+    size_t off = 0;
+    memset(update, 0, sizeof(*update));
+    update->status = update->direction = -1;
+    while (off < f->payload_len) {
+        iap2_tlv_t t;
+        if (!iap2_parse_tlv(f->payload + off, f->payload_len - off, &t)) return false;
+        off += t.len;
+        switch (t.id) {
+        case 0: copy_str(update->number, &t); break;
+        case 1: copy_str(update->name, &t); break;
+        case 2:
+            if (t.value_len != 1 || t.value[0] > 6) return false;
+            status = t.value[0];
+            update->status = dsi_status[status];
+            break;
+        case 3:
+            if (t.value_len != 1 || t.value[0] > 2) return false;
+            update->direction = (int)t.value[0] - 1;
+            break;
+        case 4:
+            if (t.value_len > TEL_TEXT_MAX) return false;
+            copy_str(update->id, &t);
+            break;
+        }
+    }
+    if (update->direction < 0 && (status == 1 || status == 2))
+        update->direction = status == 1 ? 1 : 0; /* dialing / ringing */
+    return status >= 0 || update->name[0] || update->number[0];
+}
+
+/* Prefer UUID. Adopt a number-only or anonymous setup entry only when
+ * unambiguous. A late disconnect for a different UUID must not end a redial. */
+static bool merge_call(const tel_call_t* u) {
+    int i, match = -1, candidates = 0;
+    tel_call_t* c;
+    for (i = 0; i < call_count; ++i) {
+        c = &calls[i];
+        if (*u->id && *c->id) {
+            if (strcmp(u->id, c->id)) continue;
+            match = i;
+            candidates = 1;
+            break;
+        }
+        if (*u->number && *c->number && strcmp(u->number, c->number)) continue;
+        if (u->direction >= 0 && c->direction != 2 && u->direction != c->direction) continue;
+        if (!*u->number && *u->id && c->status != 3 && u->status != 0) continue;
+        match = i;
+        ++candidates;
+    }
+    if (candidates > 1) return false;
+    if (u->status == 0) {
+        if (match < 0) return false;
+        --call_count;
+        memmove(calls + match, calls + match + 1, (call_count - match) * sizeof(*calls));
+        memset(calls + call_count, 0, sizeof(*calls));
+        return true;
+    }
+    if (match < 0) {
+        if (u->status < 0 || call_count == TEL_CALL_MAX) return false;
+        match = call_count++;
+        calls[match].direction = 2; /* DSI unknown */
+    }
+    c = &calls[match];
+    if (*u->id) memcpy(c->id, u->id, sizeof(c->id));
+    if (*u->number) memcpy(c->number, u->number, sizeof(c->number));
+    if (*u->name) memcpy(c->name, u->name, sizeof(c->name));
+    if (u->direction >= 0) c->direction = u->direction;
+    if (u->status >= 0) c->status = u->status;
+    return true;
+}
+
+static void publish_calls(const tel_call_t* update) {
+    bus_text_builder_t b;
+    char key[24];
+    int i;
+    pthread_mutex_lock(&tel_lock);
+    if (!update) {
+        memset(calls, 0, sizeof(calls));
+        call_count = 0;
+    } else if (!merge_call(update)) {
+        pthread_mutex_unlock(&tel_lock);
+        return;
+    }
+    if (bus_text_begin_heap(&b, "telephony_calls", BUS_TEXT_BUILDER_DEFAULT_CAP) == HOOK_OK) {
+        bus_text_int(&b, "c.n", call_count);
+        for (i = 0; i < call_count; ++i) {
+            snprintf(key, sizeof(key), "c.%d.id", i);
+            bus_text_str(&b, key, calls[i].id);
+            snprintf(key, sizeof(key), "c.%d.num", i);
+            bus_text_str(&b, key, calls[i].number);
+            snprintf(key, sizeof(key), "c.%d.name", i);
+            bus_text_str(&b, key, calls[i].name);
+            snprintf(key, sizeof(key), "c.%d.st", i);
+            bus_text_int(&b, key, calls[i].status);
+            snprintf(key, sizeof(key), "c.%d.dir", i);
+            bus_text_int(&b, key, calls[i].direction);
+        }
+        bus_send_text(EVT_TEL_CALLS, BUS_FLAG_STICKY, &b);
+    }
+    LOG_INFO(LOG_MODULE, "wireless calls=%d", call_count);
+    pthread_mutex_unlock(&tel_lock);
+}
+
 static void tel_on_cmd(uint16_t type, uint8_t flags, const uint8_t* p, uint32_t len, void* ctx) {
     uint8_t payload[16];
     size_t n;
@@ -464,6 +583,10 @@ static bool tel_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
             tel_lists_requested = false;        /* next stock 0x4154 retries */
             pthread_mutex_unlock(&tel_lock);
         }
+    } else if (ctx->direction == MSG_DIR_INCOMING && f->msgid == IAP2_MSG_CALL_STATE_UPDATE &&
+               cp_dio_owner_is_wireless()) {
+        tel_call_t update;
+        if (parse_call(f, &update)) publish_calls(&update);
     } else if (ctx->direction == MSG_DIR_INCOMING && f->msgid == MSG_COMM_UPDATE) {
         tel_comm_t upd;
         if (tel_parse_comm_update(f->payload, f->payload_len, &upd))
@@ -558,12 +681,17 @@ static void tel_on_state(hook_context_t* ctx, int event, void* data) {
         tel_power_requested = false;
         tel_power_union_len = 0;
         pthread_mutex_unlock(&tel_lock);
+        if (cp_dio_owner_is_wireless()) publish_calls(NULL);
         publish_lists(NULL);
         publish_comm(NULL, NULL);
     }
 }
 
 static void tel_init(void) {
+    if (cp_dio_owner_is_wireless()) {
+        bus_set_sticky(EVT_TEL_CALLS, true);
+        publish_calls(NULL);
+    }
     bus_set_sticky(EVT_TEL_LISTS, true);
     bus_set_sticky(EVT_TEL_COMM, true);
     bus_on(CMD_TEL, tel_on_cmd, NULL);

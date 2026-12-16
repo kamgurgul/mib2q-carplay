@@ -82,7 +82,8 @@ public final class CarPlaySettingsUi {
         "key_tel",
         "key_radio",
         "spatial",
-        "upmix"
+        "upmix",
+        "always_dark"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -183,7 +184,9 @@ public final class CarPlaySettingsUi {
         "upmix.hint_512",
         "upmix_normal",
         "upmix_intense",
-        "audio_unavailable"
+        "audio_unavailable",
+        "always_dark",
+        "always_dark.hint"
     };
     private static final int[][] CHOICES = {
         null,
@@ -213,7 +216,8 @@ public final class CarPlaySettingsUi {
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
         null,
-        {39, 92, 93}
+        {39, 92, 93},
+        null
     };
     private static final Object pendingLock = new Object();
     private static final int[] pending = new int[CarPlaySettings.COUNT];
@@ -224,6 +228,14 @@ public final class CarPlaySettingsUi {
     }
 
     private CarPlaySettingsUi() {}
+
+    static int menuKey(int row) {
+        if (row == 1) return CarPlaySettings.ALWAYS_DARK;
+        if (row > 1 && row <= CarPlaySettings.ALWAYS_DARK) row--;
+        if (row == CarPlaySettings.PREVIEW + 1) return CarPlaySettings.PREVIEW_TIMING;
+        if (row > CarPlaySettings.PREVIEW + 1 && row <= CarPlaySettings.PREVIEW_TIMING) return row - 1;
+        return row;
+    }
 
     /** TEXT_KEYS index of a setting's label; its hint follows it. */
     static int labelOffset(int key) {
@@ -315,6 +327,12 @@ public final class CarPlaySettingsUi {
 
     public static IFrameworkAccess getFramework() {
         return AudioSettings.framework();
+    }
+
+    private static volatile boolean alwaysDark = settings.get(CarPlaySettings.ALWAYS_DARK) != 0;
+
+    public static boolean carPlayNightMode(boolean mmiNight) {
+        return alwaysDark || mmiNight;
     }
 
     private static volatile boolean consoleKeysEnabled = settings.get(CarPlaySettings.CONSOLE_KEYS) != 0;
@@ -416,7 +434,11 @@ public final class CarPlaySettingsUi {
                 settings.set(key, value);
                 if (CarPlaySettings.changesMapUrl(key)) settings.requestMapRefresh();
                 if (key == CarPlaySettings.GUIDANCE) CarPlayApp.onRouteGuidanceSettingsChanged();
-                if (key >= CarPlaySettings.HOLD_STOCK) actions = readActions();
+                if (key >= CarPlaySettings.HOLD_STOCK && key <= CarPlaySettings.RADIO) actions = readActions();
+                if (key == CarPlaySettings.ALWAYS_DARK) {
+                    alwaysDark = value != 0;
+                    CarPlayApp.refreshNightMode();
+                }
                 if (key == CarPlaySettings.PREVIEW || key == CarPlaySettings.PREVIEW_TIMING)
                     com.luka.carplay.rgd.RouteGuidance.onPreviewSettingsChanged();
                 if (WirelessSettings.isWirelessKey(key)) WirelessSettings.onSettingsChanged();
@@ -942,11 +964,9 @@ public final class CarPlaySettingsUi {
 
             boolean wireless = WirelessSettings.installed();
             int position = 0;
-            // Preserve model IDs, but place timing next to the preview it controls.
+            // Keep model IDs stable when inserting rows beside related settings.
             for (int row = 0; row < CarPlaySettings.COUNT; row++) {
-                int key = row;
-                if (row == CarPlaySettings.PREVIEW + 1) key = CarPlaySettings.PREVIEW_TIMING;
-                else if (row > CarPlaySettings.PREVIEW + 1 && row <= CarPlaySettings.PREVIEW_TIMING) key = row - 1;
+                int key = menuKey(row);
                 /* The wireless rows only on a unit the installer gave wireless CarPlay. */
                 if (WirelessSettings.isWirelessKey(key) && !wireless) continue;
                 if (!AudioSettings.INCLUDED && AudioSettings.isAudioKey(key)) continue;

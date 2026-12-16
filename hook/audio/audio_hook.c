@@ -195,7 +195,7 @@ typedef struct {
     int stereoLfeAssist;
     int realtimeUpmix;
     uint32_t stereoLfeGainQ15;     /* calibrated 11585 Q15 */
-    uint32_t voiceGainQ13;         /* ann3/ann4 boost in Q13 (+5.0 dB = 14568) */
+    uint32_t voiceGainQ13;         /* ann4 boost in Q13 (+5.0 dB = 14568) */
     spa_soundcheck_config_t soundCheck;
 } spa_audio_config_t;
 
@@ -6916,12 +6916,14 @@ HOOK_EXPORT int snd_pcm_open_name(snd_pcm_t **handle, char *name, int mode)
     } else if (result == 0 && handle && *handle && name &&
                (mode & SND_PCM_OPEN_PLAYBACK)) {
         if (!strcmp(name, "ann3_dio_ann")) {
+            const uint8_t open = 1;
             pthread_mutex_lock(&spa_pcm_sink.lock);
             spa_pcm_sink.ann3Handle = *handle;
             pthread_mutex_unlock(&spa_pcm_sink.lock);
+            /* Spoken media can pause instead of sending a DSI duck. */
+            bus_send(EVT_NAV_AUDIO, BUS_FLAG_BINARY, &open, 1);
             LOG_INFO(LOG_MODULE,
-                     "audio sink: captured ann3_dio_ann playback handle=%p (voiceGainQ13=%u)",
-                     *handle, (unsigned)spa_audio_config()->voiceGainQ13);
+                     "audio sink: captured ann3_dio_ann playback handle=%p (unity gain)", *handle);
         } else if (!strcmp(name, "ann4_dio_voice")) {
             pthread_mutex_lock(&spa_pcm_sink.lock);
             spa_pcm_sink.ann4Handle = *handle;
@@ -7648,7 +7650,7 @@ HOOK_EXPORT ssize_t snd_pcm_write_internal(snd_pcm_t *handle, const void *buffer
     return real(handle, buffer, size);
 }
 
-/* Soft-knee voice/announcement booster for ann3_dio_ann and ann4_dio_voice.
+/* Soft-knee voice booster for ann4_dio_voice.
  * Linear below 24576 (-2.5 dBFS); C1-continuous rational soft knee above
  * 24576 into the remaining 8191 headroom so boosted peaks never hard-clip. */
 static ssize_t spa_voice_write_boosted(spa_snd_write_t real, snd_pcm_t *handle,
@@ -7715,9 +7717,11 @@ HOOK_EXPORT ssize_t snd_pcm_plugin_write(snd_pcm_t *handle, const void *buffer, 
         pthread_mutex_lock(&spa_pcm_sink.lock);
         useBridge = handle && handle == spa_pcm_sink.handle;
         if (!useBridge && handle) {
-            isVoice = (handle == spa_pcm_sink.ann3Handle ||
-                       handle == spa_pcm_sink.ann4Handle);
-            if (isVoice) spa_pcm_sink.voiceLastWriteNs = spa_monotonic_ns();
+            /* Navigation peaks must pass without gain or soft-knee compression.
+             * Keep both kinds of prompt in the dropout diagnostics. */
+            isVoice = handle == spa_pcm_sink.ann4Handle;
+            if (isVoice || handle == spa_pcm_sink.ann3Handle)
+                spa_pcm_sink.voiceLastWriteNs = spa_monotonic_ns();
         }
         if (useBridge && spa_pcm_sink.paramsState != SPA_PCM_PARAMS_READY)
             writeError = spa_pcm_sink.paramsState == SPA_PCM_PARAMS_CONFIGURING ? EBUSY : EIO;
@@ -8203,7 +8207,8 @@ HOOK_EXPORT int snd_pcm_close(snd_pcm_t *handle)
         int wasMic2 = 0, mic2NonZero = 0;
         uint64_t mic2Reads = 0, mic2ZeroReads = 0;
         pthread_mutex_lock(&spa_pcm_sink.lock);
-        if (handle == spa_pcm_sink.ann3Handle) spa_pcm_sink.ann3Handle = 0;
+        int wasNav = handle == spa_pcm_sink.ann3Handle;
+        if (wasNav) spa_pcm_sink.ann3Handle = 0;
         if (handle == spa_pcm_sink.ann4Handle) spa_pcm_sink.ann4Handle = 0;
         if (handle == spa_pcm_sink.mic2Handle) {
             wasMic2 = 1;
@@ -8218,6 +8223,10 @@ HOOK_EXPORT int snd_pcm_close(snd_pcm_t *handle)
             spa_pcm_sink.mic2FirstNonZeroLogged = 0;
         }
         pthread_mutex_unlock(&spa_pcm_sink.lock);
+        if (wasNav) {
+            const uint8_t open = 0;
+            bus_send(EVT_NAV_AUDIO, BUS_FLAG_BINARY, &open, 1);
+        }
         if (wasMic2) {
             LOG_WARN(LOG_MODULE,
                      "audio capture: closed mic2_dio handle=%p reads=%llu "

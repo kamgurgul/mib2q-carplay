@@ -202,7 +202,7 @@ void cp_advertisement_info(void *session,void *info)
             /* iOS's wireless filter excludes the legacy PCM bits. Advertise
              * one compression family for voice, separately from media. */
             input=input?(codecs&CP_AUDIO_OPUS):0;
-            output=output?(codecs&CP_AUDIO_OPUS):0;
+            output=cp_wireless_voice_output((int)type,output,codecs);
         }
         if(!input && !output) { cf.remove_at(audio,i);continue; }
         if(input)cf.set_integer(entry,cf.input,(int64_t)input);else cf.remove(entry,cf.input);

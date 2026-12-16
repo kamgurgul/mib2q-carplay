@@ -1,5 +1,8 @@
 package com.luka.carplay.telephony;
 
+import com.luka.carplay.bus.CarplayBus;
+import com.luka.carplay.core.CarPlayApp;
+
 import de.audi.atip.interapp.combi.bap.phone.CombiBAPServicePhone;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPCallState;
 import de.audi.atip.interapp.combi.bap.phone.data.FsgSetup;
@@ -16,6 +19,8 @@ import java.lang.reflect.Proxy;
  * ended.
  */
 public final class GatedPhoneCallsTest {
+    static CombiBAPCallState first;
+    static int lastAction;
     static int shown = -1, hangupResult = -1, disconnectReasons;
 
     static void check(boolean b, String m) {
@@ -24,6 +29,11 @@ public final class GatedPhoneCallsTest {
 
     static CallState call(String number, int status, int direction, String uuid) {
         return new CallState(number, "", status, direction, uuid);
+    }
+
+    static void wireless(String text) throws Exception {
+        check(CarplayBus.getInstance().injectLocal(
+                CarplayBus.EVT_TEL_CALLS, CarplayBus.FLAG_STICKY, text.getBytes("UTF-8")), "wireless listener");
     }
 
     public static void main(String[] args) throws Exception {
@@ -39,6 +49,7 @@ public final class GatedPhoneCallsTest {
                                             int n = 0;
                                             for (int i = 0; s != null && i < s.length; i++) if (s[i] != null) n++;
                                             shown = n;
+                                            first = n == 0 ? null : s[0];
                                         } else if (m.getName().equals("hangupCallResult")) {
                                             hangupResult = ((Integer) a[0]).intValue();
                                         } else if (m.getName().equals("updateDisconnectReason")) {
@@ -51,6 +62,7 @@ public final class GatedPhoneCallsTest {
         GatedPhoneService.telSink =
                 new GatedPhoneService.TelSink() {
                     public boolean send(byte[] cmd) {
+                        lastAction = cmd[0];
                         return true;
                     }
                 };
@@ -105,6 +117,36 @@ public final class GatedPhoneCallsTest {
         /* The stock HFP disconnect reason is not forwarded while the tab shows CarPlay calls. */
         g.updateDisconnectReason(3);
         check(disconnectReasons == 0, "disconnect reason forwarded while gated");
+        /* The native wireless session supplies iAP2 snapshots instead of DSI calls. */
+        for (String field : new String[] {"owner", "active", "activeWireless", "activeEstablished"}) {
+            java.lang.reflect.Field f = CarPlayApp.class.getDeclaredField(field);
+            f.setAccessible(true);
+            if (field.equals("owner")) f.setInt(null, CarPlayApp.OWNER_CARPLAY);
+            else f.setBoolean(null, true);
+        }
+        GatedPhoneService.setCommands(n -> check(n.equals("123"), "dial destination"));
+        check(GatedPhoneService.onVcDialAdb("123", "Test"), "wireless VC dial");
+        String outgoing = "c.n:i:1\nc.0.id:s:A\nc.0.num:s:123\nc.0.name:s:Test\nc.0.dir:i:1\nc.0.st:i:";
+        wireless(outgoing + "3\n");
+        check(shown == 1 && first.getCallState() == 3 && !first.isCallOptionAcceptCallEnabled(), "dialing");
+        wireless(outgoing + "1\n");
+        GatedPhoneService.onCarPlayCalls(new CallState[0]);
+        check(shown == 1 && first.getCallState() == 2 && first.isCallOptionCallHoldEnabled(), "active controls");
+        check(GatedPhoneService.hasActiveCalls() && GatedPhoneService.dropStockPhoneKey(14), "wireless gate");
+        GatedPhoneService.onVcAction(GatedPhoneService.ACT_HOLD, null);
+        check(lastAction == 2, "hold via iAP2");
+        wireless(outgoing + "2\n");
+        check(first.isCallOptionResumeCallEnabled(), "held controls");
+        GatedPhoneService.onVcAction(GatedPhoneService.ACT_HANGUP, null);
+        check(lastAction == 4, "hangup via iAP2");
+        wireless("c.n:i:0\n");
+        check(shown == 0 && !GatedPhoneService.hasActiveCalls(), "wireless ended");
+        wireless("c.n:i:1\nc.0.st:i:3\nc.0.dir:i:0\n");
+        check(first.isCallOptionAcceptCallEnabled(), "incoming controls");
+        wireless("c.n:i:2\nc.0.st:i:1\nc.0.dir:i:1\n");
+        check(first.isCallOptionAcceptCallEnabled(), "partial snapshot ignored");
+        wireless("c.n:i:0\n");
+        System.out.println("GatedPhoneCallsTest: wireless dial, active, hold, hangup and incoming controls PASS");
         System.out.println(
                 "GatedPhoneCallsTest: orphaned keyless/keyed entries hidden, reset, "
                         + "hang-up always OK, watchdog clears and is cancelled by an update PASS");

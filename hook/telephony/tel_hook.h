@@ -3,8 +3,8 @@
  *
  * Recents and favorites for the cluster telephone tab (iAP2 Communications
  * ListUpdates), signal/carrier from the stock CommunicationsUpdate, and the
- * hold and microphone mute commands.  Call state itself needs no
- * hook: stock DSICarplay.updateCallState already reaches Java.
+ * hold and microphone mute commands.  Wireless call states come from iAP2.
+ * Wired calls use stock DSICarplay.updateCallState.
  *
  * Copyright (c) 2026 LuKa (@LuKa_dev)
  */

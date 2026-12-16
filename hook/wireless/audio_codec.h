@@ -6,7 +6,18 @@
 #define CP_AUDIO_AAC_44K (UINT64_C(1)<<22)
 #define CP_AUDIO_AAC_48K (UINT64_C(1)<<23)
 #define CP_AUDIO_AAC (CP_AUDIO_AAC_44K | CP_AUDIO_AAC_48K)
-#define CP_AUDIO_OPUS ((UINT64_C(1)<<28) | (UINT64_C(1)<<29) | (UINT64_C(1)<<30))
+#define CP_AUDIO_OPUS_48K (UINT64_C(1)<<30)
+#define CP_AUDIO_OPUS ((UINT64_C(1)<<28) | (UINT64_C(1)<<29) | CP_AUDIO_OPUS_48K)
+
+/* Preserve the patched navigation sink's 48 kHz mono offer when translating
+ * PCM to wireless Opus, including repeated passes over the same /info. */
+static inline uint64_t cp_wireless_voice_output(int type, uint64_t output, uint64_t codecs)
+{
+    if (!output) return 0;
+    if (type == 101 && (output == (UINT64_C(1)<<14) || output == CP_AUDIO_OPUS_48K)
+        && (codecs & CP_AUDIO_OPUS_48K)) return CP_AUDIO_OPUS_48K;
+    return codecs & CP_AUDIO_OPUS;
+}
 #define CP_AUDIO_AU_MAX 1416u
 #define CP_AUDIO_SAMPLES_MAX 2048u
 

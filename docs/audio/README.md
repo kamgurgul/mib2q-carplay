@@ -35,6 +35,19 @@ absent = Intense). The jar sends both to the hook over CarplayBus (`CMD_SPATIAL`
 `CMD_UPMIX`, `CMD_AUDIO_CFG`). It sends them again whenever `dio_manager` restarts. The
 profile values live in the Sound app's own HMI storage, as upstream.
 
+## Navigation prompts
+
+An audiobook can pause while the iPhone speaks directions. The HMI delays media teardown
+and focus release during a duck or an open navigation output (`ann3_dio_ann`). It allows
+1.5 seconds for the player to resume after the prompt and limits a missing end event to
+30 seconds. The hook passes navigation samples through at unity gain. The external
+amplifier's 5 dB voice boost and limiter still apply to Siri. On built-in wireless
+CarPlay the patched 48 kHz mono navigation offer maps to 48 kHz Opus.
+
+To check on a parked unit, play an audiobook with FM as the previous source, trigger a
+Google Maps test prompt and check that FM stays silent and the book resumes. Compare
+speech at matched loudness, then stop playback and select the radio manually.
+
 ## Install
 
 The installer checks the audio files before activating the wired installation.
@@ -117,7 +130,7 @@ every car, whatever the amplifier:
 
 | Path | Contents |
 | --- | --- |
-| `hook/audio/` | The type-103 module, QSA/AirPlay interposers, UpMix scene engine, SoundCheck, APAP crypto (upstream, unchanged) |
+| `hook/audio/` | The type-103 module, QSA/AirPlay interposers, UpMix scene engine, SoundCheck, APAP crypto and navigation output notifications |
 | `apac_decoder/` | Upstream's APAC decoder port, unchanged; built into `libcarplay_apac.so` and loaded with `dlopen` only for an enabled Spatial stream |
 | `models/scene-masknet-c/` | The UpMix mask net weights (32,544 bytes, SHA-256 in `manifest.json`) |
 | `java_patch/com/luka/carplay/tone/` | Sound processing menu and profiles, amplifier controls, format badges (upstream; `SoundControlUi` serves packaged translations) |
