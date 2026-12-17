@@ -37,13 +37,31 @@ for sh in $shells; do
     CP_GEM_DIR=$G CP_CARDS="$T/nocard" "$sh" "$R" install > "$T/out" 2>&1; rc=$?
     [ $rc -eq 1 ] && grep -q "no release on the SD card" "$T/out" || fail "$sh" "install without release rc=$rc"
     mkdir -p "$T/sd"; echo h > "$T/src/carplay_hook.log"
+    echo "t=10.000 audio.probe enabled profile=P5152" > "$T/src/aa_cluster_hook.log"
     CP_GEM_DIR=$G CP_CARDS="$T/nocard $T/sd" CP_LOG_SRC=$T/src "$sh" "$R" logs > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && [ -f "$T/sd/carplay_logs/001/tmp/carplay_hook.log" ] || { cat "$T/out"; fail "$sh" "logs not saved to card rc=$rc"; }
+    cmp -s "$T/src/aa_cluster_hook.log" "$T/sd/carplay_logs/001/tmp/aa_cluster_hook.log" \
+        || fail "$sh" "Android Auto audio probe log missing from SD"
     # status page: read-only, from fake /tmp and /mnt/app/root files
     rm -rf "$T/st"
     mkdir -p "$T/st/tmp" "$T/st/root"
     # Exercise the installed switch on a temporary filesystem without mounting the HU.
     sed -e "s|/mnt/app/root/|$T/st/root/|g" -e 's/^    mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^        sync$/        :/' "$R" > "$T/toggle.sh"
+    grep -q '/aa_audio_probe.sh"' "$G/mib2q-carplay.esd" \
+        && grep -q 'run.sh aa_audio_probe$' "$G/scripts/carplay/aa_audio_probe.sh" \
+        || fail "$sh" "missing audio probe button or dispatcher action"
+    : > "$T/st/root/aa_cluster.off"
+    "$sh" "$T/toggle.sh" aa_audio_probe > "$T/out" && [ -f "$T/st/root/aa_audio.probe" ] \
+        && [ -f "$T/st/root/aa_cluster.off" ] && grep -q 'audio probe ON' "$T/out" \
+        && grep -q 'Enable Android Auto cluster map' "$T/out" || fail "$sh" "probe ON with map off"
+    rm -f "$T/st/root/aa_cluster.off"
+    "$sh" "$T/toggle.sh" aa_audio_probe > "$T/out" && [ ! -e "$T/st/root/aa_audio.probe" ] \
+        && grep -q 'audio probe OFF' "$T/out" || fail "$sh" "probe OFF"
+    CP_GEM_DIR=$G CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out" \
+        && grep -q 'audio probe OFF for next connection' "$T/out" || fail "$sh" "probe OFF status"
+    "$sh" "$T/toggle.sh" aa_audio_probe > "$T/out" && [ -f "$T/st/root/aa_audio.probe" ] \
+        && grep -q 'Save logs to SD' "$T/out" && ! grep -q 'Enable Android Auto cluster map' "$T/out" \
+        || fail "$sh" "probe ON with map enabled"
     [ -x "$G/scripts/carplay/rgd_per_route.sh" ] || fail "$sh" "missing guidance switch"
     for state in on off on; do
         "$sh" "$T/toggle.sh" rgd_per_route > "$T/out" || fail "$sh" "guidance switch"
@@ -58,6 +76,7 @@ for sh in $shells; do
     echo audi > "$T/st/root/cluster_map_source"
     CP_GEM_DIR=$G CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out" 2>&1; rc=$?
     [ $rc -eq 0 ] && grep -q '^decoder=hardware' "$T/out" && grep -q 'no CarPlay cluster session' "$T/out" \
+        && grep -q 'audio probe ON for next connection' "$T/out" \
         && grep -q 'set: .*carplay_rgd_per_route' "$T/out" \
         && grep -q 'set: .*cluster_video.pause_hidden' "$T/out" \
         && grep -q 'set: .*aa_cluster.turncard_off' "$T/out" \

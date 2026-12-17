@@ -225,8 +225,13 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             int status = data.num(prefix + "st", -1);
             int direction = data.num(prefix + "dir", -1);
             if (status < DSI_ACTIVE || status > DSI_CONNECTING || direction < 0 || direction > 2) return;
-            next[i] = new CallState(data.str(prefix + "num", ""), data.str(prefix + "name", ""),
-                    status, direction, data.str(prefix + "id", ""));
+            next[i] =
+                    new CallState(
+                            data.str(prefix + "num", ""),
+                            data.str(prefix + "name", ""),
+                            status,
+                            direction,
+                            data.str(prefix + "id", ""));
         }
         hangupSeq++;
         ignoredCallKeys.clear();

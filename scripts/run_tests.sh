@@ -61,7 +61,7 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
 
 # ---- Audio: Spatial Audio, Dolby Atmos and UpMix (luka-dev hook/audio) ----
 # scripts/test_hook_audio.sh runs the same set on its own; the APAC decoder port has its
-# own suite upstream (make -C apac_decoder check, fixtures not carried in this fork).
+# own suite (make -C apac_decoder check, on the fixtures in apac_decoder/tests/fixtures).
 printf '%-32s ' spatial_downmix_test
 cc -std=c99 -O2 -Wall -Wextra -Werror -Ihook \
     tests/spatial_downmix_test.c hook/audio/spatial_downmix.c -lm -o "$OUT/downmix"
@@ -388,6 +388,11 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
     tests/aa_trip_test.c -o "$OUT/aa_trip"
 "$OUT/aa_trip"
 
+printf '%-32s ' aa_audio_probe_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
+    tests/aa_audio_probe_test.c aa_hook/aa_audio_probe.c -o "$OUT/aa_audio_probe"
+"$OUT/aa_audio_probe"
+
 printf '%-32s ' aa_uiconfig_test
 # -rdynamic: the hook finds the fake queueOutgoing via dlsym(RTLD_DEFAULT) (Linux needs the export).
 cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
@@ -400,7 +405,7 @@ cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-func
 printf '%-32s ' aa_hook_gate_test
 # _GNU_SOURCE: glibc hides dladdr/RTLD_NEXT without it (QNX and macOS do not).
 cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function -pthread -D_GNU_SOURCE \
-    "-DAA_UNPINNED_PATH=\"$OUT/aa_unpinned\"" tests/aa_hook_gate_test.c -ldl -o "$OUT/aa_hook_gate"
+    "-DAA_UNPINNED_PATH=\"$OUT/aa_unpinned\"" tests/aa_hook_gate_test.c aa_hook/aa_audio_probe.c -ldl -o "$OUT/aa_hook_gate"
 "$OUT/aa_hook_gate"
 
 printf '%-32s ' aa_receiver_profile_test

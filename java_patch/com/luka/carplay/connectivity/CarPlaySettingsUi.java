@@ -7,6 +7,7 @@ package com.luka.carplay.connectivity;
 
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
+import com.luka.carplay.tone.DolbyAtmosIcon;
 
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.IDrawerContextConnectivity;
@@ -728,6 +729,17 @@ public final class CarPlaySettingsUi {
         return true;
     }
 
+    /* As in luka-dev 5de7216, the checkbox children exist only after autoSetup.
+     * The badge describes the installed output path, independent of the track. */
+    private static final class AtmosCheckbox extends MenuItemController {
+        private boolean attached;
+
+        protected void autoSetup() {
+            super.autoSetup();
+            if (!attached) attached = DolbyAtmosIcon.attachCheckboxRightBadge(this);
+        }
+    }
+
     static final class Factory extends ConnectivityScreenFactory {
         Factory(IFrameworkAccess fw) {
             super(fw);
@@ -890,8 +902,8 @@ public final class CarPlaySettingsUi {
         }
 
         private MenuItemController createCheckboxItem(
-                int terminal, int modelId, int labelId, int hintId, int internalId) {
-            MenuItemController item = new MenuItemController();
+                int terminal, int modelId, int labelId, int hintId, int internalId, boolean atmos) {
+            MenuItemController item = atmos ? (MenuItemController) new AtmosCheckbox() : new MenuItemController();
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
             r.setFonts(FontFactory.getFonts(0, terminal, this.getFramework()));
@@ -973,10 +985,18 @@ public final class CarPlaySettingsUi {
                 int label = TEXT_TITLE + labelOffset(key);
                 int model = MODEL_FIRST + key;
                 /* Audio hints: the 5.1.2 wording on an upgraded amplifier (label + 2). */
-                int hint = label + (AudioSettings.isAudioKey(key) && AudioSettings.isAmp512() ? 2 : 1);
+                boolean amp512 = AudioSettings.isAudioKey(key) && AudioSettings.isAmp512();
+                int hint = label + (amp512 ? 2 : 1);
                 MenuItemController item;
                 if (CHOICES[key] == null) {
-                    item = createCheckboxItem(terminal, model, label, hint, 2509910 + key);
+                    item =
+                            createCheckboxItem(
+                                    terminal,
+                                    model,
+                                    label,
+                                    hint,
+                                    2509910 + key,
+                                    amp512 && key == CarPlaySettings.SPATIAL);
                 } else {
                     int[] texts = new int[CHOICES[key].length];
                     for (int i = 0; i < texts.length; i++) texts[i] = TEXT_TITLE + CHOICES[key][i];

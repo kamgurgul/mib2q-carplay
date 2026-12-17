@@ -6,6 +6,7 @@
  * also keep an unchanged destination name fresh.
  */
 #include "aa_trip.h"
+#include "aa_pb.h"
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
@@ -14,48 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef struct {
-    const unsigned char *p;
-    unsigned n;
-} trip_pb;
-
-static int trip_varint(trip_pb *p, uint64_t *v) {
-    unsigned i;
-    *v = 0;
-    for (i = 0; i < 10 && p->n; i++) {
-        unsigned c = *p->p++;
-        p->n--;
-        if (i == 9 && c > 1) return 0;
-        *v |= (uint64_t)(c & 127) << (i * 7);
-        if (!(c & 128)) return 1;
-    }
-    return 0;
-}
-
-/* The caller loops on remaining bytes, so a truncated field can never look like EOF. */
-static int trip_field(trip_pb *p, unsigned *field, unsigned *wire, uint64_t *v, trip_pb *sub) {
-    uint64_t tag, len;
-    if (!trip_varint(p, &tag) || !(tag >> 3) || (tag >> 3) > 0x1fffffff) return 0;
-    *field = (unsigned)(tag >> 3);
-    *wire = (unsigned)(tag & 7);
-    if (*wire == 0) return trip_varint(p, v);
-    if (*wire == 2) {
-        if (!trip_varint(p, &len)) return 0;
-    } else if (*wire == 1)
-        len = 8;
-    else if (*wire == 5)
-        len = 4;
-    else
-        return 0;
-    if (len > p->n) return 0;
-    sub->p = p->p;
-    sub->n = (unsigned)len;
-    p->p += len;
-    p->n -= (unsigned)len;
-    return 1;
-}
-
-static void trip_text(char *out, trip_pb s) {
+static void trip_text(char *out, aa_pb s) {
     unsigned n = s.n < AA_TRIP_DEST_SIZE ? s.n : AA_TRIP_DEST_SIZE - 1;
     /* Never cut a UTF-8 codepoint at the byte limit. Java validates the result. */
     if (n < s.n)
@@ -68,13 +28,13 @@ static void trip_text(char *out, trip_pb s) {
     }
 }
 
-static int trip_destination(trip_pb p, char *out) {
+static int trip_destination(aa_pb p, char *out) {
     unsigned f, w;
     uint64_t v;
-    trip_pb s;
+    aa_pb s;
     out[0] = 0;
     while (p.n) {
-        if (!trip_field(&p, &f, &w, &v, &s)) return 0;
+        if (!aa_pb_field(&p, &f, &w, &v, &s)) return 0;
         if (f == 1) {
             if (w != 2) return 0;
             trip_text(out, s);
@@ -83,13 +43,13 @@ static int trip_destination(trip_pb p, char *out) {
     return 1;
 }
 
-static int trip_distance(trip_pb p, int32_t *meters) {
+static int trip_distance(aa_pb p, int32_t *meters) {
     unsigned f, w;
     uint64_t v;
-    trip_pb s;
+    aa_pb s;
     *meters = -1;
     while (p.n) {
-        if (!trip_field(&p, &f, &w, &v, &s)) return 0;
+        if (!aa_pb_field(&p, &f, &w, &v, &s)) return 0;
         if (f == 1) {
             if (w != 0) return 0;
             *meters = v <= INT32_MAX ? (int32_t)v : -1;
@@ -98,13 +58,13 @@ static int trip_distance(trip_pb p, int32_t *meters) {
     return 1;
 }
 
-static int trip_estimate(trip_pb p, int32_t *meters, int32_t *seconds) {
+static int trip_estimate(aa_pb p, int32_t *meters, int32_t *seconds) {
     unsigned f, w;
     uint64_t v;
-    trip_pb s;
+    aa_pb s;
     *meters = *seconds = -1;
     while (p.n) {
-        if (!trip_field(&p, &f, &w, &v, &s)) return 0;
+        if (!aa_pb_field(&p, &f, &w, &v, &s)) return 0;
         if (f == 1) {
             if (w != 2 || !trip_distance(s, meters)) return 0;
         }
@@ -125,7 +85,7 @@ static void trip_clear(aa_trip_t *t) {
 /* Transactional parsing: malformed messages leave the last complete snapshot alone. */
 static int trip_parse(aa_trip_t *t, unsigned id, const unsigned char *body, unsigned n, uint64_t now) {
     aa_trip_t next = *t;
-    trip_pb p = {body, n}, s;
+    aa_pb p = {body, n}, s;
     unsigned f, w, status = 1;
     uint64_t v;
     int have_status = 0;
@@ -137,7 +97,7 @@ static int trip_parse(aa_trip_t *t, unsigned id, const unsigned char *body, unsi
     else if (id != 0x8003)
         return 0;
     while (p.n) {
-        if (!trip_field(&p, &f, &w, &v, &s)) return 0;
+        if (!aa_pb_field(&p, &f, &w, &v, &s)) return 0;
         if (id == 0x8003 && f == 1) {
             if (w != 0 || v > 3) return 0;
             status = (unsigned)v;

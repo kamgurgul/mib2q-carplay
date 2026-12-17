@@ -32,8 +32,10 @@ public final class GatedPhoneCallsTest {
     }
 
     static void wireless(String text) throws Exception {
-        check(CarplayBus.getInstance().injectLocal(
-                CarplayBus.EVT_TEL_CALLS, CarplayBus.FLAG_STICKY, text.getBytes("UTF-8")), "wireless listener");
+        check(
+                CarplayBus.getInstance()
+                        .injectLocal(CarplayBus.EVT_TEL_CALLS, CarplayBus.FLAG_STICKY, text.getBytes("UTF-8")),
+                "wireless listener");
     }
 
     public static void main(String[] args) throws Exception {

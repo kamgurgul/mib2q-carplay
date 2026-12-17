@@ -134,6 +134,12 @@ status_page() {
         echo "no Android Auto session this boot"
     fi
     echo "== Options"
+    if [ -e "$RD/aa_audio.probe" ]; then
+        echo "Android Auto audio probe ON for next connection"
+        [ ! -e "$RD/aa_cluster.off" ] || echo "Enable Android Auto cluster map to run the probe."
+    else
+        echo "Android Auto audio probe OFF for next connection"
+    fi
     # Java (ClusterMapPreference) reads this once at MMI start; anything but "audi" = phone.
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
@@ -338,6 +344,15 @@ case $ACT in
             remove_marker /mnt/app/root/aa_cluster.keyframe_refocus; sync
         fi
         ;;
+    aa_audio_probe)
+        marker_toggle /mnt/app/root/aa_audio.probe \
+            "Android Auto audio probe ON. Reconnect the phone to start logging." \
+            "Android Auto audio probe OFF. Reconnect the phone to stop logging."
+        if [ -e /mnt/app/root/aa_audio.probe ]; then
+            [ ! -e /mnt/app/root/aa_cluster.off ] || echo "Enable Android Auto cluster map to run the probe."
+            echo "Play music, then select Save logs to SD."
+        fi
+        ;;
     noasm)
         # The software decoder (fallback when the hardware decoder is off) uses FFmpeg's
         # ARM/NEON assembly from 1.5. This marker selects its plain C code instead, slower
@@ -395,7 +410,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

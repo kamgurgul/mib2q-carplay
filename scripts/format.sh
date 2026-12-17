@@ -13,8 +13,8 @@
 # Not formatted:
 #   java_patch/de/   full replacements of stock classes. tests/audit_java_sources.py diffs them
 #                    line by line against the decompiled stock code, so they keep its layout.
-#   java_patch/com/luka/carplay/tone/ and its upstream tests: luka-dev's audio code, kept
-#                    verbatim so it re-syncs from upstream.
+#   java_patch/com/luka/carplay/tone/, tools/java/, tools/qsa-emu/ and their upstream tests:
+#                    luka-dev's audio code and tools, kept verbatim so they re-sync from upstream.
 #   .clang-format-ignore lists the vendored C headers and the upstream C code.
 #
 # The tools are fetched once into build/format-tools/ (git-ignored) and run in Docker like the
@@ -27,7 +27,7 @@ GJF_SHA256=c351f587e6dd1f11836be7296894ea2ab3bd91847dbd14101f4f04d390380fe9   # 
 GJF_ARGS="--aosp --max-line-length=120"
 JAVA_EXCLUDES="java_patch/de/ java_patch/com/luka/carplay/tone/ java_patch/com/luka/carplay/core/CarPlayAudioFocusPolicy.java
 tests/SoundControlAvailabilityTest.java tests/SoundProcessingPersistTest.java tests/SoundProcessingProfilesTest.java
-tests/AudioLatencyPatchTest.java"
+tests/AudioLatencyPatchTest.java tools/java/ tools/qsa-emu/"
 PY_IMAGE=python:3.12-slim      # glibc: runs the clang-format wheel and the gjf native binary
 
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -63,8 +63,11 @@ SRC_MOUNT="$PROJECT_DIR"
 if pwd -W >/dev/null 2>&1; then SRC_MOUNT="$(pwd -W)"; fi
 USER_OPT=""
 [ "$(uname -s)" != Linux ] || USER_OPT="--user=$(id -u):$(id -g)"
+# google-java-format ships only a linux-x86-64 binary: format_java sets this, so arm64 hosts
+# (Apple Silicon) run it in an emulated amd64 container. clang-format is pip-installed natively.
+PLATFORM_OPT=""
 docker info >/dev/null 2>&1 || { echo "Docker is not running" >&2; exit 1; }
-run() { local image="$1"; shift; MSYS_NO_PATHCONV=1 docker run --rm ${USER_OPT:+"$USER_OPT"} -e HOME=/tmp -v "$SRC_MOUNT":/src -w /src "$image" "$@"; }
+run() { local image="$1"; shift; MSYS_NO_PATHCONV=1 docker run --rm ${PLATFORM_OPT:+"$PLATFORM_OPT"} ${USER_OPT:+"$USER_OPT"} -e HOME=/tmp -v "$SRC_MOUNT":/src -w /src "$image" "$@"; }
 
 # NUL-separated list of existing files for one language: the tracked ones, or the FILE args.
 list_files() {
@@ -139,6 +142,7 @@ format_c() {
 }
 
 format_java() {
+    local PLATFORM_OPT=--platform=linux/amd64
     install_gjf
     if [ "$check" = 1 ]; then
         run "$PY_IMAGE" sh -c "xargs -0 -r '$GJF' $GJF_ARGS --dry-run < '$TOOLS_REL/java.list'"

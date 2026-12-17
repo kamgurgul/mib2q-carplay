@@ -135,10 +135,13 @@ static void call_frame(const char* body, size_t n) {
 }
 
 #define CALL(body) call_frame(body, sizeof(body) - 1)
+/* One iAP2 parameter per line. The literal is split so the \x escape stops before the text. */
+// clang-format off
 #define NUMBER "\x00\x08\x00\x00" "123\0"
 #define UUID_A "\x00\x06\x00\x04" "A\0"
 #define UUID_B "\x00\x06\x00\x04" "B\0"
 #define STATUS "\x00\x05\x00\x02"
+// clang-format on
 
 static void wireless_calls(void) {
     setenv("CARPLAY_DIO_OWNER_MODE", "wired", 1);

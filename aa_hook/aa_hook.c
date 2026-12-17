@@ -42,6 +42,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "aa_hook.h"
+#include "aa_audio_probe.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -61,6 +62,7 @@ typedef void (*discovery_fn)(void *, void *);
 typedef void (*sendconfig_fn)(void *, int);
 typedef void (*focus_fn)(void *, int, int);
 typedef int (*ack_fn)(void *, int, unsigned);
+typedef int (*audio_config_fn)(void *, unsigned, unsigned, unsigned);
 typedef void (*queue_fn)(void *, unsigned char, void *, unsigned);
 typedef void (*route_fn)(void *, unsigned char, const void *);
 typedef int (*open_fn)(void *, unsigned char, const void *);
@@ -109,6 +111,9 @@ static discovery_fn real_discovery, real_input_discovery;
 static sendconfig_fn send_config;
 static focus_fn set_focus;
 static ack_fn ack_frames;
+static audio_config_fn real_audio_config;
+static discovery_fn real_audio_discovery;
+static int audio_probe;
 static queue_fn queue_plain, queue_encrypted;
 static route_fn real_route;
 static open_fn real_open;
@@ -447,6 +452,36 @@ static void learn_endpoint(void *e) {
 
 /* ---- interposers -------------------------------------------------------------------- */
 
+/* The P5152 AudioSink stores AudioStreamType at +0x48 (MEDIA = 3), codec at +0x14.
+ * The role is set before gal calls addSupportedConfiguration. Never inspect a sink
+ * unless both audio methods match the profiled receiver. */
+static int audio_matches(const struct aa_profile *p, int pinned) {
+    uintptr_t base;
+    if (!p || !pinned || strcmp(p->name, "P5152")) return 0;
+    base = (uintptr_t)real_register - p->reg;
+    return (uintptr_t)real_audio_config == base + 0xdbfd0 && (uintptr_t)real_audio_discovery == base + 0xdbaf4;
+}
+
+EXPORT int _ZN9AudioSink25addSupportedConfigurationEjjj(void *sink, unsigned rate, unsigned bits, unsigned channels) {
+    int index = real_audio_config ? real_audio_config(sink, rate, bits, channels) : -1;
+    if (audio_probe && sink && index >= 0 && u32(sink, 0x48) == 3) aa_audio_config(sink, index, rate, bits, channels);
+    return index;
+}
+
+EXPORT void _ZN9AudioSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *sink, void *response) {
+    if (!real_audio_discovery) return;
+    real_audio_discovery(sink, response);
+    if (audio_probe && sink && response && u32(sink, 0x48) == 3)
+        aa_audio_discovery(sink, u8(sink, 12), u32(sink, 0x14));
+}
+
+EXPORT int _ZN13MediaSinkBase9ackFramesEij(void *sink, int session, unsigned count) {
+    int rc = ack_frames ? ack_frames(sink, session, count) : 0;
+    /* ackFrames returns a boolean. A closed endpoint returns false. */
+    if (audio_probe && sink && rc) aa_audio_ack(sink, session, count);
+    return rc;
+}
+
 EXPORT int _ZN11GalReceiver15registerServiceEP20ProtocolEndpointBase(void *r, void *e) {
     int rc = real_register ? real_register(r, e) : 0;
     if (enabled && rc && e && e != secondary && e != input_endpoint) learn_endpoint(e);
@@ -511,6 +546,9 @@ EXPORT int _ZN10Controller21handleVersionResponseEPvj(void *self, void *data, un
         real_version_response = (version_resp_fn)sym("_ZN10Controller21handleVersionResponseEPvj");
     if (enabled && registered && p && len >= 4) {
         unsigned major = (unsigned)p[0] << 8 | p[1], minor = (unsigned)p[2] << 8 | p[3];
+        if (audio_probe)
+            aa_log("audio.version request=4.3 phone=%u.%u receiver=%u.%u", major, minor, major > 1 ? 1 : major,
+                   major > 1 ? 7 : minor);
         if (major > 1u) {
             aa_debug("version.response major=%u minor=%u -> told gal 1.7", major, minor);
             p[0] = 0;
@@ -542,6 +580,7 @@ EXPORT int _ZN13MessageRouter20handleChannelOpenReqEhRK18ChannelOpenRequest(void
     unsigned service = req ? u8(req, 0x2c) : 255;
     int rc = real_open ? real_open(r, ch, req) : -4;
     if (!enabled) return rc;
+    if (audio_probe && req && rc == 0) aa_audio_open(service, ch);
     if (registered && service == input_service && rc == 0) input_channel = ch;
     if (service == nav_service && rc == 0) aa_nav_set_channel(ch);
     if (!aa_verbose && rc == 0) return rc;
@@ -592,11 +631,17 @@ EXPORT int _ZN9VideoSink12playbackStopEi(void *sink, int session) {
 /* gal's first call when a session ends (USB gone, bye-bye), before its renderer shuts down;
  * the phone sends no Stop then. */
 EXPORT int _ZN11GalReceiver15prepareShutdownEv(void *receiver) {
+    if (audio_probe) aa_audio_shutdown();
     if (enabled) aa_hw_yield("session-teardown");
     return real_prepare_shutdown ? real_prepare_shutdown(receiver) : 0;
 }
 
 EXPORT void _ZN13MessageRouter12routeMessageEhRK10shared_ptrI8IoBufferE(void *r, unsigned char ch, const void *shared) {
+    if (audio_probe) {
+        unsigned n;
+        const unsigned char *p = payload(shared, 0, &n);
+        aa_audio_packet(ch, p, n);
+    }
     if (enabled && registered) {
         if (aa_verbose && (ch == input_channel || (secondary && u8(secondary, 4) && ch == u8(secondary, 5)))) {
             unsigned n = 0;
@@ -669,6 +714,8 @@ __attribute__((constructor)) static void aa_hook_init(void) {
     RES(send_config, "_ZN13MediaSinkBase10sendConfigEi");
     RES(set_focus, "_ZN9VideoSink13setVideoFocusEib");
     RES(ack_frames, "_ZN13MediaSinkBase9ackFramesEij");
+    RES(real_audio_config, "_ZN9AudioSink25addSupportedConfigurationEjjj");
+    RES(real_audio_discovery, "_ZN9AudioSink16addDiscoveryInfoEP24ServiceDiscoveryResponse");
     RES(real_open, "_ZN13MessageRouter20handleChannelOpenReqEhRK18ChannelOpenRequest");
     RES(real_route, "_ZN13MessageRouter12routeMessageEhRK10shared_ptrI8IoBufferE");
     RES(queue_plain, "_ZN13MessageRouter24queueOutgoingUnencryptedEhPvj");
@@ -732,10 +779,15 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         return;
     }
     enabled = 1;
+    if (aa_marker(AA_MARKER_AUDIO_PROBE)) {
+        audio_probe = audio_matches(p, pinned);
+        aa_log("audio.probe %s profile=%s", audio_probe ? "enabled" : "disabled reason=audio_abi", profile_name);
+    }
     aa_debug("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");
 }
 
 /* Normal gal exit (session end): an unpinned run that never got a frame did not crash either. */
 __attribute__((destructor)) static void aa_hook_fini(void) {
+    if (audio_probe) aa_audio_shutdown();
     unpinned_done("clean_exit");
 }

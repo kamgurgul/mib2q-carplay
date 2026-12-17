@@ -24,12 +24,34 @@ for sh in $shells; do
     # CPU capture (#hogs): stand-in hogs (runs until killed, like the unit's) and pidin.
     mkdir -p "$T/bin"
     printf '#!/bin/sh\necho "hogs-stub $*"\nwhile :; do sleep 1; done\n' > "$T/bin/hogs"
-    printf '#!/bin/sh\necho "pidin-stub $*"\n' > "$T/bin/pidin"
+    cat > "$T/bin/pidin" <<'EOF'
+#!/bin/sh
+if [ "$*" = "-p dio_manager env" ]; then
+    echo "1234 dio_manager AUDIO_AMP_MODE=external_512 CP_PASSPHRASE=private AUDIO_SPATIAL_ATMOS=1"
+    echo "AUDIO_SPATIAL_ATMOS_MODE=passthrough AUDIO_SECRET=private"
+else
+    echo "pidin-stub $*"
+fi
+EOF
+    mkdir -p "$T/rcc" "$T/mmx"
+    touch "$T/rcc/amp_512"
+    export CP_RCC_VERSIONS="$T/rcc/version.txt"
+    printf '%s\n' 'AMP16bAPN|AMP16bAPPL|11|Bolo|420' 'AMP16bAPN|AMP16bAPPL|11|App|420' > "$T/amp.txt"
+    cp "$T/amp.txt" "$CP_RCC_VERSIONS"
+    echo 'Other|Device|11|App|420' >> "$CP_RCC_VERSIONS"
+    export CARPLAY_AMP512_MARKERS="$T/rcc/amp_512 $T/mmx/amp_512 $T/unmounted/amp_512"
     printf '#!/bin/sh\necho "watchdog warning timeout of thread 8 [pid 151591 tid 20 - Tuner] expired"\n' > "$T/bin/on"
     chmod 755 "$T/bin/hogs" "$T/bin/pidin" "$T/bin/on"
     CP_ON=$T/bin/on CP_LOG_SRC=$T/src CP_HOGS=$T/bin/hogs CP_PIDIN=$T/bin/pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
     CP_LOG_SRC=$T/src CP_HOGS=$T/bin/no-hogs CP_PIDIN=$T/bin/no-pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 2"
     L=$T/card/carplay_logs
+    A=$L/001/audio
+    cmp "$T/amp.txt" "$A/amplifier.txt" || fail "$sh" "amplifier hardware inventory"
+    printf '%s\n' AUDIO_AMP_MODE=external_512 AUDIO_SPATIAL_ATMOS=1 AUDIO_SPATIAL_ATMOS_MODE=passthrough |
+        cmp - "$A/dio_audio_env.txt" || fail "$sh" "audio policy missing or private environment leaked"
+    grep -Fxq "amp_512 present $T/rcc/amp_512" "$A/files.txt" &&
+        grep -Fxq "amp_512 absent $T/mmx/amp_512" "$A/files.txt" &&
+        grep -Fxq "amp_512 unavailable $T/unmounted/amp_512" "$A/files.txt" || fail "$sh" "5.1.2 marker state"
     grep -q '^RCC .*Tuner watchdog warning' "$L/001/info.txt" || fail "$sh" "missed RCC warning"
     if grep -q 'Tuner watchdog' "$L/002/info.txt"; then fail "$sh" "spurious RCC warning"; fi
     H=$L/001/hogs.txt

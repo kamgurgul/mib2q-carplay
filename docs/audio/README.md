@@ -1,8 +1,9 @@
 # Spatial Audio, Dolby Atmos and UpMix
 
 Ported in 1.7 from [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)
-(`main` at `5de7216`). Upstream's [audio documentation](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/docs/audio)
-covers the research, the measurements and the DSP. This page covers what the fork ships,
+(`main` at `5de7216`). Upstream's audio documentation is copied into this folder; start at
+[README.upstream.md](README.upstream.md). It covers the research, the measurements and the
+DSP. [Upstream material](#upstream-material) lists the rest that was copied with it. This page covers what the fork ships,
 where it differs from upstream and how to check it on a unit. In-car testing in this fork
 is pending.
 
@@ -11,7 +12,7 @@ is pending.
 | Feature | Needs | What you get |
 | --- | --- | --- |
 | **Spatial Audio** | External amplifier (Bang & Olufsen or Bose) | Apple Music Spatial Audio tracks as discrete 5.1 over CarPlay's buffered stream (APAC decoder `libcarplay_apac.so`) |
-| **Dolby Atmos 5.1.2** | B&O J525 with upstream's [custom amplifier firmware](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/amp_upgrade_SWUP) | Discrete 8-channel 5.1.2 with the A-pillar height speakers |
+| **Dolby Atmos 5.1.2** | B&O J525 with upstream's [custom amplifier firmware](../../amp_upgrade_SWUP/README.txt) | Discrete 8-channel 5.1.2 with the A-pillar height speakers |
 | **UpMix** | External amplifier | Stereo apps (Spotify, YouTube Music…) spread to 5.1 by the `SCENE` renderer and its mask net (`scene_masknet_c.bin`): **Off**, **Normal**, **Intense** (default) |
 | **Sound processing profiles** | External amplifier | **Sound → Sound effects → Sound processing**: separate surround and 3D/height settings for **General** (radio, media, Bluetooth), **CarPlay 2.0**, **CarPlay 5.1** and **CarPlay 5.1.2** |
 | **Format badges** | External amplifier | **2.0**, **5.1** or the Dolby Double-D in the Now Playing bar and the Entertainment drawer while CarPlay plays |
@@ -24,8 +25,9 @@ Cars with the MMI's built-in amplifier play stereo as before. **Spatial Audio** 
 
 - **Connection manager → Options → CarPlay settings**: **Spatial Audio** (on by default)
   and **UpMix** (*Off / Normal / Intense*, default *Intense*). They are the last two rows.
-  Reconnect the iPhone after changing Spatial Audio. UpMix changes apply while the music
-  plays.
+  The Dolby badge beside Spatial Audio identifies the installed 5.1.2 output mode.
+  The Now Playing badge follows the current track. Reconnect the iPhone after changing
+  Spatial Audio. UpMix changes apply while the music plays.
 - **Sound → Sound effects → Sound processing**: the per-source profiles. A **CarPlay
   settings** row at the end of **Sound** opens the CarPlay settings screen from anywhere.
 
@@ -102,7 +104,6 @@ images in `/mnt/app/eso/hmi/lsd/images/`.
 | `lang_data.zip` patched for the texts (`upmix_lang.py`) | Packaged translations, 25 languages: `connectivity/<lang>.properties` and `tone/<lang>.properties` in the jar; `deploy/lang/upmix_lang.py` is the source of the generated texts and is not installed |
 | `carplay.env` with every runtime knob | `carplay_audio.env` with one line; the derivation is in `carplay_startup.sh` |
 | Driver patch on every unit | External amplifiers only (see above) |
-| Dolby badge on the Spatial Audio row (5.1.2) | Plain checkbox row |
 
 `ThreeDModePatch` (the stock 3D effect is no longer reset when CarPlay connects) is ported
 as `scripts/ThreeDModePatch.java`. P5152's `ThreeDMode` has the same SHA-256 as US/EU
@@ -141,14 +142,55 @@ every car, whatever the amplifier:
 | `deploy/binpatch/binpatch.py` | Upstream's signature patcher; the installer uses only `deva`, `deva_512` and `acdb_512` |
 | `deploy/hmi/carplay_badge_*.png`, `carplay_dolby_atmos.png` | Badge images |
 
+## Upstream material
+
+Copied from upstream `5de7216` at the same paths, so upstream's relative links and the
+amplifier tools' `ROOT/tools` and `ROOT/amp_*_SWUP` paths still resolve. Every file matched
+upstream's git blob. Where this fork already had a file, the fork's version was kept, and
+upstream's audio index was added as `README.upstream.md`. `.gitattributes` keeps the CRLF
+SWDL metadata and the hashed evaluation exports byte for byte. Nothing below is built or
+installed by this fork's scripts.
+
+| Path | Contents |
+| --- | --- |
+| `docs/audio/` (beside this page) | Upstream's audio documentation: routing, the buffered path, UpMix research and evaluations, amplifier reverse engineering |
+| `docs/research/`, `docs/reference/IOS_CARPLAY_SPATIAL_WIREFORMAT.md`, `docs/stock-patches/deva-ctrl-qc.so.md`, `docs/build-and-deploy/SCENE_BACKEND_DEPLOY.md`, `docs/archive/*/audio/` | The Dolby Atmos teardown, UpMix models, the virtual cabin, the spatial wire format and the driver patch |
+| `docs/sources/` (audio files) | Amplifier routing and SHARC matrices, UpMix release runbooks, APAC captures, stock `Speaker_cal.acdb`, papers, the SHARC manuals, J525 wiring and the B9 S4 B&O speaker data (80 MB) |
+| `amp_upgrade_SWUP/`, `amp_rollback_SWUP/` | The 5.1.2 amplifier firmware and the stock 0420 rollback, as Red Engineering Menu packages |
+| `assets/soundamp/` | Evidence behind the amplifier patch: SHARC loader images, control audits and calibration runs |
+| `tools/patch_amp_512_swup.py`, `extract_amp_sharc_*.py`, `inspect_amp_visa.py`, `audit_amp_*.py`, `patch_amp_dataset_and_swup.py` | Upstream builds the 5.1.2 firmware from the stock images in `amp_rollback_SWUP/` with `patch_amp_512_swup.py`; the others are the audits behind it |
+| `tools/stereo-upmix-render/`, `tools/teacher-review-ui/`, `tools/cupgan-bench/` | The UpMix scene renderer's reference and fixtures, the stem review UI and a model cost benchmark for the head unit |
+| `tools/soundamp-virtual-cabin/` | Python model of the amplifier DSP and the cabin, with its validation tests |
+| `tools/qsa-emu/`, `tools/qsa_play.c`, `tools/csd_trace/`, `tools/cinemo-probe/` | The head unit's `io-audio` and `deva-ctrl-qc.so` under QEMU, and on-unit probes of the audio path |
+| `tools/apac_probe.c`, `tools/apple_apac_oracle.c`, `tools/aac_es_to_adts.py`, `tools/pioneer_*.py`, `tools/keys/` | APAC and APAP research tools, including Apple's decoder as the oracle |
+| `tools/generate_dolby_atmos_icons.py` | Generates the Dolby badge images |
+| `tools/java/AudioLatencyPatch.java`, `tools/java/ThreeDModePatch.java` | Upstream's originals of `scripts/AudioLatencyPatch.java` and `scripts/ThreeDModePatch.java`, without the P5152 hashes |
+| `apac_decoder/tests/`, `bench/`, `reference/`, `tools/` | The decoder's unit tests and fixtures, the real-time benchmark, reference material and the capture harness |
+| `deploy/deva-ctrl-qc/` | Upstream's stock and patched `deva-ctrl-qc.so` and `build_final.py`, which reproduces the patch; the installer uses `deploy/binpatch/` instead |
+| `tests/test_*amp*.py`, `tests/test_extract_amp_sharc_app.py`, `tests/test_inspect_amp_visa.py`, `tests/upmix_lang_test.py`, `tests/aac_bridge_init_test.c`, `tests/soundcheck_headroom_diagnostic.c` | Upstream tests that `scripts/run_tests.sh` does not run |
+| `assets/gallery/` | Screenshots of the audio screens |
+
 ## Checking a unit
 
-Run the logging mod. `carplay_logs/NNN/audio/` holds `carplay_audio.env`, the `AUDIO_*`
-environment `dio_manager` got (`dio_audio_env.txt`) and hashes of the driver, its backup,
-the acdb and the audio files (`files.txt`). In `carplay_hook.log`, the hook logs its
-policy at startup: `audio ctrl listeners registered (defaults: …)` ends with
-`-- inactive: no external amplifier` when it bypasses audio. The jar logs
-`AudioSettings: boot spatial=… upmix=… hook=processes|bypass`.
+Run **CarPlay-RGI → Save logs to SD**. In `carplay_logs/NNN/`, check each layer separately.
+
+1. **Hardware.** Compare `audio/amplifier.txt` (when RCC inventory is available) or the
+   M.I.B. backup's `*-version.txt` with the [upstream J525 targets](../../amp_upgrade_SWUP/README.txt).
+   The [package inventory](../../amp_upgrade_SWUP/metainfo2.txt)
+   lists AMP16bAPN revisions 10–11 and AMP16qAPN revisions 2–6. Stock and upgraded
+   amplifiers can both report version 0420.
+2. **Installation.** `audio/files.txt` lists the driver, calibration and backup checksums
+   and checks both the RCC and local `amp_512` paths. An unavailable directory leaves
+   the marker status unknown. The CarPlay installer selects `external_512` in
+   `audio/carplay_audio.env` only for the upgraded path. Never create a marker by hand.
+3. **Runtime.** In `audio/dio_audio_env.txt`, expect `AUDIO_SPATIAL_ATMOS=1`,
+   `AUDIO_SPATIAL_ATMOS_MODE=passthrough` and `AUDIO_UPMIX_PROFILE=clear_512` for
+   discrete height output. Stock external amplifiers use `stock_51` and six channels.
+   Older captures can contain the Wi-Fi passphrase in this file. Redact it before sharing.
+4. **Playback.** In `tmp/carplay_hook.log`, a buffered stream setup with
+   `formatIndex=66 output=8ch` means the phone requested APAC 5.1.2 and the MMI
+   configured eight channels. Index 65 indicates APAC 5.1. An eight-channel output
+   alone can also carry upmixed audio. Check the Now Playing badge during playback.
 
 ## Tests
 
@@ -163,6 +205,6 @@ policy at startup: `audio ctrl listeners registered (defaults: …)` ends with
   patched stock classes and the focus policy), `ReleaseAudioFocusPolicyTest` (this fork's
   `ReleaseAudioFocus` with the policy), and the sticky command replay in
   `CarplayBusTransportTest`.
-- The APAC decoder's own suite needs upstream's 7.8 MB of fixtures, not carried here. The
-  sources are byte-identical to upstream `5de7216`, and `make -C apac_decoder check`
-  passes in an upstream checkout.
+- `make -C apac_decoder check`: the decoder's own 17 tests on the fixtures in
+  `apac_decoder/tests/fixtures/` (7.3 MB, from upstream `5de7216`). The sources are
+  byte-identical to upstream.

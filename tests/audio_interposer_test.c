@@ -1909,6 +1909,22 @@ static void buffered_ramp_and_speech_recovery_tests(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "spatial-policy")) {
+        /* Run once per installer mode with the production startup exports.
+         * The amplifier fixes the output width, even on a stereo track. */
+        int upgraded = !strcmp(argv[2], "external_512");
+        assert(upgraded || !strcmp(argv[2], "external"));
+        spa_settings_mark_received(2);
+        spa_spatial_enable = 1;
+        assert(spa_probe103_index() == (upgraded ? SPA_APAC_48K_5_1_2 : SPA_APAC_48K_5_1));
+        assert(spa_audio_requested_output_channels() == (upgraded ? 8u : 6u));
+        assert(spa_audio_config()->heightBassMgmt == upgraded);
+        spa_spatial_enable = 0;
+        assert(spa_probe103_index() == SPA_AAC_LC_48K_STEREO);
+        assert(spa_audio_requested_output_channels() == (upgraded ? 8u : 6u));
+        printf("audio spatial policy: %s offer and output width PASS\n", argv[2]);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "scene-lookahead")) {
         scene_lookahead_fixture();
         return 0;

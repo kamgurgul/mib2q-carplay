@@ -1,0 +1,119 @@
+[common]
+MetafileChecksum = "dff5b868c97729594a64e331f707807fe0d8411d"
+release = "BO_512_AMP_ROLLBACK"
+MUVersion = "1316"
+vendor = "HARMAN (HAD)"
+variant = "FM?-*-*-*-*"
+variant2 = "QC2-*-*-*-*"
+region = "USA"
+region2 = "Europe"
+region3 = "RoW"
+region4 = "Japan"
+region5 = "China"
+region6 = "Taiwan"
+ExclusiveUpdate = "AMP16bAPN,AMP16qAPN"
+MaxParallelDevices = "1"
+FinalScript = "./common/tools/0/default/finalScript.sh"
+FinalScriptChecksum = "1026005fa96f93e72f4e2de47725e1414844f9eb"
+FinalScriptMaxTime = "20"
+FinalScriptName = "Final Script"
+EnableUserDefinedSWDLMode = "true"
+skipCheckVariant = "true"
+skipCheckRegion = "true"
+skipSaveMuVersion = "true"
+skipSaveTrainName = "true"
+
+[AMP16bAPN]
+VendorInfo = "Alpine Electronics"
+DeviceDescription = "Premium Audio Amplifier (Stock 0420)"
+DeviceRelease = "0420"
+scriptPost = "./common/tools/0/default/finalScript.sh"
+scriptPostChecksum = "1026005fa96f93e72f4e2de47725e1414844f9eb"
+scriptPostMaxTime = "20"
+scriptPostName = "amp_512_rollback_post"
+[AMP16bAPN\AMP16bAPPL\11\default\application]
+FileName = "PA00003_1420_Apl.bin"
+FileSize = "786432"
+CheckSum = "1d069f583b73126765cb077b89c1c7dfeb482ccc"
+CheckSum1 = "fee293a89d5ebc86303355c24657ee3f7f19b1fa"
+Version = "420"
+AppName = "AMP Application"
+checkUpdate = "true"
+
+[AMP16bAPN\AMP16bAPPL\10\default\application]
+Link = "[AMP16bAPN\AMP16bAPPL\11\default\application]"
+checkUpdate = "true"
+
+[AMP16bAPN\AMP16bAPPL\11\default\bootloader]
+FileName = "PA00003_1420_Pbl.bin"
+FileSize = "131072"
+CheckSum = "09577d29b394332a4b4ea7003a897382754faa49"
+Version = "420"
+AppName = "AMP Bootloader"
+
+[AMP16bAPN\AMP16bAPPL\10\default\bootloader]
+Link = "[AMP16bAPN\AMP16bAPPL\11\default\bootloader]"
+
+[AMP16qAPN]
+VendorInfo = "Alpine Electronics"
+DeviceDescription = "Premium Audio Amplifier (Stock 0420)"
+DeviceRelease = "0420"
+scriptPost = "./common/tools/0/default/finalScript.sh"
+scriptPostChecksum = "1026005fa96f93e72f4e2de47725e1414844f9eb"
+scriptPostMaxTime = "20"
+scriptPostName = "amp_512_rollback_post"
+[AMP16qAPN\AMP16qAPPL\6\default\application]
+FileName = "AD602_1420_Apl.bin"
+FileSize = "786432"
+CheckSum = "6423d838894c8bc6970ec5dd430b7f73d9cb7ebd"
+CheckSum1 = "dafee1decb9ba6a8e520eeddf248f34a7cd2d91d"
+Version = "420"
+AppName = "AMP Application"
+checkUpdate = "true"
+
+[AMP16qAPN\AMP16qAPPL\2\default\application]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\application]"
+checkUpdate = "true"
+
+[AMP16qAPN\AMP16qAPPL\3\default\application]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\application]"
+checkUpdate = "true"
+
+[AMP16qAPN\AMP16qAPPL\4\default\application]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\application]"
+checkUpdate = "true"
+
+[AMP16qAPN\AMP16qAPPL\5\default\application]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\application]"
+checkUpdate = "true"
+
+[AMP16qAPN\AMP16qAPPL\6\default\bootloader]
+FileName = "AD602_1420_Pbl.bin"
+FileSize = "131072"
+CheckSum = "ddcdedd9dac9c835247b27a863bcb8f723f3d878"
+Version = "420"
+AppName = "AMP Bootloader"
+
+[AMP16qAPN\AMP16qAPPL\2\default\bootloader]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\bootloader]"
+
+[AMP16qAPN\AMP16qAPPL\3\default\bootloader]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\bootloader]"
+
+[AMP16qAPN\AMP16qAPPL\4\default\bootloader]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\bootloader]"
+
+[AMP16qAPN\AMP16qAPPL\5\default\bootloader]
+Link = "[AMP16qAPN\AMP16qAPPL\6\default\bootloader]"
+
+
+
+[Signature]
+signature1 = "00000000000000000000000000000000"
+signature2 = "00000000000000000000000000000000"
+signature3 = "00000000000000000000000000000000"
+signature4 = "00000000000000000000000000000000"
+signature5 = "00000000000000000000000000000000"
+signature6 = "000000000001426f4c81d341a49629b5"
+signature7 = "d11ab6ad86fa04c7a2777dde7487167c"
+signature8 = "4d15d77b49cb91ed4a0431b77c08288f"

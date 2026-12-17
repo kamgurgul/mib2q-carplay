@@ -12,6 +12,11 @@ and set **UpMix** to **Off**, **Normal** or **Intense** (default). **Sound → S
 Sound processing** keeps separate settings for radio and media, CarPlay stereo and CarPlay 5.1.
 Reconnect the iPhone after changing **Spatial Audio**.
 
+On a B&O J525 with the separate 5.1.2 upgrade, the Dolby badge beside **Spatial Audio**
+indicates that the MMI is configured for eight channels. The badge in Now Playing
+shows the current track format. See [Checking a unit](https://github.com/kamgurgul/mib2q-carplay/blob/master/docs/audio/README.md#checking-a-unit)
+for the amplifier and playback checks.
+
 The installer checks the amplifier. For an external amplifier it patches the audio
 driver and saves a backup. Uninstall verifies both files before restoring the backup
 and leaves newer firmware files in place. Cars with the MMI's built-in amplifier

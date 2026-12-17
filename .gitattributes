@@ -43,3 +43,24 @@ mods/altscreen_off_MoreIncredibleBash/mod/*.sh  text eol=lf
 # Vendored crates: byte-identical to upstream (test vectors are read verbatim).
 wireless/daemon/vendor/**  text eol=lf
 wireless/daemon/vendor/**/*.png  binary
+
+# Audio material from luka-dev/mib2q-carplay-rgi 5de7216, kept byte for byte.
+# SWDL packages: metainfo2.txt is CRLF and signed, FinalScript is checksummed.
+/amp_upgrade_SWUP/** -text -whitespace
+/amp_rollback_SWUP/** -text -whitespace
+# PC evaluation exports and serial logs whose SHA-256 values the docs record.
+/docs/audio/UPMIX_BSRNN_REAL_C_CHECK_2026-09-29*.json -text whitespace=cr-at-eol
+/docs/audio/UPMIX_BSRNN_REAL_C_CHECK_2026-09-29*.csv -text whitespace=cr-at-eol
+/docs/audio/UPMIX_CAUSAL_REFERENCE_ENCODER_2026-09-29*.json -text whitespace=cr-at-eol
+/docs/audio/UPMIX_CAUSAL_GENERALIZATION_2026-09-29*.json -text whitespace=cr-at-eol
+/docs/audio/UPMIX_CAUSAL_GENERALIZATION_2026-09-29*.csv -text whitespace=cr-at-eol
+/docs/audio/UPMIX_UNIFIED_SCENE_ARCHITECTURE_2026-09-30*.json -text whitespace=cr-at-eol
+/docs/audio/UPMIX_UNIFIED_SCENE_ARCHITECTURE_2026-09-30*.csv -text whitespace=cr-at-eol
+/docs/audio/UPMIX_UNIFIED_SCENE_ARCHITECTURE_2026-09-30*.log.txt -text whitespace=cr-at-eol
+/docs/audio/UPMIX_TRACKA_MATCHED40_2026-09-30*.json -text whitespace=cr-at-eol
+/docs/audio/UPMIX_TRACKA_MATCHED40_2026-09-30*.csv -text whitespace=cr-at-eol
+# Binary inputs and references.
+*.acdb   binary
+*.pdf    binary
+*.xlsx   binary
+*.fixture binary

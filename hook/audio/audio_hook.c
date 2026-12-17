@@ -10495,9 +10495,10 @@ static int spa_setup_buffered_receiver(void *session, void *request, void *respo
     spa_write_setup103_plist(response, "hook_response", sequence);
     LOG_WARN(LOG_MODULE,
              "buffer103: response committed {type:103,dataPort:%d,audioBufferSize:%d,"
-             "arrivalToRenderLatencyMs:%lld,streamID:%llu}; %s receiver/render rail live "
+             "arrivalToRenderLatencyMs:%lld,streamID:%llu}; formatIndex=%lld output=%uch %s receiver/render rail live "
              "(upmix=%s: extra latency includes configured look-ahead over the 512 frames the car is tuned to)",
              port, audioBufferSize, (long long)latencyMs, (unsigned long long)streamID,
+             (long long)formatIndex, spa_audio_requested_output_channels(),
              packetFormatAPAP ? "APAP" : "RTPBuffered/bufa",
              upmixName);
     return 0;

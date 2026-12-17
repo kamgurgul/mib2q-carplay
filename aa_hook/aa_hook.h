@@ -12,6 +12,7 @@
 
 /* Runtime switches, all optional files on the unit. */
 #define AA_MARKER_DIR          "/mnt/app/root/"
+#define AA_MARKER_AUDIO_PROBE  AA_MARKER_DIR "aa_audio.probe" /* opt-in media diagnostics */
 #define AA_MARKER_OFF          AA_MARKER_DIR "aa_cluster.off"           /* no cluster display */
 #define AA_MARKER_ABI_TRIAL    AA_MARKER_DIR "aa_cluster.abi_trial"     /* unknown receiver: try anyway */
 #define AA_MARKER_NAVXLATE_OFF AA_MARKER_DIR "aa_cluster.navxlate_off"  /* leave 0x8006/0x8007 alone */

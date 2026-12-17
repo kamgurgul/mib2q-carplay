@@ -137,12 +137,15 @@ public final class CarPlayApp {
             ctx = desiredContext;
             generation = lifecycleGeneration;
         }
-        ctx.getDispatcher().execute(new de.audi.app.terminalmode.dsi.AbstractDispatcherRunnable("CarPlay.nightMode") {
-            public void run() {
-                if (!lifecycleCurrent(generation, true, ctx)) return;
-                ctx.getSmartphoneDSIManager().requestNightMode(ctx.getNightDayModeHandler().getRequestedNightMode());
-            }
-        });
+        ctx.getDispatcher()
+                .execute(
+                        new de.audi.app.terminalmode.dsi.AbstractDispatcherRunnable("CarPlay.nightMode") {
+                            public void run() {
+                                if (!lifecycleCurrent(generation, true, ctx)) return;
+                                ctx.getSmartphoneDSIManager()
+                                        .requestNightMode(ctx.getNightDayModeHandler().getRequestedNightMode());
+                            }
+                        });
     }
 
     /** True while an Android Auto phone owns the session. */

@@ -20,6 +20,15 @@ fi
     hook/audio/apap_crypto.c hook/audio/aac_bridge.c hook/framework/iap2_protocol.c \
     -lpthread -lm -o "$audio_test_dir/audio_interposers"
 "$audio_test_dir/audio_interposers" scene-lookahead
+sed -n '/^# ---- audio policy/,/^# ---- end audio policy/p' deploy/smartphone_integrator/carplay_startup.sh > "$audio_test_dir/policy.sh"
+for mode in external external_512; do
+    (
+        H=$audio_test_dir
+        echo "export AUDIO_AMP_MODE=$mode" > "$H/carplay_audio.env"
+        . "$H/policy.sh"
+        "$audio_test_dir/audio_interposers" spatial-policy "$mode"
+    )
+done
 for policy in 0 missing invalid 1; do
     "$audio_test_dir/audio_interposers" amp-policy "$policy"
 done

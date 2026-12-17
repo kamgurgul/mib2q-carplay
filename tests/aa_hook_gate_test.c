@@ -142,6 +142,89 @@ static int exists(const char *path) {
     return access(path, F_OK) == 0;
 }
 
+static unsigned char media_sink[0x50], discovery_response[8], channel_request[0x30];
+static int audio_calls, open_result, ack_result;
+
+static int fake_audio_config(void *sink, unsigned rate, unsigned bits, unsigned channels) {
+    assert(sink == media_sink && rate == 48000 && bits == 16 && channels == 2);
+    audio_calls++;
+    return 7;
+}
+
+static void fake_audio_discovery(void *sink, void *response) {
+    assert(sink == media_sink && response == discovery_response);
+    audio_calls++;
+}
+
+static int fake_audio_open(void *router, unsigned char channel, const void *request) {
+    assert(!router && channel == 23 && request == channel_request);
+    audio_calls++;
+    return open_result;
+}
+
+static int fake_audio_ack(void *sink, int session, unsigned count) {
+    assert(sink == media_sink && session == 9 && count == 2);
+    audio_calls++;
+    return ack_result;
+}
+
+static void check_audio_probe(const struct aa_profile *profile) {
+    const uintptr_t base = 0x40000000u;
+    const unsigned char start[] = {0x80, 1, 8, 9, 16, 7};
+    unsigned char original[sizeof(media_sink)];
+    char log[2048] = {0};
+    load_receiver(profile, base);
+    real_audio_config = (audio_config_fn)(base + 0xdbfd0);
+    real_audio_discovery = (discovery_fn)(base + 0xdbaf4);
+    assert(audio_matches(profile, 1));
+    assert(!audio_matches(profile, 0) && !audio_matches(NULL, 1) && !audio_matches(&profiles[0], 1));
+    real_audio_config = NULL;
+    assert(!audio_matches(profile, 1));
+    real_audio_config = fake_audio_config;
+    real_audio_discovery = fake_audio_discovery;
+    real_open = fake_audio_open;
+    ack_frames = fake_audio_ack;
+    enabled = 1;
+    logfile = tmpfile();
+    assert(logfile && !audio_probe);
+    media_sink[12] = channel_request[0x2c] = 4;
+    put32(media_sink, 0x14, 1);
+    put32(media_sink, 0x48, 3);
+    assert(_ZN9AudioSink25addSupportedConfigurationEjjj(media_sink, 48000, 16, 2) == 7);
+    _ZN9AudioSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(media_sink, discovery_response);
+    audio_probe = 1;
+    put32(media_sink, 0x48, 1); /* speech */
+    assert(_ZN9AudioSink25addSupportedConfigurationEjjj(media_sink, 48000, 16, 2) == 7);
+    _ZN9AudioSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(media_sink, discovery_response);
+    assert(audio_calls == 4 && ftell(logfile) == 0);
+
+    put32(media_sink, 0x48, 3);
+    memcpy(original, media_sink, sizeof(original));
+    assert(_ZN9AudioSink25addSupportedConfigurationEjjj(media_sink, 48000, 16, 2) == 7);
+    _ZN9AudioSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(media_sink, discovery_response);
+    open_result = -4;
+    assert(_ZN13MessageRouter20handleChannelOpenReqEhRK18ChannelOpenRequest(NULL, 23, channel_request) == -4);
+    long before = ftell(logfile);
+    aa_audio_packet(23, start, sizeof(start));
+    assert(ftell(logfile) == before);
+    open_result = 0;
+    assert(_ZN13MessageRouter20handleChannelOpenReqEhRK18ChannelOpenRequest(NULL, 23, channel_request) == 0);
+    aa_audio_packet(23, start, sizeof(start));
+    ack_result = 0;
+    assert(!_ZN13MediaSinkBase9ackFramesEij(media_sink, 9, 2));
+    ack_result = 1;
+    assert(_ZN13MediaSinkBase9ackFramesEij(media_sink, 9, 2) == 1);
+    aa_hook_fini();
+    assert(audio_calls == 10 && !memcmp(original, media_sink, sizeof(original)));
+    rewind(logfile);
+    assert(fread(log, 1, sizeof(log) - 1, logfile) > 0);
+    assert(strstr(log, "audio.config slot=0 index=7") && strstr(log, "audio.discovery slot=0 service=4 codec=1"));
+    assert(strstr(log, "audio.start channel=23 session=9 index=7") && strstr(log, "ack_frames=2 "));
+    fclose(logfile);
+    logfile = NULL;
+    audio_probe = enabled = 0;
+}
+
 int main(void) {
     const struct aa_profile *p5152 = &profiles[1], *got;
     int pinned;
@@ -279,7 +362,9 @@ int main(void) {
         assert(secondary_focus(sink, req) == 0 && focus_calls == 3);
     }
 
-    puts("aa_hook_gate_test: pinned/unpinned receiver match, receiver mismatch, unpinned marker "
+    check_audio_probe(p5152);
+    puts("aa_hook_gate_test: audio probe gate and forwarding, pinned/unpinned receiver match, receiver mismatch, "
+         "unpinned marker "
          "(arm, leftover refuses, unwritable, first frame, clean exit), main-screen yield "
          "interposers PASS");
     return 0;

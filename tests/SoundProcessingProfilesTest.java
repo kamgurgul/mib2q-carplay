@@ -763,7 +763,7 @@ public final class SoundProcessingProfilesTest {
             MenuItemColumnsConstraints cbCols = (MenuItemColumnsConstraints) cbGl.getColumnConstraints();
             check(cbCols.getLength() == 4, "checkbox badge layout has 4 columns");
 
-            /* Verify Spatial Audio row uses DolbyCheckboxMenuItem ONLY on external_512. */
+            /* Only external_512 gets a Dolby badge on the Spatial Audio checkbox. */
             Object cmFactory = CarPlaySettingsUi.newFactory(framework);
             CP.setAmp512ForTest(true);
             ScreenWidgetEVO cm512 = new ScreenWidgetEVO(2500140);
@@ -771,9 +771,19 @@ public final class SoundProcessingProfilesTest {
             cm512Main.add(new MenuController());
             cm512.add(cm512Main, 1);
             call(cmFactory, "buildCarPlaySettingsScreen", new Class[]{ Screen.class, int.class }, cm512, 0);
-            Object sp512 = cm512.findViews(CP.MODEL_SPATIAL)[0];
-            check(sp512.getClass() == MenuItemController.class,
-                "fork: 512 Spatial Audio row is the plain checkbox row, got " + sp512.getClass().getName());
+            MenuItemController sp512 = (MenuItemController) cm512.findViews(CP.MODEL_SPATIAL)[0];
+            check(sp512.getType() == MenuItemController.TYPE_CHECKBOX, "Spatial Audio remains a checkbox");
+            check(cm512.findViews(2500500 + CarPlaySettings.ALWAYS_DARK)[0].getClass() == MenuItemController.class,
+                "non-audio checkboxes stay plain on 5.1.2");
+            // Supply the stock children without a running terminal. TYPE_CONFIGURABLE
+            // leaves these children in place when the real row calls super.autoSetup().
+            sp512.setType(MenuItemController.TYPE_CONFIGURABLE);
+            sp512.add(new LabelController());
+            sp512.add(new CheckboxController());
+            call(sp512, "autoSetup", new Class[0]);
+            call(sp512, "autoSetup", new Class[0]);
+            check(sp512.getChildrenSize() == 3 && sp512.getChild(2) instanceof IconController,
+                "5.1.2 row attaches exactly one badge across repeated setup");
 
             /* M3: Small Stage getAltText / getAltTextStatus must serve custom & dynamic IDs. */
             String altHint = (String) call(cmFactory, "getAltText", new Class[]{ int.class },

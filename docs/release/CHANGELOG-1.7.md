@@ -21,7 +21,11 @@ Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-car
   Switching between them does not mute the amplifier. **Subwoofer** is unlocked on
   amplifiers that have one.
 - **Format badges**: **2.0**, **5.1** or the Dolby Double-D in the Now Playing bar and the
-  Entertainment drawer.
+  Entertainment drawer. The Spatial Audio checkbox also shows the Dolby badge on an
+  upgraded 5.1.2 system.
+- **Audio diagnostics** include the amplifier inventory when available, both upgrade
+  marker locations and the buffered stream's format index and output width. The audio
+  environment log now saves only the audio settings.
 
 **Spatial Audio** and **UpMix** are the last two rows of **CarPlay settings**. On the
 MMI's built-in amplifier they stay greyed out and the sound stays stereo. The installer

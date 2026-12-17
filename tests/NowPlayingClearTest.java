@@ -1,9 +1,9 @@
 import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.core.CarPlayApp;
-import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController;
 
 import de.audi.app.terminalmode.combi.TerminalModeBapCombi;
 import de.audi.app.terminalmode.dsi.IDSIResource;
+import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController;
 import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController.DSICarplayListenerImpl;
 import de.audi.app.terminalmode.dsi.carplay.ICarplayDSIControllerListener;
 import de.audi.app.terminalmode.events.IEventBus;
@@ -314,7 +314,8 @@ public final class NowPlayingClearTest {
             check(CarplayDSILifecycleController.shouldKeepAudioFocusOnRelease(), "reopen grace");
             audioListener.updateMainAudioType(2, 1);
             delayedTasks.remove(0).run();
-            check(forwardedAudioTypes.size() == before + 1 && forwardedAudioTypes.get(before) == 2,
+            check(
+                    forwardedAudioTypes.size() == before + 1 && forwardedAudioTypes.get(before) == 2,
                     "audiobook reopened without a radio switch");
             reset.invoke(audioListener);
             check(!CarplayDSILifecycleController.shouldKeepAudioFocusOnRelease(), "no guard on reconnect");

@@ -51,9 +51,8 @@ DEFINE_LOG_MODULE(TELEPHONY);
 #define TEL_CMD_SWAP         5       /* [u8 ignored]: SwapCalls has no params */
 #define TEL_CMD_DIAL_CONTACT 6       /* [u8 service][AddressBookID UTF-8]: InitiateCall */
 
-static const uint16_t tel_msg_filter[] = {MSG_START_CALL_STATE, IAP2_MSG_CALL_STATE_UPDATE,
-                                          MSG_COMM_UPDATE, MSG_LIST_UPDATE,
-                                          MSG_START_POWER_UPDATES, MSG_POWER_UPDATE};
+static const uint16_t tel_msg_filter[] = {MSG_START_CALL_STATE, IAP2_MSG_CALL_STATE_UPDATE, MSG_COMM_UPDATE,
+                                          MSG_LIST_UPDATE,      MSG_START_POWER_UPDATES,    MSG_POWER_UPDATE};
 
 static pthread_mutex_t tel_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool tel_lists_requested;        /* once per Identify cycle */

@@ -208,7 +208,26 @@ done
 # What the installer recorded, what dio_manager got, and which audio driver is live.
 mkdir "$OUT/audio"
 [ -f /mnt/app/root/hooks/carplay_audio.env ] && cp /mnt/app/root/hooks/carplay_audio.env "$OUT/audio/" 2>/dev/null
-{ pidin -p dio_manager env 2>&1 || echo "(exit $?)"; } | grep -E 'AUDIO_|^ *pid' > "$OUT/audio/dio_audio_env.txt" 2>&1
+# RCC inventory uses the same pipe-separated records saved by M.I.B. backup.
+# Both stock and upgraded J525s can report 0420. Keep marker evidence separate.
+versions=${CP_RCC_VERSIONS:-/net/rcc/dev/shmem/version.txt}
+if [ -r "$versions" ]; then
+    grep -E '^AMP[^|]*\|[^|]*\|[0-9]+\|(App|Bolo)\|' "$versions" > "$OUT/audio/amplifier.txt"
+fi
+# pidin can put the whole environment on one line, including the Wi-Fi passphrase.
+# Record just the audio policy fields, one per line.
+"${CP_PIDIN:-pidin}" -p dio_manager env 2>/dev/null | (
+    set -f
+    while IFS= read -r line; do
+        for field in $line; do
+            case "$field" in
+                AUDIO_AMP_MODE=*|AUDIO_DEVA_PATCHED=*|AUDIO_EXTERNAL_AMP=*|AUDIO_SPATIAL=*|\
+                AUDIO_SPATIAL_ATMOS=*|AUDIO_SPATIAL_ATMOS_MODE=*|AUDIO_UPMIX_PROFILE=*|\
+                AUDIO_SPATIAL_CODEC_LIB=*|AUDIO_SCENE_MASK_BLOB=*) printf '%s\n' "$field" ;;
+            esac
+        done
+    done
+) > "$OUT/audio/dio_audio_env.txt"
 {
     for b in /mnt/app/armle/lib/dll/deva-ctrl-qc.so /mnt/app/armle/lib/dll/deva-ctrl-qc.so.carplay-stock \
              /mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb /mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb.carplay-stock \
@@ -216,7 +235,14 @@ mkdir "$OUT/audio"
         [ -f "$b" ] || continue
         if command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$b" 2>&1; else cksum "$b" 2>&1; fi
     done
-    ls -la /HBpersistence/SWDL/amp_512 2>&1
+    # Match the installer's RCC and local views of the J525 upgrade marker.
+    for marker in ${CARPLAY_AMP512_MARKERS:-/net/rcc/mnt/efs-persist/SWDL/amp_512 /HBpersistence/SWDL/amp_512}; do
+        if [ -f "$marker" ]; then state=present
+        elif [ -d "${marker%/*}" ]; then state=absent
+        else state=unavailable
+        fi
+        echo "amp_512 $state $marker"
+    done
 } > "$OUT/audio/files.txt" 2>&1
 
 # ---- hardware H.264 decoder discovery (AltScreen OMX feasibility) ----
