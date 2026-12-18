@@ -6,7 +6,7 @@
 #   ./scripts/upmix_level_diff.sh [-r REF] song.wav [song.wav ...]     (REF defaults to HEAD)
 #
 # Renders each 48 kHz / 16-bit stereo WAV with the car's calibration and LFE assist (--vehicle on)
-# and the shipped mask net at OFF, NORMAL and INTENSE, once from the working tree and once from REF, and prints
+# and the shipped mask net at OFF, NATURAL, NORMAL and INTENSE, once from the working tree and once from REF, and prints
 # SAME or DIFF per level.  Exit status 0 either way; it reports, the change's author judges.
 # Host compiler only: equal samples here are strong evidence, not proof, for the unit's build.
 set -euo pipefail
@@ -29,10 +29,21 @@ build() {   # source root, output binary
         "$1/tools/stereo-upmix-render/scene_render_hook.c" "${files[@]}" -lm -lpthread -o "$2"
 }
 build "$ROOT" "$OUT/render_tree"
+# Some revisions shipped the Natural DSP before the host CLI accepted its name.
+driver=tools/stereo-upmix-render/scene_render_hook.c
+levels=(off normal intense)
+if grep -q SPA_UPMIX_LEVEL_NATURAL "$OUT/ref/hook/audio/stereo_upmix.h"; then
+    levels+=(natural)
+    if ! grep -q SPA_UPMIX_LEVEL_NATURAL "$OUT/ref/$driver"; then
+        cp "$ROOT/$driver" "$OUT/ref/$driver"
+    fi
+else
+    echo "natural  N/A   $REF predates the Natural preset"
+fi
 build "$OUT/ref" "$OUT/render_ref"
 
 for wav in "$@"; do
-    for level in off normal intense; do
+    for level in "${levels[@]}"; do
         for side in tree ref; do
             "$OUT/render_$side" --vehicle on --level "$level" --mask-blob "$MASK" "$wav" "$OUT/$side.wav" 2>"$OUT/err.txt" ||
                 { echo "error: the $side render failed:"; tail -3 "$OUT/err.txt"

@@ -17,6 +17,8 @@ static int test_cond_wait(pthread_cond_t *, pthread_mutex_t *);
 #define pthread_mutex_lock test_mutex_lock
 #define pthread_cond_wait test_cond_wait
 #include "../hook/audio/audio_hook.c"
+#define AUDIO_STATUS "carplay_audio.status"
+#include "../hook/audio/upmix_level.c"
 #include "../hook/framework/airplay_seams.c"
 #undef dlsym
 #undef realloc
@@ -839,6 +841,42 @@ static const hook_module_def_t teardown_observer = {
 
 /* Framework dependencies are fake native boundaries, not alternative seams. */
 static int nav_open = -1;
+void bus_set_sticky(uint16_t type, bool sticky) {}
+void bus_set_policy(uint16_t type, bus_policy_t policy) {}
+hook_result_t bus_on(uint16_t type, bus_handler_t handler, void *ctx) { return HOOK_OK; }
+void bus_off(uint16_t type) {}
+
+static void check_audio_status(const char *expected)
+{
+    char text[512];
+    spa_audio_status_tick();
+    FILE *f = fopen(AUDIO_STATUS, "r");
+    assert(f);
+    text[fread(text, 1, sizeof(text)-1, f)] = 0;
+    assert(!ferror(f) && fclose(f) == 0);
+    assert(strstr(text, expected));
+}
+
+static void audio_status_fixture(void)
+{
+    const uint8_t settings[] = {SPA_UPMIX_LEVEL_NATURAL, 0, 2, 1, 1, 1, 0};
+    float pcm[32*8] = {0};
+    pcm[7] = 1.25f;
+    spa_soundcheck_init(&spa103_render.soundCheck, NULL, 0, 0, 0);
+    spa_soundcheck_set_options(&spa103_render.soundCheck, 0, 1);
+    spa103_limit_locked(pcm, 32, 8);
+    spa_diag_media(8, 8, 1, 0);
+    check_audio_status("media=buffered input=5.1.2 output=8ch");
+    check_audio_status("media=idle (last route)");
+    check_audio_status("peak_attacks=1");
+    upmix_on_cmd(CMD_UPMIX, 0, settings, sizeof(settings), NULL);
+    check_audio_status("upmix=natural guard_bypass=0 match=1 peak=1");
+    check_audio_status("center_step=-1 bass_step=1 seat=left");
+    assert(unlink(AUDIO_STATUS) == 0);
+    check_audio_status("media=idle (last route)");
+    assert(unlink(AUDIO_STATUS) == 0);
+}
+
 hook_result_t bus_send(uint16_t type, uint8_t flags, const uint8_t *payload, uint32_t len)
 {
     assert(type == EVT_NAV_AUDIO && flags == BUS_FLAG_BINARY && len == 1);
@@ -1909,6 +1947,10 @@ static void buffered_ramp_and_speech_recovery_tests(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "audio-status")) {
+        audio_status_fixture();
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "spatial-policy")) {
         /* Run once per installer mode with the production startup exports.
          * The amplifier fixes the output width, even on a stereo track. */

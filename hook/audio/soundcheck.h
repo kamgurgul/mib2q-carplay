@@ -49,7 +49,7 @@ typedef struct {
     uint64_t fallbackFrames;
     float limiterGain;
     unsigned matchChannels, peakChannels;
-    float previous[4][8];
+    float previous[7][8]; /* emitted tail for the eight-tap peak filter */
     uint64_t metadataUpdates;
     uint64_t metadataRejected;
     uint64_t legacyRecords;
@@ -78,8 +78,7 @@ int spa_soundcheck_update_main(spa_soundcheck_state_t *state,
 void spa_soundcheck_note_legacy(spa_soundcheck_state_t *state,
                                 size_t recordCount);
 
-/* Clear per-item metadata/fallback history without jumping the current gain.
- * The next valid item tuple ramps from the currently audible level. */
+/* Clear per-item history and ramp toward unity until a new tuple arrives. */
 void spa_soundcheck_discontinuity(spa_soundcheck_state_t *state);
 
 /* Feed the optional metadata-free RMS fallback without changing the samples.
@@ -118,7 +117,8 @@ void spa_soundcheck_process_s16(spa_soundcheck_state_t *state,
                                 int16_t *samples, size_t frames,
                                 unsigned channels);
 
-/* Optional final sample-peak guard, called after channel synthesis. */
+/* Optional final peak guard after channel synthesis. F32 also supports
+ * intersample estimation on up to eight channels. */
 void spa_soundcheck_limit_s16(spa_soundcheck_state_t *state,
                               int16_t *samples, size_t frames,
                               unsigned channels);

@@ -35,11 +35,13 @@ output mode. The Now Playing badge follows the current track.
 | Bass assist | −2, 0 or +2 dB on the extra low-frequency channel. The positive step is limited to +1 dB for detected Bose amps on the six-channel profile. |
 | Listening position | All seats leaves the balance unchanged. Front left or Front right reduces the nearer front channel by 1.5 dB. This is a level adjustment only. |
 | Volume matching | Optional for buffered music. With no valid SoundCheck metadata, measure main-channel RMS excluding LFE, then reduce loud passages by up to 6 dB after a two-second warmup. Quiet passages get no boost. |
-| Peak protection | Optional for buffered music. A linked limiter uses 4× interpolation and a −1 dBFS target. It estimates intersample peaks, holds the endpoint at block boundaries and adds no delay. It cannot guarantee a measured true-peak ceiling. |
+| Peak protection | Optional for buffered music. A linked limiter uses 4× interpolation and a −1 dBFS target. It checks up to 64 buffered frames together and includes the previous seven output frames at each boundary. It adds no playback delay. A separate true-peak meter may measure a different peak. |
 
 Center, bass and seat adjustments apply only to stereo UpMix. Both optional
 buffered controls default off. They apply across stereo, 5.1 and 5.1.2, independently
 of UpMix. Calls and navigation keep their existing audio paths.
+At a track change without new loudness metadata, the previous SoundCheck gain
+returns to unity over 20 ms, even with volume matching off.
 Use **Sound → Sound effects → Sound processing** for the separate height and surround
 profiles. Keep the 5.1.2 height setting at its existing value for the first comparison.
 
@@ -60,7 +62,9 @@ The channel counts describe the digital route. They cannot verify the speaker wi
 `buffered_rail_catches` counts interventions by the final sample guard and
 `peak_attacks` counts interpolated limiter attacks since the hook started. Neither
 counter measures clipping in the amplifier. A realtime deadline fallback shows
-`guard_bypass=1`. Reopen the status page to refresh the snapshot.
+`guard_bypass=1`. Reopen the status page to refresh the snapshot. When idle,
+the route describes the last playback session. Settings still update once a
+second. Center and bass steps of −1, 0 and 1 mean lower, neutral and higher.
 
 ## Navigation prompts
 
@@ -197,7 +201,7 @@ installed by this fork's scripts.
 
 ## Checking a unit
 
-Run **CarPlay-RGI → Save logs to SD**. In `carplay_logs/NNN/`, check each layer separately.
+Run **CarPlay-RGI → CarPlay_diagnostics → Save logs to SD**. In `carplay_logs/NNN/`, check each layer separately.
 
 1. **Hardware.** Compare `audio/amplifier.txt` (when RCC inventory is available) or the
    M.I.B. backup's `*-version.txt` with the [upstream J525 targets](../../amp_upgrade_SWUP/README.txt).

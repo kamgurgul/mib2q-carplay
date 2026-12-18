@@ -181,10 +181,8 @@ void spa_soundcheck_discontinuity(spa_soundcheck_state_t *state)
     if (!state) return;
     state->haveMetadata = 0;
     state->peakChannels = 0;
-    if (state->config.fallbackMode == SPA_SOUNDCHECK_FALLBACK_MATCH) reset_match(state);
+    reset_match(state);
     memset(state->metadataBits, 0, sizeof(state->metadataBits));
-    state->fallbackPower = 0.0f;
-    state->fallbackFrames = 0;
 }
 
 static void spa_soundcheck_commit_fallback_power(spa_soundcheck_state_t *state,
@@ -451,34 +449,80 @@ void spa_soundcheck_limit_s16(spa_soundcheck_state_t *state,
     }
 }
 
-/* Four phases (original and three Hann-windowed sinc phases). Look ahead
- * within the current PCM block, hold the endpoint at its boundary, then
- * recheck the crossing with the real next sample. No added FIFO latency.
- * This is a peak estimate, not a standards-certified true peak meter. */
-static float interpolated_peak(spa_soundcheck_state_t *s, const float *p,
-                               size_t remaining, unsigned n, unsigned c)
+/* Three fractional phases of the eight-tap Hann-windowed sinc. */
+static const float peak_taps[3][8] = {
+    {-0.00582639f, 0.04019477f,-0.13982489f, 0.89023010f,
+      0.27437424f,-0.07673042f, 0.01815831f,-0.00057572f},
+    {-0.00345092f, 0.03918042f,-0.14626240f, 0.61053290f,
+      0.61053290f,-0.14626240f, 0.03918042f,-0.00345092f},
+    {-0.00057572f, 0.01815831f,-0.07673042f, 0.27437424f,
+      0.89023010f,-0.13982489f, 0.04019477f,-0.00582639f}
+};
+
+/* Look ahead in short groups of already buffered PCM. One gain per group
+ * protects both sides of each peak and preserves channel balance. At a
+ * boundary, past is fixed: solve |past + gain * current| <= ceiling for
+ * the new samples alone. Include the zero-padded tail so silence is always
+ * a valid continuation, even when the next call is just one frame. */
+static void limit_intersample(spa_soundcheck_state_t *s, float *pcm,
+                              unsigned frames, unsigned n, float ceiling,
+                              float releaseStep)
 {
-    float *x = s->previous[0];
-    float a = x[c], b = s->previous[1][c], d = s->previous[2][c], e = s->previous[3][c];
-    float f = spa_soundcheck_finite(p[c]) ? p[c] : 0.0f;
-    float g = remaining > 1 ? p[n+c] : f;
-    float h = remaining > 2 ? p[2*n+c] : g;
-    float i = remaining > 3 ? p[3*n+c] : h;
-    float q1, half, q3;
-    x[c] = b;
-    s->previous[1][c] = d;
-    s->previous[2][c] = e;
-    s->previous[3][c] = f;
-    q1 = -0.00582639f*a + 0.04019477f*b - 0.13982489f*d + 0.89023010f*e +
-          0.27437424f*f - 0.07673042f*g + 0.01815831f*h - 0.00057572f*i;
-    half = -0.00345092f*(a+i) + 0.03918042f*(b+h) - 0.14626240f*(d+g) + 0.61053290f*(e+f);
-    q3 = -0.00582639f*i + 0.04019477f*h - 0.13982489f*g + 0.89023010f*f +
-          0.27437424f*e - 0.07673042f*d + 0.01815831f*b - 0.00057572f*a;
-    float peak = fabsf(f);
-    if (fabsf(q1) > peak) peak = fabsf(q1);
-    if (fabsf(half) > peak) peak = fabsf(half);
-    if (fabsf(q3) > peak) peak = fabsf(q3);
-    return peak;
+    unsigned i, c, phase, k;
+    float peak = 0.0f;
+    float gain = s->limiterGain + releaseStep * frames;
+    if (gain > 1.0f) gain = 1.0f;
+    for (i = 0; i < frames * n; ++i) {
+        if (!spa_soundcheck_finite(pcm[i])) pcm[i] = 0.0f;
+        if (fabsf(pcm[i]) > peak) peak = fabsf(pcm[i]);
+    }
+    /* All three filters have an absolute coefficient sum below 1.61.
+     * Quiet groups only need the boundary checks. */
+    for (i = peak * 1.61f > ceiling ? 7 : frames; i < frames; ++i) {
+        const float *x = pcm + (i - 7) * n;
+        for (phase = 0; phase < 3; ++phase) {
+            const float *h = peak_taps[phase];
+            for (c = 0; c < n; ++c) {
+                float v = x[c]*h[0] + x[n+c]*h[1] + x[2*n+c]*h[2] + x[3*n+c]*h[3]
+                        + x[4*n+c]*h[4] + x[5*n+c]*h[5] + x[6*n+c]*h[6] + x[7*n+c]*h[7];
+                if (fabsf(v) > peak) peak = fabsf(v);
+            }
+        }
+    }
+    if (gain * peak > ceiling) gain = ceiling / peak;
+
+    /* Only the first and last seven windows need split convolutions.
+     * Reserve a little room for unknown future taps so a tiny sidelobe
+     * cannot force the next group into silence. */
+    for (i = 0; i < frames + 7; ++i) {
+        unsigned first = i < 7 ? 7 - i : 0;
+        unsigned end = i < frames ? 8 : frames + 7 - i;
+        if (!first && end == 8) continue;
+        for (phase = 0; phase < 3; ++phase) {
+            const float *h = peak_taps[phase];
+            float reserve = 0.0f;
+            for (k = end; k < 8; ++k) reserve += fabsf(h[k]);
+            /* Budget each missing sample at 35% of the ceiling. Each
+             * arriving tap frees its share, even for one-frame calls. */
+            float bound = ceiling * (1.0f - 0.35f * reserve);
+            for (c = 0; c < n; ++c) {
+                float past = 0.0f, current = 0.0f;
+                for (k = 0; k < first; ++k) past += h[k] * s->previous[i+k][c];
+                for (; k < end; ++k) current += h[k] * pcm[(i+k-7)*n+c];
+                if (current < 0.0f) { past = -past; current = -current; }
+                if (current > 0.0f && past + gain * current > bound)
+                    gain = past < bound ? (bound - past) / current : 0.0f;
+            }
+        }
+    }
+    if (gain < s->limiterGain) s->limitedFrames++;
+    s->limiterGain = gain;
+    if (gain < 1.0f)
+        for (i = 0; i < frames*n; ++i) pcm[i] *= gain;
+    if (frames < 7)
+        memmove(s->previous, s->previous + frames, (7 - frames) * sizeof(s->previous[0]));
+    for (i = frames < 7 ? 7 - frames : 0; i < 7; ++i)
+        memcpy(s->previous[i], pcm + (frames+i-7)*n, n * sizeof(float));
 }
 
 void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
@@ -501,6 +545,16 @@ void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
         ((float)state->config.sampleRate *
          SPA_SOUNDCHECK_LIMITER_RELEASE_MS / 1000.0f);
 
+    if (state->config.limiterMode == SPA_SOUNDCHECK_LIMITER_INTERSAMPLE && channels <= 8) {
+        while (frames) {
+            unsigned run = frames > 64 ? 64 : (unsigned)frames;
+            limit_intersample(state, samples, run, channels, ceiling, releaseStep);
+            samples += run * channels;
+            frames -= run;
+        }
+        return;
+    }
+
     for (frame = 0; frame < frames; frame++) {
         float limiter = state->limiterGain;
         float peak = 0.0f;
@@ -509,9 +563,6 @@ void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
             float value = samples[frame * channels + channel];
             float magnitude = spa_soundcheck_finite(value) ?
                               (value < 0.0f ? -value : value) : 0.0f;
-            if (state->config.limiterMode == SPA_SOUNDCHECK_LIMITER_INTERSAMPLE && channels <= 8)
-                magnitude = interpolated_peak(state, samples + frame * channels,
-                                              frames - frame, channels, channel);
             if (magnitude > peak && state->config.limiterMode != SPA_SOUNDCHECK_LIMITER_OFF)
                 peak = magnitude;
         }

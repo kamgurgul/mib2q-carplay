@@ -27,6 +27,11 @@ interpolated estimate of peaks between samples. Both can affect buffered 5.1
 and 5.1.2 tracks. **Sound → Sound effects → Sound processing** keeps separate
 settings for radio and media, stereo CarPlay, 5.1 and 5.1.2.
 
+Peak protection now checks both sides of a transient, including peaks that
+cross an audio buffer boundary. When a new track has no loudness metadata,
+SoundCheck eases back to unity gain over 20 ms. GEM refreshes audio settings
+even while playback is idle. Reopen the status page to see the latest values.
+
 On a B&O J525 with the separate 5.1.2 upgrade, the Dolby badge beside **Spatial Audio**
 indicates that the MMI is configured for eight channels. The badge in Now Playing
 shows the current track format. See [Checking a unit](https://github.com/kamgurgul/mib2q-carplay/blob/master/docs/audio/README.md#checking-a-unit)

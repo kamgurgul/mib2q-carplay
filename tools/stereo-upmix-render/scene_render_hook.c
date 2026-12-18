@@ -15,7 +15,7 @@
  *      hook/audio/scene_mask.c hook/audio/scene_voc.c \
  *      -lm -lpthread -o build/scene_port/scene_render_hook
  *
- * Usage: scene_render_hook [--vehicle on] [--level off|normal|intense]
+ * Usage: scene_render_hook [--vehicle on] [--level off|natural|normal|intense]
  *        [--mode scene|off] [--lfe off|assist] [--block 1..1024]
  *        [--alpha A] [--inst-alpha A] [--inst-gamma G] [--duck-depth D]
  *        [--rear-delay-ms MS] [--sigma-min S] [--side-lp-hz HZ] [--bleed-cancel K] [--front-keep-db DB]
@@ -40,7 +40,7 @@
  *
  * Without --vehicle on this is the bare algorithm (what scene_upmix.py is compared with), not
  * what the car plays: --vehicle on applies spa_stereo_upmix_config_set_vehicle_scene() and the
- * LFE assist as the hook does, and --level picks the MMI level (default normal).  Options are
+ * LFE assist as the hook does, and --level picks the MMI level (CLI default normal, MMI default natural).  Options are
  * applied in order, so a later one overrides.  The status line prints the tuning the engine ran
  * (the level's), not the configured NORMAL.
  *
@@ -217,6 +217,7 @@ int main(int argc, char **argv)
             vehicle = 1;
         } else if (!strcmp(a, "--level")) {
             if (!strcmp(v, "off")) config.level = SPA_UPMIX_LEVEL_OFF;
+            else if (!strcmp(v, "natural")) config.level = SPA_UPMIX_LEVEL_NATURAL;
             else if (!strcmp(v, "normal")) config.level = SPA_UPMIX_LEVEL_NORMAL;
             else if (!strcmp(v, "intense")) config.level = SPA_UPMIX_LEVEL_INTENSE;
             else goto usage;
@@ -394,6 +395,7 @@ int main(int argc, char **argv)
 #endif
     fprintf(stderr, "vehicle=%s level=%s\n", vehicle ? "on" : "off",
             state.config.level == SPA_UPMIX_LEVEL_OFF ? "off" :
+            state.config.level == SPA_UPMIX_LEVEL_NATURAL ? "natural" :
             state.config.level == SPA_UPMIX_LEVEL_INTENSE ? "intense" : "normal");
     fprintf(stderr, "rendered %ld frames (%.3f s) mode=%s block=%ld latency=%d frames lfe=%s mask=%s "
             "front_q15=%u alpha=%.3f inst_alpha=%.3f inst_gamma=%.3f duck_depth=%.3f "
@@ -410,7 +412,7 @@ int main(int argc, char **argv)
     return 0;
 
 usage:
-    fprintf(stderr, "usage: %s [--vehicle on] [--level off|normal|intense] [--mode scene|off] [--lfe off|assist] [--block 1..1024] "
+    fprintf(stderr, "usage: %s [--vehicle on] [--level off|natural|normal|intense] [--mode scene|off] [--lfe off|assist] [--block 1..1024] "
             "[--alpha A] [--inst-alpha A] [--inst-gamma G] [--duck-depth D] [--rear-delay-ms MS] "
             "[--sigma-min S] [--side-lp-hz HZ] [--bleed-cancel K] [--front-keep-db DB] [--centre F] [--dynamics F] "
             "[--rear-floor-db DB] [--front-side-keep F] [--place-commit F] [--gate 0|1] [--lookahead 0..8] [--mask-blob masknet.bin] [--voc-blob vocnet.bin] "

@@ -974,7 +974,7 @@ def run_suite(
     render_bin: Optional[str] = None,
     mask_blob: str = DEFAULT_BLOB,
     corpus_dir: Optional[str] = DEFAULT_CORPUS,
-    levels: Sequence[str] = ("normal", "intense"),
+    levels: Sequence[str] = ("natural", "normal", "intense"),
     duration_s: float = 24.0,
     extra_args: Sequence[str] = (),
 ) -> Dict[str, List[Dict[str, object]]]:
@@ -1005,7 +1005,7 @@ def main() -> int:
     ap.add_argument("--render", default="", help="Path to compiled scene_render_hook (compiled to temp if omitted)")
     ap.add_argument("--mask-blob", default=DEFAULT_BLOB, help="Path to SMSKNET1 weights blob")
     ap.add_argument("--corpus", default=DEFAULT_CORPUS, help="Corpus dir for recombined scenes ('' or 'none' disables)")
-    ap.add_argument("--levels", default="normal,intense", help="Comma-separated levels (off,normal,intense)")
+    ap.add_argument("--levels", default="natural,normal,intense", help="Comma-separated levels (off,natural,normal,intense)")
     ap.add_argument("--duration", type=float, default=24.0, help="Per-scene duration in seconds")
     ap.add_argument("--json", default="", help="Optional path to write JSON results")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args after '--' forwarded to scene_render_hook")

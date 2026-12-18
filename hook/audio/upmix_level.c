@@ -11,6 +11,7 @@
  */
 #include "audio_hook.h"
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include "stereo_upmix.h"
@@ -83,35 +84,47 @@ static void audio_cfg_on_cmd(uint16_t type, uint8_t flags, const uint8_t *payloa
 
 /* Publish only on the bus timer, never from a decoder or QSA callback.
  * A quiet second changes the label to idle. No audio or track data leaves the DSP. */
+#ifndef AUDIO_STATUS
 #define AUDIO_STATUS "/tmp/carplay_audio.status"
+#endif
 void spa_audio_status_tick(void)
 {
-    static unsigned last, quiet = 2;
+    static unsigned last;
+    static char published[384];
     unsigned blocks = __atomic_load_n(&spa_diag_blocks, __ATOMIC_ACQUIRE);
+    int quiet = last == blocks;
     unsigned route = __atomic_load_n(&spa_diag_route, __ATOMIC_RELAXED);
-    unsigned tune = __atomic_load_n(&spa_tuning, __ATOMIC_RELAXED);
     unsigned level = __atomic_load_n(&spa_upmix_level, __ATOMIC_ACQUIRE);
+    unsigned tune = __atomic_load_n(&spa_tuning, __ATOMIC_RELAXED);
     unsigned input = route & 15u, output = (route >> 4) & 15u;
-    char text[384];
+    char text[sizeof(published)];
     int fd, n;
-    if (last == blocks && quiet == 1) return;
-    quiet = last == blocks;
     last = blocks;
     n = snprintf(text, sizeof(text),
         "media=%s input=%s output=%uch rate=48000Hz\n"
         "upmix=%s guard_bypass=%u match=%u peak=%u\n"
+        "center_step=%d bass_step=%d seat=%s spatial=%d height20=%d height51=%d\n"
         "buffered_rail_catches=%u peak_attacks=%u\n",
         quiet ? "idle (last route)" : (route & 256u) ? "buffered" : "realtime",
         input == 8 ? "5.1.2" : input == 6 ? "5.1" : input == 2 ? "2.0" : "-",
         output, kLevelNames[level], !!(route & 512u), !!(tune & SPA_TUNE_MATCH),
-        !!(tune & SPA_TUNE_PEAK), __atomic_load_n(&spa_diag_over, __ATOMIC_RELAXED),
+        !!(tune & SPA_TUNE_PEAK), (int)(tune & 3u) - 1, (int)((tune >> 2) & 3u) - 1,
+        (tune & 16u) ? "left" : (tune & 32u) ? "right" : "all",
+        __atomic_load_n(&spa_spatial_enable, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&spa_height_20, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&spa_height_51, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&spa_diag_over, __ATOMIC_RELAXED),
         __atomic_load_n(&spa_diag_limited, __ATOMIC_RELAXED));
     if (n <= 0 || (size_t)n >= sizeof(text)) return;
+    if (!strcmp(text, published) && access(AUDIO_STATUS, F_OK) == 0) return;
     unlink(AUDIO_STATUS ".new");
     fd = open(AUDIO_STATUS ".new", O_CREAT | O_EXCL | O_WRONLY, 0644);
     if (fd < 0) return;
     int ok = write(fd, text, (size_t)n) == n;
-    if (close(fd) == 0 && ok && rename(AUDIO_STATUS ".new", AUDIO_STATUS) == 0) return;
+    if (close(fd) == 0 && ok && rename(AUDIO_STATUS ".new", AUDIO_STATUS) == 0) {
+        memcpy(published, text, (size_t)n + 1);
+        return;
+    }
     unlink(AUDIO_STATUS ".new");
 }
 

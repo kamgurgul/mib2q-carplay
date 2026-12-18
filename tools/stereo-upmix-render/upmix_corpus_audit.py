@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does the upmix leave any song worse than OFF?  A table over a folder of songs.
 
-    python3 tools/stereo-upmix-render/upmix_corpus_audit.py RENDERER CORPUS_DIR [--levels normal,intense]
+    python3 tools/stereo-upmix-render/upmix_corpus_audit.py RENDERER CORPUS_DIR [--levels natural,normal,intense]
 
 RENDERER is a build of scene_render_hook.c (scripts/upmix_level_diff.sh leaves one in
 build/upmix_level_diff/render_tree).  CORPUS_DIR holds 48 kHz / 16-bit stereo WAVs.
@@ -355,7 +355,7 @@ def main():
     if len(sys.argv) < 3:
         print(__doc__); return 2
     renderer, corpus = sys.argv[1], sys.argv[2]
-    levels = 'normal,intense'
+    levels = 'natural,normal,intense'
     if '--levels' in sys.argv:
         levels = sys.argv[sys.argv.index('--levels') + 1]
     songs = sorted(glob.glob(os.path.join(corpus, '*.wav')))

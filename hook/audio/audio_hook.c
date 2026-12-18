@@ -3468,6 +3468,16 @@ static void spa103_observe_extension_locked(const spa_apap_extension_t *ext)
     }
 }
 
+static void spa103_limit_locked(float *pcm, size_t frames, unsigned channels)
+{
+    spa_soundcheck_state_t *sc = &spa103_render.soundCheck;
+    uint64_t before = sc->limitedFrames;
+    spa_soundcheck_limit_f32(sc, pcm, frames, channels);
+    if (sc->limitedFrames != before)
+        __atomic_add_fetch(&spa_diag_limited,
+                           (unsigned)(sc->limitedFrames - before), __ATOMIC_RELAXED);
+}
+
 /* Preserve the delayed tail before a transition to audio that bypasses the
  * upmixer. FLUSH/seek/teardown intentionally discard stale audio instead.
  * Caller holds render.lock; scratch and gain arrays hold at most MAX_FRAMES. */
@@ -3492,7 +3502,7 @@ static int spa103_upmix_drain_locked(float *renderedF32, int32_t *rendered,
             return -1;
         if (!direct)
             spa103_widen_f32(drain6, upCh, renderedF32, out, run);
-        spa_soundcheck_limit_f32(&spa103_render.soundCheck, renderedF32, run, out);
+        spa103_limit_locked(renderedF32, run, out);
         spa103_quantize_f32_to_s32_locked(renderedF32, rendered, out, run);
         spa103_ring_push_locked(rendered, run, packetSequence, packetRTP);
         spa103_render.framesIn += run;
@@ -4322,12 +4332,7 @@ static int spa103_render_frame(const uint8_t *packet, size_t length)
             if (!soundCheckApplied)
                 spa_soundcheck_apply_f32(&spa103_render.soundCheck, renderedF32,
                                          run, out);
-            uint64_t before = spa103_render.soundCheck.limitedFrames;
-            spa_soundcheck_limit_f32(&spa103_render.soundCheck, renderedF32,
-                                     run, out);
-            if (spa103_render.soundCheck.limitedFrames != before)
-                __atomic_add_fetch(&spa_diag_limited,
-                    (unsigned)(spa103_render.soundCheck.limitedFrames - before), __ATOMIC_RELAXED);
+            spa103_limit_locked(renderedF32, run, out);
             spa_diag_media(dch, out, 1, 0);
             spa103_quantize_f32_to_s32_locked(renderedF32, rendered, out, run);
             spa103_pcm_stats_locked(rendered, run);

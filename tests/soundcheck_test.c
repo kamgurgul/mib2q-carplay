@@ -57,9 +57,82 @@ static void test_metadata_and_ramp(void)
     assert(nearf(state.currentGain, state.targetGain, 0.000001f));
     assert(samples[0] < 10000 && samples[1918] < samples[0]);
 
-    spa_soundcheck_discontinuity(&state);
-    assert(!state.haveMetadata);
-    assert(nearf(state.currentGain, state.targetGain, 0.000001f));
+    for (int match = 0; match <= 1; match++) {
+        float gains[960];
+        spa_soundcheck_set_options(&state, match, 0);
+        float last = state.currentGain;
+        spa_soundcheck_discontinuity(&state);
+        assert(!state.haveMetadata && state.currentGain == last);
+        assert(state.targetGain == 1.0f && state.rampRemaining == 960);
+        spa_soundcheck_take_gains(&state, gains, 960);
+        assert(gains[0] > last && gains[0] < last + 0.001f);
+        assert(gains[959] == 1.0f);
+        assert(spa_soundcheck_update_main(&state, 1, quiet));
+        spa_soundcheck_take_gains(&state, gains, 960);
+        spa_soundcheck_discontinuity(&state);
+        assert(spa_soundcheck_update_main(&state, 1, quiet));
+        assert(state.currentGain == last && state.targetGain == last);
+    }
+}
+
+/* Remeasure the emitted PCM, independently of the limiter's gain decisions
+ * and its block boundaries. The last phase mirrors the first. */
+static double output_peak(const float *pcm, int frames, int channels)
+{
+    const double quarter[] = {-0.00582639, 0.04019477, -0.13982489, 0.89023010,
+                               0.27437424, -0.07673042, 0.01815831, -0.00057572};
+    const double half[] = {-0.00345092, 0.03918042, -0.14626240, 0.61053290};
+    double peak = 0;
+    for (int c = 0; c < channels; ++c) {
+        for (int i = -7; i < frames; ++i) {
+            double q1 = 0, q2 = 0, q3 = 0;
+            for (int k = 0; k < 8; ++k) {
+                if (i+k < 0 || i+k >= frames) continue;
+                double x = pcm[(i+k)*channels+c];
+                assert(isfinite(x));
+                if (k == 0) peak = fmax(peak, fabs(x));
+                q1 += quarter[k]*x;
+                q2 += half[k < 4 ? k : 7-k]*x;
+                q3 += quarter[7-k]*x;
+            }
+            peak = fmax(peak, fmax(fabs(q1), fmax(fabs(q2), fabs(q3))));
+        }
+    }
+    return peak;
+}
+
+static void test_intersample_boundaries(void)
+{
+    const double ceiling = pow(10.0, -1.0/20.0);
+    spa_soundcheck_state_t st;
+    float pcm[160*8];
+    for (int ch = 2; ch <= 8; ch += ch == 2 ? 4 : 2) {
+        for (int split = 0; split < 32; ++split) {
+            memset(pcm, 0, sizeof(pcm));
+            for (int i = 12; i < 16; ++i) {
+                pcm[i*ch+ch-1] = (i == 12 || i == 15) ? -0.86f : 0.86f;
+                pcm[i*ch] = pcm[i*ch+ch-1] * 0.25f;
+            }
+            assert(output_peak(pcm, 32, ch) > 1.2);
+            spa_soundcheck_init(&st, NULL, 0, 0, 0);
+            spa_soundcheck_set_options(&st, 0, 1);
+            spa_soundcheck_limit_f32(&st, pcm, split, ch);
+            spa_soundcheck_limit_f32(&st, pcm+split*ch, 32-split, ch);
+            double peak = output_peak(pcm, 32, ch);
+            assert(peak <= ceiling + 1e-6 && peak > 0.7);
+            for (int i = 12; i < 16; ++i)
+                assert(pcm[i*ch] == pcm[i*ch+ch-1] * 0.25f);
+        }
+        for (int block = 1; block <= 160; block = block * 2 + 1) {
+            spa_soundcheck_init(&st, NULL, 0, 0, 0);
+            spa_soundcheck_set_options(&st, 0, 1);
+            for (int i = 0; i < 160*ch; ++i)
+                pcm[i] = 1.3f * sinf(i * 0.337f);
+            for (int i = 0; i < 160; i += block)
+                spa_soundcheck_limit_f32(&st, pcm+i*ch, block < 160-i ? block : 160-i, ch);
+            assert(output_peak(pcm, 160, ch) <= ceiling + 1e-6);
+        }
+    }
 }
 
 static void test_bypass_fallback_and_limiter(void)
@@ -231,6 +304,7 @@ static void test_optional_music_controls(void)
 
 int main(void)
 {
+    test_intersample_boundaries();
     test_optional_music_controls();
     test_pioneer_main_gain();
     test_metadata_and_ramp();
