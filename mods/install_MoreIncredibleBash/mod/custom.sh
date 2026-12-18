@@ -1069,6 +1069,9 @@ install)
     if [ "$audio_count" = 0 ]; then
         rm -f $AUDIO_FILES "$AUDIO_ENV" || partial_install
     fi
+     # Remember the installed release version (shown by the GEM menu).
+    rm -f /mnt/app/root/hooks/carplay_version
+    [ -f "$RES/VERSION" ] && cp "$RES/VERSION" /mnt/app/root/hooks/carplay_version
     # 4. Wireless CarPlay (optional; wired CarPlay above is already complete).
     WIRELESS_WARN=
     if [ -f "$RES/wireless/manifest.json" ]; then
@@ -1115,6 +1118,7 @@ install)
 uninstall)
     # Restore in-place patched configs and the audio driver first; keep wrapper scripts intact
     # if a restore fails.
+    rm -f /mnt/app/root/hooks/carplay_version
     restore_fail=0
     restore_audio || { rm -f "$LIST"; echo "FAILED restore audio"; exit 1; }
     for orig in "$CFG" "$DIO"; do

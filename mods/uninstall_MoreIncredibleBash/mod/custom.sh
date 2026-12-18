@@ -35,6 +35,7 @@ OWNED="/mnt/app/root/hooks/libcarplay_hook.so
 /mnt/app/root/hooks/libcarplay_apac.so
 /mnt/app/root/hooks/scene_masknet_c.bin
 /mnt/app/root/hooks/carplay_audio.env
+/mnt/app/root/hooks/carplay_version
 /mnt/app/eso/hmi/lsd/images/carplay_badge_20.png
 /mnt/app/eso/hmi/lsd/images/carplay_badge_51.png
 /mnt/app/eso/hmi/lsd/images/carplay_dolby_atmos.png

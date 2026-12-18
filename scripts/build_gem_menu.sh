@@ -24,7 +24,8 @@ BUTTONS="
 install|install|Install / update CarPlay (release on SD)
 logs|logs|Save logs to SD (+ verbose on)
 verbose|verbose|Verbose logging ON / OFF (toggle, survives reboot, default OFF)
-status|status|Cluster video status (decoder, stream, options)
+status|status|Cluster video status (decoder, stream, options
+version|version|Show installed CarPlay version
 altscreen_on|altscreen_on|Cluster video (AltScreen) ON
 altscreen_off|altscreen_off|Cluster video (AltScreen) OFF
 rgd_enable|rgd_enable|Route guidance ON

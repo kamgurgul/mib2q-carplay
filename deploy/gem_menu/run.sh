@@ -316,6 +316,9 @@ case $ACT in
     status)
         status_page
         ;;
+            version)
+        echo "mib2q-carplay $(cat /mnt/app/root/hooks/carplay_version 2>/dev/null || echo unknown)"
+        ;;
     rgd_per_route)
         marker_toggle /mnt/app/root/carplay_rgd_per_route \
             "CarPlay takes over guidance only during phone routes. Reconnect to apply." \
