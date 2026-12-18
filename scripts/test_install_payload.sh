@@ -70,6 +70,7 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         printf '%s\n' "$stock_dio" > "$S/mnt/system/etc/eso/production/dio_manager.json"
         cp "$ROOT/deploy/smartphone_integrator/carplay_child.json" "$S/mod/carplay/"
         if [ "$layout" = flat ]; then   # optional Android Auto files
+            echo 2.3.4 > "$S/mod/carplay/VERSION"
             cp "$ROOT/deploy/smartphone_integrator/aa_child.json" "$S/mod/carplay/"
             for a in aa_startup.sh libaa_cluster_hook.so; do echo "$a" > "$S/mod/carplay/$a"; done
         fi
@@ -84,12 +85,18 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         # Backups from an install before a firmware update put the stock configs back.
         echo stale > "$P/smartphone_integrator.json.carplay-stock"
         echo stale > "$P/dio_manager.json.carplay-stock"
-        mkdir -p "$S/mnt/app/root"   # 1.5 settings files 1.6 no longer reads
+        mkdir -p "$S/mnt/app/root/hooks"
+        echo stale > "$S/mnt/app/root/hooks/carplay.version"
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus"; : > "$S/mnt/app/root/aa_cluster.turncard"
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus_off"
 
         run "$sh" "$layout" install
         H=$S/mnt/app/root/hooks
+        if [ "$layout" = flat ]; then
+            [ "$(cat "$H/carplay.version")" = 2.3.4 ] || fail "$sh $layout" "version not updated"
+        else
+            [ ! -e "$H/carplay.version" ] || fail "$sh $layout" "stale version kept"
+        fi
         for a in libcarplay_hook.so maneuver_render carplay_startup.sh carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh; do
             [ "$(cat "$H/$a")" = "$a" ] || fail "$sh $layout" "$a not installed"
             [ "$(mode "$H/$a")" = 755 ] || fail "$sh $layout" "$a mode $(mode "$H/$a")"
@@ -127,6 +134,7 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         mkdir -p "$S/mnt/persist/var/app/luka_carplay_maneuver"
         : > "$S/mnt/persist/var/app/luka_carplay_maneuver/cache.bin"
         run "$sh" "$layout" uninstall
+        [ ! -e "$H/carplay.version" ] || fail "$sh $layout" "version not removed"
         for a in $ASSETS aa_startup.sh libaa_cluster_hook.so; do
             [ ! -e "$H/$a" ] && [ ! -e "$S/mnt/app/eso/hmi/lsd/jars/$a" ] || fail "$sh $layout" "$a not removed"
         done
@@ -175,6 +183,7 @@ EOF
     echo stock-extra > "$S/mnt/app/extra.cfg.carplay-stock"
     echo patched-extra > "$S/mnt/app/extra.cfg"
     echo wrap > "$H/carplay_startup.sh"; echo aawrap > "$H/aa_startup.sh"
+    echo 2.3.4 > "$H/carplay.version"
     # Missing SI backup: abort and leave wrappers intact (known USB + extra backup still restored).
     if "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1; then cat "$S/out.log"; fail "$sh uninst" "succeeded without SI backup"; fi
     grep -q 'FAILED (uninstall)' "$S/out.log" || fail "$sh uninst" "no FAILED (uninstall)"
@@ -189,6 +198,7 @@ EOF
     [ "$(cat "$P/smartphone_integrator.json")" = "$stock_si" ] || fail "$sh uninst" "SI not restored"
     [ "$(cat "$P/dio_manager.json")" = "$stock_dio" ] || fail "$sh uninst" "dio not restored"
     [ ! -e "$H/carplay_startup.sh" ] && [ ! -e "$H/aa_startup.sh" ] || fail "$sh uninst" "wrappers not removed"
+    [ ! -e "$H/carplay.version" ] || fail "$sh uninst" "version not removed"
     [ ! -e "$S/mnt/persist/var/app/luka_carplay_maneuver" ] || fail "$sh uninst" "GL cache not removed"
     # Idempotent re-run.
     "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1 || { cat "$S/out.log"; fail "$sh uninst" "re-run failed"; }
@@ -201,6 +211,8 @@ EOF
         cp "$ROOT/deploy/smartphone_integrator/carplay_child.json" "$ROOT/deploy/smartphone_integrator/aa_child.json" "$S/mod/carplay/"
         for a in $ASSETS aa_startup.sh libaa_cluster_hook.so; do echo "$a" > "$S/mod/carplay/$a"; done
         for a in $ASSETS; do [ "$a" = carplay_hook.jar ] || echo old > "$H/$a"; done
+        echo 2.3.4 > "$S/mod/carplay/VERSION"
+        echo 2.3.3 > "$H/carplay.version"
         si=$stock_si; dio=$stock_dio
         case $bad in
             si)   si=$(split_child carplay) ;;
@@ -226,6 +238,7 @@ EOF
             [ "$(cat "$H/libcarplay_hook.so")" = libcarplay_hook.so ] || fail "$sh gal" "CarPlay not installed"
         else
             run_fails "$sh" bad install
+            [ "$(cat "$H/carplay.version")" = 2.3.3 ] || fail "$sh $bad" "failed update changed version"
             grep -q 'FAILED (install): nothing was replaced' "$S/out.log" || { cat "$S/out.log"; fail "$sh $bad" "no FAILED line"; }
             grep -q 'DONE' "$S/out.log" && fail "$sh $bad" "DONE printed"
             for a in $ASSETS; do

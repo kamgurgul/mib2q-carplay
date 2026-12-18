@@ -59,11 +59,26 @@
 #include <netinet/tcp.h>
 
 /* MMI "CarPlay settings" controls delivered over CarplayBus (127.0.0.1:19810):
- *   - upmix=<0..2> (enum spa_upmix_level), CMD_UPMIX (replayed on connect + live)
+ *   - upmix=<0..3> (enum spa_upmix_level), CMD_UPMIX (replayed on connect + live)
  *   - spatial=<0|1> (1 = allow discrete 5.1 APAC/PCM, 0 = force 2.0 stereo), CMD_SPATIAL
  * On cold start before the first AirPlay /info or stream, wait briefly (<=300 ms,
  * at most once) for Java's connect-time replay so /info never races the bus. */
-volatile int spa_upmix_level = SPA_UPMIX_LEVEL_INTENSE;
+volatile int spa_upmix_level = SPA_UPMIX_LEVEL_NATURAL;
+volatile unsigned spa_tuning = SPA_TUNE_NEUTRAL;
+volatile unsigned spa_diag_route, spa_diag_blocks, spa_diag_over, spa_diag_limited;
+
+static void spa_apply_trims(struct spa_stereo_upmix *state, unsigned tuning)
+{
+    spa_stereo_upmix_set_trims(state, tuning & 3u, (tuning >> 2) & 3u,
+                              (tuning >> 4) & 3u, tuning & SPA_TUNE_BOSE);
+}
+
+static void spa_diag_media(unsigned input, unsigned output, int buffered, int bypass)
+{
+    unsigned route = input | (output << 4) | (buffered ? 256u : 0u) | (bypass ? 512u : 0u);
+    __atomic_store_n(&spa_diag_route, route, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&spa_diag_blocks, 1u, __ATOMIC_RELEASE);
+}
 volatile int spa_spatial_enable = 1;
 volatile int spa_height_20 = 1;
 volatile int spa_height_51 = 0;
@@ -3329,6 +3344,7 @@ static void spa103_quantize_f32_to_s32_locked(const float *input,
                                               unsigned channels,
                                               size_t frames)
 {
+    unsigned overloads = 0;
     float reduction = spa103_render.railReduction;
     size_t frame;
 
@@ -3348,6 +3364,7 @@ static void spa103_quantize_f32_to_s32_locked(const float *input,
             if (av > peak) peak = av;
         }
         if (peak > 1.0f) {
+            ++overloads;
             keep /= peak;
             reduction = 1.0f - keep;
         }
@@ -3361,6 +3378,7 @@ static void spa103_quantize_f32_to_s32_locked(const float *input,
             if (reduction < 1.0e-5f) reduction = 0.0f;
         }
     }
+    if (overloads) __atomic_add_fetch(&spa_diag_over, overloads, __ATOMIC_RELAXED);
     spa103_render.railReduction = reduction;
 }
 
@@ -3396,8 +3414,11 @@ static void spa103_observe_extension_locked(const spa_apap_extension_t *ext)
             /* A new buffered item: the SCENE renderer's song memory fades
              * (stereo_upmix.h spa_stereo_upmix_scene_track_change; a no-op
              * for the other backends).  Same lock and thread as the render. */
-            if (spa103_render.haveLastTransitionId)
+            if (spa103_render.haveLastTransitionId) {
                 (void)spa_stereo_upmix_scene_track_change(&spa103_render.stereoUpmix);
+                spa_soundcheck_discontinuity(&spa103_render.soundCheck);
+                spa103_render.haveExtensionLoudness = 0;
+            }
             spa103_render.lastTransitionId = ext->transitionId;
             spa103_render.haveLastTransitionId = 1;
             STATE_TRACE("BUFFERED_TRANSITION",
@@ -3959,6 +3980,10 @@ static int spa103_render_frame(const uint8_t *packet, size_t length)
         /* Observe source PCM before channel synthesis.  In particular, an
          * optional metadata-free fallback must measure the stereo programme,
          * not a six-wide buffer containing synthesized/zero channels. */
+        unsigned tuning = __atomic_load_n(&spa_tuning, __ATOMIC_ACQUIRE);
+        spa_soundcheck_set_options(&spa103_render.soundCheck,
+                                   tuning & SPA_TUNE_MATCH, tuning & SPA_TUNE_PEAK);
+        spa_apply_trims(&spa103_render.stereoUpmix, tuning);
         spa_soundcheck_observe_f32(&spa103_render.soundCheck, decoded,
                                    frames, dch);
 
@@ -4297,8 +4322,13 @@ static int spa103_render_frame(const uint8_t *packet, size_t length)
             if (!soundCheckApplied)
                 spa_soundcheck_apply_f32(&spa103_render.soundCheck, renderedF32,
                                          run, out);
+            uint64_t before = spa103_render.soundCheck.limitedFrames;
             spa_soundcheck_limit_f32(&spa103_render.soundCheck, renderedF32,
                                      run, out);
+            if (spa103_render.soundCheck.limitedFrames != before)
+                __atomic_add_fetch(&spa_diag_limited,
+                    (unsigned)(spa103_render.soundCheck.limitedFrames - before), __ATOMIC_RELAXED);
+            spa_diag_media(dch, out, 1, 0);
             spa103_quantize_f32_to_s32_locked(renderedF32, rendered, out, run);
             spa103_pcm_stats_locked(rendered, run);
             spa103_ring_push_locked(rendered, run, packetSequence, packetRTP);
@@ -5100,6 +5130,7 @@ static int spa_rt_upmix_period_locked(const int16_t *buffer, size_t frames,
                                    __atomic_load_n(&spa_upmix_level, __ATOMIC_RELAXED));
         spa_stereo_upmix_set_height_enabled(&spa_rt_upmix.upmix,
                                             __atomic_load_n(&spa_height_20, __ATOMIC_RELAXED));
+        spa_apply_trims(&spa_rt_upmix.upmix, __atomic_load_n(&spa_tuning, __ATOMIC_ACQUIRE));
         upmixed = frames > 0;
         while (upmixed && done < frames) {
             static int32_t rt6[SPA_STEREO_UPMIX_MAX_FRAMES * SPA_PCM_5_1_CHANNELS];
@@ -5159,6 +5190,7 @@ static int spa_rt_upmix_period_locked(const int16_t *buffer, size_t frames,
                                 outputChannels);
     else
         spa_rt_upmix.upmixedPeriods++;
+    if (!allZero) spa_diag_media(sourceChannels, outputChannels, 0, spa_rt_upmix.guard.disabled);
     spa_rt_upmix.lastPeriodUpmixed = upmixed;
     return upmixed;
 }

@@ -197,6 +197,14 @@ extern const hook_module_def_t audio_module_def;
 #define SPA_BUS_FMT_5_1_2  3u
 
 extern volatile int spa_upmix_level;
+extern volatile unsigned spa_tuning;
+#define SPA_TUNE_NEUTRAL 5u /* center = bass = 1 */
+#define SPA_TUNE_MATCH 64u
+#define SPA_TUNE_PEAK 128u
+#define SPA_TUNE_BOSE 256u
+/* Populated by the render threads, sampled from the 1 Hz bus timer. */
+extern volatile unsigned spa_diag_route, spa_diag_blocks, spa_diag_over, spa_diag_limited;
+void spa_audio_status_tick(void);
 extern volatile int spa_spatial_enable;
 extern volatile int spa_height_20;
 extern volatile int spa_height_51;

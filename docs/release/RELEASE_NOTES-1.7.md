@@ -4,13 +4,28 @@
 iPhone apps from favorite buttons 1–8 and choose when turns appear on the cockpit and HUD.
 Cars with a Bang & Olufsen or Bose amplifier get Spatial Audio and UpMix.
 
+**Connection Manager → Options → CarPlay settings** shows the installed version above
+the new categories. In GEM, open **CarPlay-RGI → Installed version, audio and cluster video status**.
+
 ## Spatial Audio and UpMix
 
 With an external amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays in
-5.1. Stereo apps can be upmixed: open **Connection Manager → Options → CarPlay settings**
-and set **UpMix** to **Off**, **Normal** or **Intense** (default). **Sound → Sound effects →
-Sound processing** keeps separate settings for radio and media, CarPlay stereo and CarPlay 5.1.
-Reconnect the iPhone after changing **Spatial Audio**.
+5.1. A B&O J525 with the 5.1.2 upgrade supports discrete height channels.
+In GEM, look for `AUDIO_AMP_MODE=external_512` and `output=8ch` during playback.
+The input changes with the track. Reconnect the iPhone after changing **Spatial Audio**.
+
+Open **CarPlay settings → Audio** to try **Natural**, the new default UpMix preset.
+Existing saved values keep their meaning. If you previously used the old default
+without a saved file, select **Intense** to restore that preset. **Off** and
+**Normal** remain available. Center level, bass assist and listening position
+apply to stereo UpMix. Start at 0 for both trims and All seats for balance.
+For a driver on the left, compare Front left with All seats at the same volume.
+
+**Volume matching** and **Peak protection** start off. The first reduces loud
+buffered music when volume metadata is missing. The second uses a four-times
+interpolated estimate of peaks between samples. Both can affect buffered 5.1
+and 5.1.2 tracks. **Sound → Sound effects → Sound processing** keeps separate
+settings for radio and media, stereo CarPlay, 5.1 and 5.1.2.
 
 On a B&O J525 with the separate 5.1.2 upgrade, the Dolby badge beside **Spatial Audio**
 indicates that the MMI is configured for eight channels. The badge in Now Playing
@@ -20,7 +35,7 @@ for the amplifier and playback checks.
 The installer checks the amplifier. For an external amplifier it patches the audio
 driver and saves a backup. Uninstall verifies both files before restoring the backup
 and leaves newer firmware files in place. Cars with the MMI's built-in amplifier
-keep stereo sound and the stock driver. The two settings are greyed out.
+keep stereo sound and the stock driver. The audio controls are greyed out.
 
 ## Faster Siri and calls, CarPlay remembered
 
@@ -33,8 +48,7 @@ remembered again. Using Android Auto does not set the CarPlay restart flag.
 
 ## Console button shortcuts
 
-Open **Connection Manager → Options → CarPlay settings** and scroll to the individual
-key settings. **Console Keys Open CarPlay** enables all assignments.
+Open **CarPlay settings → Console keys**. **Console Keys Open CarPlay** enables all assignments.
 
 | Button | Default |
 | --- | --- |
@@ -53,17 +67,20 @@ for 600 ms for the Audi function. Turn it off to open CarPlay as soon as you pre
 
 ## Other changes
 
-- **Connection Manager → Options → CarPlay settings → Always Dark** requests night
+- **CarPlay settings → Display and maps → Always Dark** requests night
   mode on both CarPlay displays. Turn it off to follow the MMI again.
 - Built-in wireless CarPlay now sends live call states to the cockpit phone tab.
 - Navigation prompts keep CarPlay audio focus while an audiobook pauses. On external
   amplifiers the prompts bypass the extra voice boost and may sound quieter.
 
-- In **Assign App to Favorite**, highlight an app and hold a button from **1 to 8**.
+- In **Assign app to favorite button**, highlight an app and hold a button from **1 to 8**.
   If no apps appear, connect the iPhone and select **Refresh app list**. Check that
   the iPhone allows Enhanced Integration.
-- Set **Guidance Maneuver Preview** to **Hidden** to hide distant turns. **Preview Timing**
-  lets you choose **Early**, **Medium** or **Late** for Hidden and Follow road modes.
+- Under **Route guidance**, set **Maneuver preview** to **Hidden** to hide distant turns
+  or **Straight arrow** to show an arrow until you get closer. **Preview timing** lets
+  you choose **Early**, **Medium** or **Late** for either mode.
+- **Map cards during guidance → Use map settings** follows your turn card and arrival
+  time preferences. **Hidden** hides both while the cluster shows a guidance arrow.
 - When wireless CarPlay is active, USB takeover requires a matching address or a
   matching, non-generic phone name. Use distinct names for iPhones that share the car.
 - Wireless startup, hotspot recovery and disconnect diagnostics have been updated.

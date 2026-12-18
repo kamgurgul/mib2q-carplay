@@ -128,6 +128,10 @@ list_payload() {
         rm -f "$1.tree" "$1.err"
     fi
     [ -s "$1" ] || { echo "no payload in $RES (release files or root/ tree)"; rm -f "$1"; return 1; }
+    # Stage metadata with the payload. A VERSION file alone is never a release.
+    if [ -s "$RES/VERSION" ]; then
+        printf '%s|%s\n' "$RES/VERSION" "$HOOKS/carplay.version" >> "$1" || return 1
+    fi
 }
 
 # ---- smartphone_integrator.json: replace a child by path ----------------------
@@ -1043,12 +1047,16 @@ install)
         restore_audio || { echo "FAILED restore stock audio"; abort_install; }
     fi
     # 3. Go live: renames only.
+    has_version=0
     while IFS='|' read -r tmp dest; do
         mv -f "$tmp" "$dest" || { echo "FAILED activate $dest"; partial_install; }
+        [ "$dest" = "$HOOKS/carplay.version" ] && has_version=1
         echo "  $dest"
     done < "$STAGE"
     rm -f "$STAGE"
     commit_configs || partial_install
+    # An unversioned build must not inherit the previous release number.
+    [ "$has_version" = 1 ] || rm -f "$HOOKS/carplay.version" || partial_install
     # M.I.B.'s "NavActiveIgnore" (navignore_audi/_vw.jar, installed as NavActiveIgnore.jar)
     # replaces org.dsi.ifc.carplay.AppState so getAppStateID()/getOwner() always return 0:
     # the HMI no longer sees which resources CarPlay owns, which our lifecycle relies on.
@@ -1144,7 +1152,7 @@ uninstall)
     done < "$LIST"
     rm -f "$LIST"
     # Audio: also what an earlier release installed when this one does not carry it.
-    rm -f $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
+    rm -f "$HOOKS/carplay.version" $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
     # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.
     uninstall_wireless_status=0
     if [ -e "$SI_BIN.carplay-stock" ]; then

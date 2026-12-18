@@ -120,6 +120,18 @@ public final class SoundProcessingProfilesTest {
         return m.invoke((target instanceof Class<?>) ? null : target, args);
     }
 
+    /** Give a settings row the stock checkbox children, run its setup twice, and count the children. */
+    static int autoSetupChildren(MenuItemController row) throws Exception {
+        // Supply the stock children without a running terminal. TYPE_CONFIGURABLE
+        // leaves these children in place when the real row calls super.autoSetup().
+        row.setType(MenuItemController.TYPE_CONFIGURABLE);
+        row.add(new LabelController());
+        row.add(new CheckboxController());
+        call(row, "autoSetup", new Class[0]);
+        call(row, "autoSetup", new Class[0]);
+        return row.getChildrenSize();
+    }
+
     @SuppressWarnings("unchecked")
     static <T> T proxy(Class<T> c, InvocationHandler h) {
         return (T) Proxy.newProxyInstance(c.getClassLoader(), new Class[]{ c }, h);
@@ -763,7 +775,8 @@ public final class SoundProcessingProfilesTest {
             MenuItemColumnsConstraints cbCols = (MenuItemColumnsConstraints) cbGl.getColumnConstraints();
             check(cbCols.getLength() == 4, "checkbox badge layout has 4 columns");
 
-            /* Only external_512 gets a Dolby badge on the Spatial Audio checkbox. */
+            /* Spatial Audio uses the same standard category checkbox as Maps on Cluster.
+             * Only external_512 gets a Dolby badge on it. */
             Object cmFactory = CarPlaySettingsUi.newFactory(framework);
             CP.setAmp512ForTest(true);
             ScreenWidgetEVO cm512 = new ScreenWidgetEVO(2500140);
@@ -773,16 +786,11 @@ public final class SoundProcessingProfilesTest {
             call(cmFactory, "buildCarPlaySettingsScreen", new Class[]{ Screen.class, int.class }, cm512, 0);
             MenuItemController sp512 = (MenuItemController) cm512.findViews(CP.MODEL_SPATIAL)[0];
             check(sp512.getType() == MenuItemController.TYPE_CHECKBOX, "Spatial Audio remains a checkbox");
-            check(cm512.findViews(2500500 + CarPlaySettings.ALWAYS_DARK)[0].getClass() == MenuItemController.class,
+            check(sp512.getClass() == cm512.findViews(2500500 + CarPlaySettings.MAP)[0].getClass(),
+                "fork: 512 Spatial Audio row is the standard category row, got " + sp512.getClass().getName());
+            check(autoSetupChildren((MenuItemController) cm512.findViews(2500500 + CarPlaySettings.ALWAYS_DARK)[0]) == 2,
                 "non-audio checkboxes stay plain on 5.1.2");
-            // Supply the stock children without a running terminal. TYPE_CONFIGURABLE
-            // leaves these children in place when the real row calls super.autoSetup().
-            sp512.setType(MenuItemController.TYPE_CONFIGURABLE);
-            sp512.add(new LabelController());
-            sp512.add(new CheckboxController());
-            call(sp512, "autoSetup", new Class[0]);
-            call(sp512, "autoSetup", new Class[0]);
-            check(sp512.getChildrenSize() == 3 && sp512.getChild(2) instanceof IconController,
+            check(autoSetupChildren(sp512) == 3 && sp512.getChild(2) instanceof IconController,
                 "5.1.2 row attaches exactly one badge across repeated setup");
 
             /* M3: Small Stage getAltText / getAltTextStatus must serve custom & dynamic IDs. */
@@ -799,8 +807,8 @@ public final class SoundProcessingProfilesTest {
             cm51Main.add(new MenuController());
             cm51.add(cm51Main, 1);
             call(cmFactory, "buildCarPlaySettingsScreen", new Class[]{ Screen.class, int.class }, cm51, 0);
-            Object sp51 = cm51.findViews(CP.MODEL_SPATIAL)[0];
-            check(sp51.getClass() == MenuItemController.class,
+            MenuItemController sp51 = (MenuItemController) cm51.findViews(CP.MODEL_SPATIAL)[0];
+            check(autoSetupChildren(sp51) == 2,
                 "stock 5.1 Spatial Audio row must NOT carry Dolby Atmos badge");
 
             /* 3. Real stock TerminalModeScreenBag1.tERMINALAUDIO live drawer instrumentation! */

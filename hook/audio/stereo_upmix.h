@@ -254,6 +254,7 @@ struct spa_stereo_upmix_runtime {
     float _floor_ap2_r[SPA_FLOOR_AP2_R];
     uint32_t _floor_pos[6];
     float _floor_pf, _floor_pr, _floor_ps, _floor_gain;
+    float _floor_side, _floor_left, _floor_right;
     /* SCENE backend: the engine (265 KB, so it lives here, never on a stack)
      * and its output FIFO in engine order L R C LFE Ls Rs [TFL TFR], float [-1,1]. */
     struct scene_state _scene;
@@ -291,7 +292,7 @@ struct spa_stereo_upmix_runtime {
 };
 
 /* per-level tuning values that glide on a level change (spa_upmix_apply_level) */
-#define SPA_UPMIX_TUNE_SLOTS 14
+#define SPA_UPMIX_TUNE_SLOTS 15
 
 struct spa_stereo_upmix {
     struct spa_stereo_upmix_config config;
@@ -302,6 +303,7 @@ struct spa_stereo_upmix {
     volatile int _level_req;
     int _level_applied;
     float _wet;
+    float trim[4], trim_target[4]; /* L, R, C, LFE, on the stereo render thread only */
     /* the engine tuning (alpha, inst_alpha, duck_depth, side_lp_hz,
      * front_keep_db, wide_pair_alpha, surround, dynamics, attack hold) now and the level's target:
      * a change glides over SPA_UPMIX_LEVEL_FADE_MS, not a step */
@@ -329,7 +331,7 @@ void spa_stereo_upmix_default_config(struct spa_stereo_upmix_config *config);
 
 /* SCENE upmix level, the MMI "CarPlay UpMix" choice.  OFF is the bypass ([L, R, 0, 0,
  * 0, 0], still SPA_SCENE_LATENCY_FRAMES late so the switch never jumps in time); NORMAL
- * is the configured scene; INTENSE is the full-stage high-transfer tuning, rear
+ * is the configured scene, NATURAL favors the front pair and INTENSE uses full transfer. Rear
  * delay always as configured.  Every change takes SPA_UPMIX_LEVEL_FADE_MS: to and from
  * OFF an ease in/out crossfade with the plain stereo, between NORMAL and INTENSE a linear
  * glide of the tuning.  A new stream (init/reset) starts at its level directly. */
@@ -337,9 +339,13 @@ enum spa_upmix_level {
     SPA_UPMIX_LEVEL_OFF = 0,
     SPA_UPMIX_LEVEL_NORMAL = 1,
     SPA_UPMIX_LEVEL_INTENSE = 2,
-    SPA_UPMIX_LEVEL_COUNT = 3
+    SPA_UPMIX_LEVEL_NATURAL = 3,
+    SPA_UPMIX_LEVEL_COUNT = 4
 };
 #define SPA_UPMIX_LEVEL_FADE_MS 300
+/* Render thread only. Targets glide over live audio. */
+void spa_stereo_upmix_set_trims(struct spa_stereo_upmix *state, unsigned center,
+                                unsigned bass, unsigned seat, int bose);
 /* Safe from any thread (one int store); out of range is ignored. */
 void spa_stereo_upmix_set_level(struct spa_stereo_upmix *state, int level);
 /* Live toggle for clear_512 8-channel TFL/TFR height synthesis (default 1). */

@@ -106,6 +106,20 @@ marker_toggle() {
 status_page() {
     TD=${CP_TMP:-/tmp}
     RD=${CP_ROOT:-/mnt/app/root}
+    version=unknown
+    if [ -s "$RD/hooks/carplay.version" ]; then
+        version=$(cat "$RD/hooks/carplay.version" 2>/dev/null) || version=unknown
+    fi
+    echo "mib2q-carplay version: $version"
+    echo "== CarPlay audio"
+    if [ -f "$RD/hooks/carplay_audio.env" ]; then
+        grep 'AUDIO_AMP_MODE=' "$RD/hooks/carplay_audio.env"
+    fi
+    if [ -s "$TD/carplay_audio.status" ]; then
+        cat "$TD/carplay_audio.status"
+    else
+        echo "no audio statistics this boot"
+    fi
     echo "== Cluster video (altscreen_render)"
     if [ -f "$TD/altscreen_render.status" ]; then
         grep -E '^(state|source|decoder|hw_off|frames|connections|keyframe_requests|damaged)=' \

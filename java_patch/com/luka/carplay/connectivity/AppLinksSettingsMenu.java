@@ -1,6 +1,6 @@
 /*
- * Native Audi EVO High submenu inside CarPlay Settings (SCREEN_ABOUT_CARPLAY)
- * for assigning CarPlay apps to physical favorite buttons 1-8.
+ * Native Audi EVO High submenus inside CarPlay Settings (SCREEN_ABOUT_CARPLAY)
+ * for settings categories and assigning CarPlay apps to physical favorite buttons 1-8.
  *
  * Flow:
  *   Assign App to Favorite (PAGE_MAIN)
@@ -22,8 +22,7 @@
  *     click action, infoline hold-1-8 hint, and PresetPopupData for hardware
  *     long-press 1-8 saving directly from the list
  *
- * Original main-page MenuItemControllers are preserved intact across submenu
- * navigation so screen.views and live ChoiceModel bindings stay valid on Back.
+ * Reuse the original category widgets to preserve screen.views and ChoiceModel bindings.
  *
  * Java 1.4 / Foundation 1.1 compatible.
  *
@@ -35,6 +34,7 @@ import com.luka.carplay.applinks.AppLinksManager;
 import com.luka.carplay.applinks.CarPlayPresetHandler;
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
+import com.luka.carplay.tone.DolbyAtmosIcon;
 
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.HMIService;
@@ -70,6 +70,7 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
 
     static final int PAGE_MAIN = 0;
     static final int PAGE_PICK_APP = 1;
+    static final int PAGE_CATEGORY = 2;
 
     /* 4,000 dynamic text IDs (>7x 256 apps * 2 strings + headers). */
     static final int DYNAMIC_TEXT_BASE = 2501700;
@@ -95,10 +96,6 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
     /* Icon sizing tuned to Audi EVO High 29pt row height (~52px). */
     private static final int PICKER_ICON_PX = 36;
 
-    interface MainPageCallback {
-        void onMainPageRestored();
-    }
-
     private static String[] dynamicTexts = new String[256];
     private static int dynamicCount = 0;
     private static AppLinksSettingsMenu activeInstance;
@@ -107,10 +104,11 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
     private final AbstractScreenWidget screen;
     private final MenuController menu;
     private final int terminal;
-    private final MainPageCallback mainCallback;
 
     private AbstractWidget[] mainItems = null;
-    private MenuItemController mainEntryItem = null;
+    private int mainEntryId = -1;
+    private int categoryTitle;
+    private AbstractWidget[] categoryItems;
     private int mainBreadcrumbTextId = -1;
 
     private int page = PAGE_MAIN;
@@ -123,17 +121,11 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
     private Timer refreshTimer = null;
     private TimerTask pendingRefreshTask = null;
 
-    AppLinksSettingsMenu(
-            IFrameworkAccess fw,
-            AbstractScreenWidget screen,
-            MenuController menu,
-            int terminal,
-            MainPageCallback mainCallback) {
+    AppLinksSettingsMenu(IFrameworkAccess fw, AbstractScreenWidget screen, MenuController menu, int terminal) {
         this.fw = fw;
         this.screen = screen;
         this.menu = menu;
         this.terminal = terminal;
-        this.mainCallback = mainCallback;
         AppLinksSettingsMenu prev = activeInstance;
         activeInstance = this;
         if (prev != null && prev != this) {
@@ -212,8 +204,9 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         return id;
     }
 
-    /** Creates the native TYPE_SUBMENU entry row placed inside Main Settings Controls section. */
-    MenuItemController createMainEntryItem(int labelId, int hintId, int internalId) {
+    /** The favorites picker builds its rows dynamically. Other pages reuse their registered views. */
+    MenuItemController createMainEntryItem(
+            final int labelId, int hintId, final int internalId, final AbstractWidget[] rows) {
         DynamicMenuItem item =
                 new DynamicMenuItem(
                         this,
@@ -222,7 +215,13 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
                         null,
                         new Runnable() {
                             public void run() {
-                                openPickAppPage(-1);
+                                captureMainStateIfNeeded();
+                                mainEntryId = internalId;
+                                categoryTitle = labelId;
+                                categoryItems = rows;
+                                page = rows == null ? PAGE_PICK_APP : PAGE_CATEGORY;
+                                setListenerActive(page == PAGE_PICK_APP);
+                                renderCurrentPage(false, -1);
                             }
                         },
                         false);
@@ -231,15 +230,40 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         r.setFonts(FontFactory.getFonts(0, terminal, fw));
         item.setBitmaps(SUBMENU_BITMAPS);
         item.setLabelId(labelId);
-        item.setInfolineTextIdEnabled(hintId);
+        if (hintId != -1) item.setInfolineTextIdEnabled(hintId);
         item.setHasInfolineDisclaimer(false);
         item.setGlassplateInsetsTop(7);
         item.setGlassplateInsetsBottom(6);
         item.setInternalID(internalId);
         item.setType(MenuItemController.TYPE_SUBMENU);
         item.setWidgetID(1);
-        mainEntryItem = item;
         return item;
+    }
+
+    /* As in luka-dev 5de7216, the checkbox children exist only after autoSetup.
+     * The badge describes the installed output path, independent of the track. */
+    MenuItemController createSettingItem(final boolean dolbyBadge) {
+        return new MenuItemController() {
+            private boolean badgeAttached;
+
+            protected void autoSetup() {
+                super.autoSetup();
+                if (dolbyBadge && !badgeAttached) badgeAttached = DolbyAtmosIcon.attachCheckboxRightBadge(this);
+            }
+
+            public void keyPressed(KeyEvent event) {
+                // Give an open combo box the first chance to consume Back.
+                super.keyPressed(event);
+                if (!event.isConsumed() && event.getKeyCode() == KeyEvent.KEY_BACK && handleBack()) {
+                    event.consume(true);
+                }
+            }
+
+            public void disconnecting() {
+                onItemDisconnecting();
+                super.disconnecting();
+            }
+        };
     }
 
     public void onAppLinksUpdated() {
@@ -311,16 +335,8 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         }
     }
 
-    private void openPickAppPage(int focusAppIndex) {
-        captureMainStateIfNeeded();
-        page = PAGE_PICK_APP;
-        setListenerActive(true);
-        int focusId = (focusAppIndex >= 0) ? (INTERNAL_ID_APP_BASE + focusAppIndex) : -1;
-        renderCurrentPage(false, focusId);
-    }
-
     boolean handleBack() {
-        if (page == PAGE_PICK_APP) {
+        if (page != PAGE_MAIN) {
             page = PAGE_MAIN;
             setListenerActive(false);
             renderCurrentPage(false, -1);
@@ -342,34 +358,34 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
             clearMenuItems();
             resetDynamicTexts();
 
-            AbstractWidget restoreWidget = null;
             int defaultFocusId = -1;
             if (page == PAGE_MAIN) {
                 setTitleAndBreadcrumb(CarPlaySettingsUi.TEXT_TITLE, mainBreadcrumbTextId);
-                restoreMainItems();
-                restoreWidget = mainEntryItem;
+                attachItems(mainItems);
+                defaultFocusId = mainEntryId;
+            } else if (page == PAGE_CATEGORY) {
+                setTitleAndBreadcrumb(categoryTitle, CarPlaySettingsUi.TEXT_TITLE);
+                attachItems(categoryItems);
+                CarPlaySettingsUi.refresh();
             } else if (page == PAGE_PICK_APP) {
                 setTitleAndBreadcrumb(CarPlaySettingsUi.TEXT_FAV_BUTTONS, CarPlaySettingsUi.TEXT_TITLE);
                 defaultFocusId = buildPickAppPage();
             }
 
             if (targetFocusId < 0) targetFocusId = defaultFocusId;
-            finalizeMenuRebuild(targetFocusId, restoreWidget);
+            finalizeMenuRebuild(targetFocusId);
         } finally {
             rebuilding = false;
         }
     }
 
-    /**
-     * Re-attach the exact original main-page items so screen.views and live ChoiceModel bindings remain intact after
-     * returning from subpages.
-     */
-    private void restoreMainItems() {
-        if (mainItems == null) return;
+    /** Rebind a setting if the HMI disconnected its model when the page was removed. */
+    private void attachItems(AbstractWidget[] items) {
+        if (items == null) return;
         HMIService hmi = (fw != null) ? fw.getHMIService() : null;
         boolean connected = isScreenConnected();
-        for (int i = 0; i < mainItems.length; i++) {
-            AbstractWidget w = mainItems[i];
+        for (int i = 0; i < items.length; i++) {
+            AbstractWidget w = items[i];
             if (w == null) continue;
             if (connected && hmi != null && w instanceof AbstractWidgetController) {
                 AbstractWidgetController ctrl = (AbstractWidgetController) w;
@@ -385,12 +401,6 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
                 }
             }
             menu.addWithPosition(w, i);
-        }
-        if (mainCallback != null) {
-            try {
-                mainCallback.onMainPageRestored();
-            } catch (Throwable ignored) {
-            }
         }
     }
 
@@ -523,7 +533,7 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         selectedPhoneKey = all[(cur + 1) % all.length].phoneKey;
     }
 
-    private MenuItemController createSectionHeader(int labelId, int internalId, boolean addTopGap) {
+    MenuItemController createSectionHeader(int labelId, int internalId, boolean addTopGap) {
         MenuItemController item = new MenuItemController();
         CompositeRendererHigh r = new CompositeRendererHigh(item);
         item.setRenderer(r);
@@ -665,7 +675,7 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         return null;
     }
 
-    private void finalizeMenuRebuild(int restoreInternalId, AbstractWidget restoreWidget) {
+    private void finalizeMenuRebuild(int restoreInternalId) {
         if (!isScreenConnected()) {
             /* Disconnected screen teardown: keep children/title restored without driving
              * animationManager/focus timers on a detached MenuController. */
@@ -678,9 +688,7 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         }
         try {
             MenuItemIndex target = null;
-            if (restoreWidget != null) {
-                target = menu.getMenuItemIndex(restoreWidget);
-            } else if (restoreInternalId > 0) {
+            if (restoreInternalId > 0) {
                 List children = menu.getChildren();
                 if (children != null) {
                     for (int i = 0; i < children.size(); i++) {

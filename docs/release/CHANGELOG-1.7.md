@@ -5,6 +5,7 @@ for setup and upgrade guidance. In-car testing is pending.
 
 ## Added
 
+- **CarPlay settings and GEM** group controls into submenus and show the installed version.
 - **Always Dark** requests night mode on both CarPlay screens. It defaults to off.
 - **Wireless call controls** use the iPhone’s live iAP2 call list on the Virtual Cockpit.
 
@@ -15,7 +16,11 @@ Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-car
 
 - **Spatial Audio**: Apple Music Spatial Audio tracks play as discrete 5.1. A B&O J525
   with upstream's custom amplifier firmware plays discrete 5.1.2 Dolby Atmos.
-- **UpMix**: stereo apps are spread to 5.1: **Off**, **Normal** or **Intense** (default).
+- **Natural** is the new default for stereo UpMix. Off, Normal and Intense retain
+  their saved numbers. Adaptive rear fill reduces uneven levels on centered sounds.
+- The Audio category adds center and bass trims, seat compensation and optional
+  volume matching and peak protection for buffered music. GEM reports the current
+  input and output channel counts and peak protection activity.
 - **Sound processing**: **Sound → Sound effects → Sound processing** keeps separate
   surround and height settings for General, CarPlay 2.0, CarPlay 5.1 and CarPlay 5.1.2.
   Switching between them does not mute the amplifier. **Subwoofer** is unlocked on
@@ -27,7 +32,7 @@ Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-car
   marker locations and the buffered stream's format index and output width. The audio
   environment log now saves only the audio settings.
 
-**Spatial Audio** and **UpMix** are the last two rows of **CarPlay settings**. On the
+The audio controls are under **CarPlay settings → Audio**. On the
 MMI's built-in amplifier they stay greyed out and the sound stays stereo. The installer
 detects the amplifier from the car's coding. On an external amplifier it patches the
 audio driver `deva-ctrl-qc.so` in place. Both uninstallers verify the live file and
@@ -54,7 +59,7 @@ Also from luka-dev, on every car whatever the amplifier:
 
 ### Console button shortcuts
 
-Open **Connection Manager → Options → CarPlay settings**. Leave **Console Keys Open CarPlay**
+Open **CarPlay settings → Console keys**. Leave **Console Keys Open CarPlay**
 on and scroll down to the individual key settings. Each button now has its own assignment.
 The defaults preserve the shortcuts from 1.6.
 
@@ -76,18 +81,18 @@ immediate activation on press. BACK keeps its usual function.
 
 ### CarPlay apps on favorite buttons
 
-In **Assign App to Favorite**, highlight an app and hold a favorite button from **1 to 8**.
+In **Assign app to favorite button**, highlight an app and hold a favorite button from **1 to 8**.
 Press the assigned button while CarPlay is connected to open the app. The MMI caches app
 names and icons by iPhone. Use **Refresh app list** with the iPhone connected if the list
 is empty. Some iPhones require Enhanced Integration to share the app list.
 
 ### Guidance preview
 
-**Guidance Maneuver Preview** adds **Hidden**. It hides distant turns on the Virtual Cockpit
-and HUD while route guidance continues. **Follow road when far** remains the default.
-**Preview Timing** controls when the next turn appears in either mode.
+**Maneuver preview** adds **Hidden**. It hides distant turns on the Virtual Cockpit
+and HUD while route guidance continues. **Straight arrow** remains the default.
+**Preview timing** controls when the next turn appears in either mode.
 
-| Preview Timing | City | Highway |
+| Preview timing | City | Highway |
 | --- | ---: | ---: |
 | Early (default) | 1,500 m | 3,000 m |
 | Medium | 750 m | 2,000 m |
@@ -110,8 +115,8 @@ and HUD while route guidance continues. **Follow road when far** remains the def
   runtime. An unsupported layout can still leave the unit with wired CarPlay only.
 - **Diagnostics.** Wireless drop reports now include recent hotspot packet and error
   counters. The wireless log warns when the MMI hides the hotspot name.
-- **Languages.** CarPlay settings now have 25 language bundles, up from 14. Missing
-  translations for fork-specific settings fall back to English.
+- **Languages.** All 25 CarPlay settings bundles now include the map, video, wireless
+  and console controls. The menu uses English for unsupported languages.
 - **Bus.** The jar now keeps the last value of each state command and sends it again to
   every hook that connects (`sendStickyBinary`), so a `dio_manager` restart keeps the
   audio settings.

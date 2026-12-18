@@ -83,7 +83,7 @@
 #define EVT_NAV_AUDIO        0x004A /* binary [u8 open] ann3 navigation output */
 #define EVT_AUDIO_FORMAT     0x0049 /* sticky binary [u8 fmt] 0=none 1=2.0 2=5.1 3=5.1.2 */
 #define CMD_SPATIAL          0x011A /* binary [u8 enable] */
-#define CMD_UPMIX            0x011B /* binary [u8 level] 0=off 1=normal 2=intense */
+#define CMD_UPMIX            0x011B /* binary [level 0..3, center, bass, seat, match, peak, bose], legacy [level] */
 #define CMD_AUDIO_CFG        0x011E /* binary [u8 height_20 0/1][u8 height_51 0/1] */
 #define CMD_APPLINKS_REFRESH 0x011F
 #define EVT_COVERART         0x0010  /* text: crc:n:<u32> path:s:<path>   */

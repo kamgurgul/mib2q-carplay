@@ -116,7 +116,7 @@ public final class CarplayBus {
      * 0x0119, which this fork already gave CMD_ALT_HIDDEN, so UpMix moved to 0x011B here. */
     public static final int EVT_AUDIO_FORMAT = 0x0049; /* hook -> Java [u8 fmt] 0=none 1=2.0 2=5.1 3=5.1.2 */
     public static final int CMD_SPATIAL = 0x011A; /* [u8 enable] */
-    public static final int CMD_UPMIX = 0x011B; /* [u8 level] 0=off 1=normal 2=intense */
+    public static final int CMD_UPMIX = 0x011B; /* [level 0..3, center, bass, seat, match, peak, bose], legacy [level] */
     public static final int CMD_AUDIO_CFG = 0x011E; /* [u8 height_20][u8 height_51] */
     public static final int CMD_APPLINKS_REFRESH = 0x011F;
     /* Last payload of every sendStickyBinary() type, re-sent to each newly connected hook. */

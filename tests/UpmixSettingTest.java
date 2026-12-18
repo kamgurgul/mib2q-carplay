@@ -12,7 +12,7 @@ import java.util.Iterator;
 import java.util.Properties;
 
 /**
- * Spatial Audio / UpMix settings in this fork: the installer's env file, which rows are usable, the 3-choice UpMix
+ * Spatial Audio / UpMix settings in this fork: the installer's env file, which rows are usable, the 4-choice UpMix
  * mapping, SoundControlUi amplifier capabilities (luka-dev UpmixSettingTest), and the packaged translations of both
  * bundles. Run with the jar and the stock jar.
  */
@@ -88,14 +88,14 @@ public final class UpmixSettingTest {
         AudioSettings.setAmpModeForTest("external", -1);
         check(!CarPlaySettingsUi.available(), "amplifier not reported yet");
 
-        /* 3 choices, 1:1 with the hook levels: Off 0, Normal 1, Intense 2 (the default). */
-        for (int i = 0; i < 3; i++) {
+        /* Natural appends to the original three levels. */
+        for (int i = 0; i < 4; i++) {
             check(CarPlaySettingsUi.choiceToLevel(i) == i && CarPlaySettingsUi.levelToChoice(i) == i, "choice " + i);
         }
         check(CarPlaySettingsUi.LEVEL_OFF == 0 && CarPlaySettingsUi.LEVEL_INTENSE == 2, "hook levels");
         check(
-                CarPlaySettingsUi.currentLevel() == CarPlaySettingsUi.LEVEL_INTENSE,
-                "UpMix default Intense, as the hook");
+                CarPlaySettingsUi.currentLevel() == CarPlaySettingsUi.LEVEL_NATURAL,
+                "UpMix default Natural, as the hook");
         check(CarPlaySettingsUi.isSpatialEnabled(), "Spatial Audio default on, as the hook");
 
         // Not internal: unknown (-1), audio management (0), external amplifiers.
@@ -170,7 +170,7 @@ public final class UpmixSettingTest {
         /* Translations: the audio rows in every CarPlay settings bundle, and the Sound menu bundle
          * complete in every language (this fork never patches lang_data.zip). */
         Properties toneEn = load("tone", "en");
-        check(toneEn.size() == 34, "tone texts: " + toneEn.size());
+        check(toneEn.size() == 35, "tone texts: " + toneEn.size());
         for (int i = 0; i < LANGS.length; i++) {
             Properties cm = load("connectivity", LANGS[i]);
             for (int k = 0; k < AUDIO_KEYS.length; k++) {

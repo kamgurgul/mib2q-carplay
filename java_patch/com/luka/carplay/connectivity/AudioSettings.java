@@ -57,7 +57,9 @@ public final class AudioSettings {
 
     private static volatile int currentSpatial = CarPlaySettings.defaultValue(CarPlaySettings.SPATIAL);
     private static volatile int currentLevel = CarPlaySettings.defaultValue(CarPlaySettings.UPMIX);
-    private static volatile MenuItemController spatialRow, upmixRow;
+    private static final MenuItemController[] rows = new MenuItemController[CarPlaySettings.COUNT];
+    private static final int[] tuning = {1, 1, 0, 0, 0};
+    private static boolean initialized;
 
     /** Tests: choices stay in memory (no mount, no file, no revert from the settings worker). */
     private static volatile boolean persist = true;
@@ -87,9 +89,13 @@ public final class AudioSettings {
                 if (!amplifierWatched) amplifierWatched = watchAmplifier(framework);
             }
             currentSpatial = settings.get(CarPlaySettings.SPATIAL);
-            currentLevel = settings.get(CarPlaySettings.UPMIX);
+            synchronized (AudioSettings.class) {
+                currentLevel = settings.get(CarPlaySettings.UPMIX);
+                for (int i = 0; i < tuning.length; i++) tuning[i] = settings.get(CarPlaySettings.CENTER + i);
+                initialized = true;
+            }
             sendSpatial(currentSpatial);
-            sendUpmix(currentLevel);
+            sendUpmix();
             try {
                 SoundProcessingProfiles.sendAudioHeightCfgToHook();
             } catch (Throwable ignored) {
@@ -116,7 +122,10 @@ public final class AudioSettings {
                             AmplifierListener.class.getName(),
                             new AmplifierListener() {
                                 public void updateAmplifier(int type) {
-                                    amplifier = type;
+                                    synchronized (AudioSettings.class) {
+                                        amplifier = type;
+                                        if (initialized) sendUpmix();
+                                    }
                                     try {
                                         SoundControlUi.updateAmplifier(type);
                                     } catch (Throwable t) {
@@ -267,7 +276,8 @@ public final class AudioSettings {
      * A Spatial/UpMix row or the tone menu picked a value: the hook hears it now, the file is written by the settings
      * worker. HMI thread.
      */
-    static void onSelected(int key, int value) {
+    static synchronized void onSelected(int key, int value) {
+        if (!CarPlaySettings.valid(key, value)) return;
         if (key == CarPlaySettings.SPATIAL) {
             if (currentSpatial == value) return;
             currentSpatial = value;
@@ -280,12 +290,18 @@ public final class AudioSettings {
         } else if (key == CarPlaySettings.UPMIX) {
             if (currentLevel == value) return;
             currentLevel = value;
-            sendUpmix(value);
+            sendUpmix();
+            requestRowsEnabledState();
             try {
                 SoundProcessingProfiles.onUpmixChangedExternally(value);
             } catch (Throwable ignored) {
             }
             Log.i(TAG, "upmix " + value);
+        } else if (isAudioKey(key)) {
+            int i = key - CarPlaySettings.CENTER;
+            if (tuning[i] == value) return;
+            tuning[i] = value;
+            sendUpmix();
         }
     }
 
@@ -299,9 +315,18 @@ public final class AudioSettings {
         if (!sent) Log.i(TAG, "spatial " + enable + " queued for the next hook connect");
     }
 
-    private static void sendUpmix(int level) {
-        boolean sent = CarplayBus.getInstance().sendStickyBinary(CarplayBus.CMD_UPMIX, new byte[] {(byte) level});
-        if (!sent) Log.i(TAG, "upmix " + level + " queued for the next hook connect");
+    /* One sticky snapshot so reconnects cannot lose a trim or a change of amplifier. */
+    static synchronized byte[] upmixPayload() {
+        byte[] data = new byte[7];
+        data[0] = (byte) currentLevel;
+        for (int i = 0; i < tuning.length; i++) data[i + 1] = (byte) tuning[i];
+        data[6] = (byte) (SoundControlUi.boseAudioPilotAmp(amplifier) ? 1 : 0);
+        return data;
+    }
+
+    private static void sendUpmix() {
+        boolean sent = CarplayBus.getInstance().sendStickyBinary(CarplayBus.CMD_UPMIX, upmixPayload());
+        if (!sent) Log.i(TAG, "upmix " + currentLevel + " queued for the next hook connect");
     }
 
     /* ---- the Sound app's own "Sound processing" switch (HMI storage, as upstream) ---- */
@@ -327,19 +352,19 @@ public final class AudioSettings {
         }
     }
 
-    /* ---- the two rows in CarPlay settings ---- */
+    /* ---- the Audio category ---- */
 
     static boolean isAudioKey(int key) {
-        return key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX;
+        return key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX
+                || (key >= CarPlaySettings.CENTER && key <= CarPlaySettings.PEAK);
     }
 
     /** HMI thread, while the CarPlay settings screen is built. */
     static void registerRow(int key, MenuItemController item) {
-        if (key == CarPlaySettings.SPATIAL) spatialRow = item;
-        else if (key == CarPlaySettings.UPMIX) upmixRow = item;
-        else return;
+        if (!isAudioKey(key)) return;
+        rows[key] = item;
         try {
-            item.setEnabled(available());
+            item.setEnabled(available() && active(key));
         } catch (Throwable t) {
             Log.w(TAG, "row state: " + t);
         }
@@ -348,7 +373,7 @@ public final class AudioSettings {
     /** Amplifier callbacks come from outside the HMI thread: apply the latest state there. */
     static void requestRowsEnabledState() {
         try {
-            if (spatialRow == null && upmixRow == null) return;
+            if (rows[CarPlaySettings.SPATIAL] == null) return;
             IFrameworkAccess f = fw;
             if (f == null || f.getHMIService() == null) return;
             EventDispatcher dispatcher = f.getHMIService().getEventDispatcher();
@@ -366,13 +391,16 @@ public final class AudioSettings {
         }
     }
 
+    static boolean active(int key) {
+        return key < CarPlaySettings.CENTER || key > CarPlaySettings.SEAT || currentLevel != CarPlaySettings.UPMIX_OFF;
+    }
+
     /** HMI thread. A disabled row keeps its value, focus and bindings. */
     static void syncRowsEnabledState() {
         try {
             boolean enabled = available();
-            MenuItemController s = spatialRow, u = upmixRow;
-            if (s != null) s.setEnabled(enabled);
-            if (u != null) u.setEnabled(enabled);
+            for (int k = 0; k < rows.length; k++)
+                if (rows[k] != null) rows[k].setEnabled(enabled && active(k));
         } catch (Throwable t) {
             Log.w(TAG, "audio rows update failed: " + t);
         }

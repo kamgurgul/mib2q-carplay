@@ -31,11 +31,26 @@ public final class CarPlaySettingsTest {
             s.set(key, CarPlaySettings.defaultValue(key));
         }
         check(root.list().length == 1 && new File(root, "root").list().length == 0, "defaults remove overrides");
+        check(java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[]{3,1,1,0,0,0,0}), "neutral controls");
+        AudioSettings.setAmpModeForTest("external", 17);
+        check(AudioSettings.upmixPayload()[6] == 1, "Bose identification");
+        AudioSettings.setAmpModeForTest("external_512", 21);
+        AudioSettings.onSelected(CarPlaySettings.CENTER, 2);
+        AudioSettings.onSelected(CarPlaySettings.BASS, 0);
+        AudioSettings.onSelected(CarPlaySettings.SEAT, 1);
+        AudioSettings.onSelected(CarPlaySettings.MATCH, 1);
+        AudioSettings.onSelected(CarPlaySettings.PEAK, 1);
+        check(java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[]{3,2,0,1,1,1,0}), "J525 controls");
+        File version = new File(root, "root/hooks/carplay.version");
+        check(version.getParentFile().mkdirs(), "version directory");
+        check(s.installedVersion().equals(com.luka.carplay.core.CarPlayApp.BUILD_ID), "build fallback");
+        write(version, "2.3.4\n");
+        check(s.installedVersion().equals("2.3.4"), "installed release");
         File layout = new File(root, "root/mibr-carplay111-nav.maneuverLayout");
         write(layout, "rightAligned\n");
         check(s.get(CarPlaySettings.LAYOUT) == 3, "GEM/manual right");
         write(layout, "topAligned\n");
-        check(s.get(CarPlaySettings.LAYOUT) == 2, "center maps to top");
+        check(s.get(CarPlaySettings.LAYOUT) == 2, "top layout");
         write(layout, "none\n");
         check(s.get(CarPlaySettings.LAYOUT) == 0, "app default");
         write(new File(root, "root/mibr-carplay111-nav.showSpeedLimit"), "user\n");
@@ -97,9 +112,12 @@ public final class CarPlaySettingsTest {
             check(missing.get(CarPlaySettings.ETA) == 0, "failed write changed state");
         }
 
-        String[] langs = {"en", "de", "ru", "uk", "es", "fr", "it", "nl", "pl", "pt", "cs", "tr", "zh", "zh_HK"};
+        String[] langs = {
+            "ar", "cs", "da", "de", "el", "en", "es", "fi", "fr", "hu", "it", "ja", "ms", "nb", "nl", "pl", "pt", "ro",
+            "ru", "sl", "sv", "tr", "uk", "zh", "zh_HK"
+        };
         Properties english = load("en");
-        check(english.size() == 97, "all UI text keys present");
+        check(english.size() == 122, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1
@@ -125,21 +143,25 @@ public final class CarPlaySettingsTest {
         for (int i = 0; i < langs.length; i++) {
             Properties p = load(langs[i]);
             check(p.keySet().equals(english.keySet()), "complete " + langs[i]);
+            check(
+                    "30".equals(p.getProperty("fps30")) && "60".equals(p.getProperty("fps60")),
+                    "frame rates " + langs[i]);
+            check(p.getProperty("key_menu.hint").contains("MENU"), "MENU shortcut " + langs[i]);
+            check(p.getProperty("aa_map").contains("Android Auto"), "Android Auto map " + langs[i]);
             for (Iterator it = english.keySet().iterator(); it.hasNext(); ) {
                 String key = (String) it.next();
-                check(p.getProperty(key).length() > 0, "empty " + langs[i] + ":" + key);
+                check(p.getProperty(key).trim().length() > 0, "empty " + langs[i] + ":" + key);
                 check(SettingsTexts.get(langs[i], key).equals(p.getProperty(key)), "lookup " + langs[i] + ":" + key);
             }
         }
-        String[] additional = {"ar", "da", "el", "fi", "hu", "ja", "ms", "nb", "ro", "sl", "sv"};
-        for (int i = 0; i < additional.length; i++) {
-            Properties p = load(additional[i]);
-            check(p.size() >= 50, "missing upstream labels " + additional[i]);
-            check(SettingsTexts.get(additional[i], "timing").equals(p.getProperty("timing")), "timing locale");
-            check(SettingsTexts.get(additional[i], "aa_map").equals(english.getProperty("aa_map")), "fallback");
-        }
+        check(SettingsTexts.get("da_DK", "always_dark").equals("Altid mørk"), "Danish accents");
+        check(SettingsTexts.get("no_NO", "aa_map").equals(load("nb").getProperty("aa_map")), "Norwegian locale");
         check(SettingsTexts.get("pl_PL", "title").equals(load("pl").getProperty("title")), "MMI Polish locale");
-        check(SettingsTexts.get("zh_TW", "title").equals(load("zh_HK").getProperty("title")), "traditional Chinese");
+        for (String locale : new String[] {"zh_TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh_Hant"})
+            check(
+                    SettingsTexts.get(locale, "title").equals(load("zh_HK").getProperty("title")),
+                    "traditional Chinese " + locale);
+        check(SettingsTexts.get("zh-Hans", "title").equals(load("zh").getProperty("title")), "simplified Chinese");
         check(SettingsTexts.get("xx", "title").equals(english.getProperty("title")), "unsupported locale fallback");
         System.out.println(
                 "CarPlaySettingsTest: GEM parity, persistence, failure handling and 25 translation bundles PASS");
@@ -149,9 +171,22 @@ public final class CarPlaySettingsTest {
         InputStream in =
                 SettingsTexts.class.getResourceAsStream("/com/luka/carplay/connectivity/" + lang + ".properties");
         check(in != null, "packaged " + lang);
-        Properties p = new Properties();
-        p.load(in);
-        in.close();
+        Properties p =
+                new Properties() {
+                    public synchronized Object put(Object key, Object value) {
+                        check(!containsKey(key), "duplicate " + lang + ":" + key);
+                        return super.put(key, value);
+                    }
+                };
+        try (java.io.BufferedInputStream data = new java.io.BufferedInputStream(in)) {
+            // Properties.load silently drops the backslash in a Python-style hex escape.
+            data.mark(Integer.MAX_VALUE);
+            int previous = -1;
+            for (int c; (c = data.read()) != -1; previous = c)
+                if (previous == '\\' && c == 'x') throw new AssertionError("invalid hex escape in " + lang);
+            data.reset();
+            p.load(data);
+        }
         return p;
     }
 }

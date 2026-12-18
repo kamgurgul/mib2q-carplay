@@ -7,7 +7,6 @@ package com.luka.carplay.connectivity;
 
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
-import com.luka.carplay.tone.DolbyAtmosIcon;
 
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.IDrawerContextConnectivity;
@@ -84,7 +83,8 @@ public final class CarPlaySettingsUi {
         "key_radio",
         "spatial",
         "upmix",
-        "always_dark"
+        "always_dark",
+        "center", "bass", "seat", "match", "peak"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -122,10 +122,10 @@ public final class CarPlaySettingsUi {
         "fps.hint",
         "default",
         "left",
-        "center",
+        "top",
         "right",
         "hidden",
-        "shown",
+        "map_settings",
         "next",
         "follow",
         "off",
@@ -187,7 +187,23 @@ public final class CarPlaySettingsUi {
         "upmix_intense",
         "audio_unavailable",
         "always_dark",
-        "always_dark.hint"
+        "always_dark.hint",
+        "version",
+        "category.display",
+        "category.guidance",
+        "category.wireless",
+        "category.keys",
+        "category.audio",
+        "category.android",
+        "category.video",
+        "upmix_natural",
+        "center", "center.hint",
+        "bass", "bass.hint",
+        "seat", "seat.hint",
+        "match", "match.hint",
+        "peak", "peak.hint",
+        "trim_less", "trim_flat", "trim_more",
+        "seat_all", "seat_left", "seat_right"
     };
     private static final int[][] CHOICES = {
         null,
@@ -217,7 +233,12 @@ public final class CarPlaySettingsUi {
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
         null,
-        {39, 92, 93},
+        {39, 92, 93, textOffset("upmix_natural")},
+        null,
+        {textOffset("trim_less"), textOffset("trim_flat"), textOffset("trim_more")},
+        {textOffset("trim_less"), textOffset("trim_flat"), textOffset("trim_more")},
+        {textOffset("seat_all"), textOffset("seat_left"), textOffset("seat_right")},
+        null,
         null
     };
     private static final Object pendingLock = new Object();
@@ -230,13 +251,59 @@ public final class CarPlaySettingsUi {
 
     private CarPlaySettingsUi() {}
 
-    static int menuKey(int row) {
-        if (row == 1) return CarPlaySettings.ALWAYS_DARK;
-        if (row > 1 && row <= CarPlaySettings.ALWAYS_DARK) row--;
-        if (row == CarPlaySettings.PREVIEW + 1) return CarPlaySettings.PREVIEW_TIMING;
-        if (row > CarPlaySettings.PREVIEW + 1 && row <= CarPlaySettings.PREVIEW_TIMING) return row - 1;
-        return row;
+    static final class Category {
+        final int title;
+        final int[] keys;
+
+        Category(String name, int[] keys) {
+            this.title = TEXT_TITLE + textOffset("category." + name);
+            this.keys = keys;
+        }
+
+        boolean visible(boolean wireless, boolean audio) {
+            // Optional features each occupy a whole page.
+            if (WirelessSettings.isWirelessKey(keys[0])) return wireless;
+            if (AudioSettings.isAudioKey(keys[0])) return audio;
+            return true;
+        }
     }
+
+    // Display order is independent of the model IDs and the on-disk settings.
+    static final Category[] CATEGORIES = {
+        new Category(
+                "display",
+                new int[] {
+                    CarPlaySettings.MAP, CarPlaySettings.ALWAYS_DARK, CarPlaySettings.LAYOUT,
+                    CarPlaySettings.TURN, CarPlaySettings.ETA, CarPlaySettings.SPEED,
+                    CarPlaySettings.COMPASS, CarPlaySettings.WIDE
+                }),
+        new Category(
+                "guidance",
+                new int[] {
+                    CarPlaySettings.GUIDANCE,
+                    CarPlaySettings.CARDS,
+                    CarPlaySettings.PREVIEW,
+                    CarPlaySettings.PREVIEW_TIMING
+                }),
+        new Category(
+                "wireless",
+                new int[] {CarPlaySettings.WIRELESS, CarPlaySettings.WIRELESS_AA, CarPlaySettings.WIFI_INTERNET}),
+        new Category(
+                "keys",
+                new int[] {
+                    CarPlaySettings.CONSOLE_KEYS,
+                    CarPlaySettings.HOLD_STOCK,
+                    CarPlaySettings.MENU,
+                    CarPlaySettings.NAV,
+                    CarPlaySettings.MEDIA,
+                    CarPlaySettings.TEL,
+                    CarPlaySettings.RADIO
+                }),
+        new Category("audio", new int[] {CarPlaySettings.SPATIAL, CarPlaySettings.UPMIX,
+            CarPlaySettings.CENTER, CarPlaySettings.BASS, CarPlaySettings.SEAT, CarPlaySettings.MATCH, CarPlaySettings.PEAK}),
+        new Category("android", new int[] {CarPlaySettings.AA_MAP, CarPlaySettings.AA_DAYNIGHT}),
+        new Category("video", new int[] {CarPlaySettings.PAUSE_HIDDEN, CarPlaySettings.HW_DECODER, CarPlaySettings.FPS})
+    };
 
     /** TEXT_KEYS index of a setting's label; its hint follows it. */
     static int labelOffset(int key) {
@@ -284,15 +351,18 @@ public final class CarPlaySettingsUi {
     public static final int LEVEL_OFF = CarPlaySettings.UPMIX_OFF;
     public static final int LEVEL_NORMAL = CarPlaySettings.UPMIX_NORMAL;
     public static final int LEVEL_INTENSE = CarPlaySettings.UPMIX_INTENSE;
-    public static final int CHOICE_OFF = 0, CHOICE_NORMAL = 1, CHOICE_INTENSE = 2;
+    public static final int LEVEL_NATURAL = CarPlaySettings.UPMIX_NATURAL;
+    public static final int CHOICE_OFF = 0, CHOICE_NORMAL = 1, CHOICE_INTENSE = 2, CHOICE_NATURAL = 3;
 
-    /** UpMix level (0..2) to its choice in the Off | Normal | Intense combo box. */
+    /** Keep the original three indices stable for the Sound menu and stored files. */
     public static int levelToChoice(int level) {
+        if (level == LEVEL_NATURAL) return CHOICE_NATURAL;
         if (level <= LEVEL_OFF) return CHOICE_OFF;
         return level >= LEVEL_INTENSE ? CHOICE_INTENSE : CHOICE_NORMAL;
     }
 
     public static int choiceToLevel(int choice) {
+        if (choice == CHOICE_NATURAL) return LEVEL_NATURAL;
         if (choice <= CHOICE_OFF) return LEVEL_OFF;
         return choice >= CHOICE_INTENSE ? LEVEL_INTENSE : LEVEL_NORMAL;
     }
@@ -729,18 +799,9 @@ public final class CarPlaySettingsUi {
         return true;
     }
 
-    /* As in luka-dev 5de7216, the checkbox children exist only after autoSetup.
-     * The badge describes the installed output path, independent of the track. */
-    private static final class AtmosCheckbox extends MenuItemController {
-        private boolean attached;
-
-        protected void autoSetup() {
-            super.autoSetup();
-            if (!attached) attached = DolbyAtmosIcon.attachCheckboxRightBadge(this);
-        }
-    }
-
     static final class Factory extends ConnectivityScreenFactory {
+        private final String version = settings.installedVersion();
+
         Factory(IFrameworkAccess fw) {
             super(fw);
         }
@@ -791,7 +852,9 @@ public final class CarPlaySettingsUi {
                 } catch (Throwable t) {
                     /* English before language service starts */
                 }
-                return SettingsTexts.get(language, TEXT_KEYS[id - TEXT_TITLE]);
+                String key = TEXT_KEYS[id - TEXT_TITLE];
+                String label = SettingsTexts.get(language, key);
+                return "version".equals(key) ? label + " " + version : label;
             }
             return super.getText(id);
         }
@@ -901,42 +964,41 @@ public final class CarPlaySettingsUi {
             }
         }
 
-        private MenuItemController createCheckboxItem(
-                int terminal, int modelId, int labelId, int hintId, int internalId, boolean atmos) {
-            MenuItemController item = atmos ? (MenuItemController) new AtmosCheckbox() : new MenuItemController();
+        private MenuItemController createSetting(AppLinksSettingsMenu nav, int terminal, int key) {
+            int label = TEXT_TITLE + labelOffset(key);
+            boolean audio = AudioSettings.isAudioKey(key);
+            int hint = label + ((key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX) && AudioSettings.isAmp512() ? 2 : 1);
+            /* Only the 5.1.2 Spatial Audio checkbox carries the Dolby badge. */
+            MenuItemController item =
+                    nav.createSettingItem(key == CarPlaySettings.SPATIAL && AudioSettings.isAmp512());
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
-            r.setFonts(FontFactory.getFonts(0, terminal, this.getFramework()));
-            item.setModelID(modelId);
-            item.setMapping(new int[][] {{0}, {1}});
-            item.setLabelId(labelId);
-            item.setInfolineTextIdEnabled(hintId);
+            item.setModelID(MODEL_FIRST + key);
+            item.setLabelId(label);
+            item.setInfolineTextIdEnabled(hint);
             item.setHasInfolineDisclaimer(false);
             item.setGlassplateInsetsBottom(6);
             item.setGlassplateInsetsTop(7);
-            item.setInternalID(internalId);
-            item.setType(MenuItemController.TYPE_CHECKBOX);
+            item.setInternalID(key >= CarPlaySettings.CENTER ? 2509980 + key - CarPlaySettings.CENTER : 2509910 + key);
             item.setWidgetID(1);
-            return item;
-        }
-
-        private MenuItemController createComboItem(
-                int terminal, int modelId, int labelId, int[] choiceTextIds, int hintId, int internalId) {
-            MenuItemController item = new MenuItemController();
-            CompositeRendererHigh r = new CompositeRendererHigh(item);
-            item.setRenderer(r);
-            item.setBitmaps(COMBO_BITMAPS);
-            r.setFonts(FontFactory.getFonts(3, terminal, this.getFramework()));
-            item.setModelID(modelId);
-            item.setLabelId(labelId);
-            item.setTextIds(choiceTextIds);
-            item.setInfolineTextIdEnabled(hintId);
-            item.setHasInfolineDisclaimer(false);
-            item.setGlassplateInsetsBottom(6);
-            item.setGlassplateInsetsTop(7);
-            item.setInternalID(internalId);
-            item.setType(MenuItemController.TYPE_COMBO_BOX);
-            item.setWidgetID(1);
+            if (CHOICES[key] == null) {
+                r.setFonts(FontFactory.getFonts(0, terminal, getFramework()));
+                item.setMapping(new int[][] {{0}, {1}});
+                item.setType(MenuItemController.TYPE_CHECKBOX);
+            } else {
+                r.setFonts(FontFactory.getFonts(3, terminal, getFramework()));
+                item.setBitmaps(COMBO_BITMAPS);
+                int[] texts = new int[CHOICES[key].length];
+                for (int i = 0; i < texts.length; i++) texts[i] = TEXT_TITLE + CHOICES[key][i];
+                item.setTextIds(texts);
+                item.setType(MenuItemController.TYPE_COMBO_BOX);
+            }
+            if (audio) {
+                item.setInfolineTextIdsDisabled(new int[] {
+                    audio && key >= CarPlaySettings.CENTER && key <= CarPlaySettings.SEAT && AudioSettings.available()
+                        ? hint : TEXT_TITLE + textOffset("audio_unavailable")});
+                AudioSettings.registerRow(key, item);
+            }
             return item;
         }
 
@@ -975,52 +1037,23 @@ public final class CarPlaySettingsUi {
             }
 
             boolean wireless = WirelessSettings.installed();
+            AppLinksSettingsMenu nav = new AppLinksSettingsMenu(getFramework(), screen, menu, terminal);
             int position = 0;
-            // Keep model IDs stable when inserting rows beside related settings.
-            for (int row = 0; row < CarPlaySettings.COUNT; row++) {
-                int key = menuKey(row);
-                /* The wireless rows only on a unit the installer gave wireless CarPlay. */
-                if (WirelessSettings.isWirelessKey(key) && !wireless) continue;
-                if (!AudioSettings.INCLUDED && AudioSettings.isAudioKey(key)) continue;
-                int label = TEXT_TITLE + labelOffset(key);
-                int model = MODEL_FIRST + key;
-                /* Audio hints: the 5.1.2 wording on an upgraded amplifier (label + 2). */
-                boolean amp512 = AudioSettings.isAudioKey(key) && AudioSettings.isAmp512();
-                int hint = label + (amp512 ? 2 : 1);
-                MenuItemController item;
-                if (CHOICES[key] == null) {
-                    item =
-                            createCheckboxItem(
-                                    terminal,
-                                    model,
-                                    label,
-                                    hint,
-                                    2509910 + key,
-                                    amp512 && key == CarPlaySettings.SPATIAL);
-                } else {
-                    int[] texts = new int[CHOICES[key].length];
-                    for (int i = 0; i < texts.length; i++) texts[i] = TEXT_TITLE + CHOICES[key][i];
-                    item = createComboItem(terminal, model, label, texts, hint, 2509910 + key);
+            menu.addWithPosition(
+                    nav.createSectionHeader(TEXT_TITLE + textOffset("version"), 2509939, false), position++);
+            for (int i = 0; i < CATEGORIES.length; i++) {
+                Category category = CATEGORIES[i];
+                if (!category.visible(wireless, AudioSettings.INCLUDED)) continue;
+                MenuItemController[] rows = new MenuItemController[category.keys.length];
+                for (int j = 0; j < rows.length; j++) {
+                    int key = category.keys[j];
+                    rows[j] = createSetting(nav, terminal, key);
+                    registerScreenView(screen, MODEL_FIRST + key, rows[j]);
                 }
-                if (AudioSettings.isAudioKey(key)) {
-                    item.setInfolineTextIdsDisabled(new int[] {TEXT_TITLE + textOffset("audio_unavailable")});
-                    AudioSettings.registerRow(key, item);
-                }
-                registerScreenView(screen, model, item);
-                menu.addWithPosition(item, position++);
+                menu.addWithPosition(nav.createMainEntryItem(category.title, -1, 2509940 + i, rows), position++);
             }
-            AppLinksSettingsMenu nav =
-                    new AppLinksSettingsMenu(
-                            getFramework(),
-                            screen,
-                            menu,
-                            terminal,
-                            new AppLinksSettingsMenu.MainPageCallback() {
-                                public void onMainPageRestored() {
-                                    refresh();
-                                }
-                            });
-            menu.addWithPosition(nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950), position);
+            menu.addWithPosition(
+                    nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950, null), position);
         }
 
         private static void registerScreenView(AbstractScreenWidget screen, int modelId, HMIView item) {

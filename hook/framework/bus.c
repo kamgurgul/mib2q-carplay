@@ -25,6 +25,9 @@
  */
 
 #include "bus.h"
+#if HOOK_AUDIO
+#include "../audio/audio_hook.h"
+#endif
 #include "signal_guard.h"
 #include "logging.h"
 
@@ -862,6 +865,9 @@ static void* timer_main(void* arg) {
          * thread; expected to be cheap (no blocking I/O). */
         bus_tick_cb_t cb = g_tick_cb;
         if (cb) cb();
+#if HOOK_AUDIO
+        spa_audio_status_tick();
+#endif
     }
     g_timer_up = false;
     LOG_INFO(LOG_MODULE, "timer thread exiting");

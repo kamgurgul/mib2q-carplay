@@ -207,6 +207,7 @@ done
 # ---- Spatial Audio / UpMix (luka-dev hook/audio) ----
 # What the installer recorded, what dio_manager got, and which audio driver is live.
 mkdir "$OUT/audio"
+[ -f /tmp/carplay_audio.status ] && cp /tmp/carplay_audio.status "$OUT/audio/" 2>/dev/null
 [ -f /mnt/app/root/hooks/carplay_audio.env ] && cp /mnt/app/root/hooks/carplay_audio.env "$OUT/audio/" 2>/dev/null
 # RCC inventory uses the same pipe-separated records saved by M.I.B. backup.
 # Both stock and upgraded J525s can report 0420. Keep marker evidence separate.

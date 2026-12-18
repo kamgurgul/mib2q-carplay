@@ -960,6 +960,10 @@ static void test_scene_vehicle_refinements(void)
         const float lo = fminf(normal[i], state_a._tune_target[i]);
         const float hi = fmaxf(normal[i], state_a._tune_target[i]);
 
+        if (i == 14) { /* Natural alone disables the clean matrix floor. */
+            assert(lo == 0.0f && hi == 0.0f && state_a._tune[i] == 0.0f);
+            continue;
+        }
         assert(lo < hi);
         assert(state_a._tune[i] > lo && state_a._tune[i] < hi);
     }
@@ -974,6 +978,12 @@ static void test_scene_vehicle_refinements(void)
     process_blocks(&state_a, g_input, g_output_a);
     process_blocks(&state_a, g_input, g_output_a);
     assert(memcmp(normal, state_a._tune, sizeof normal) == 0);
+
+    spa_stereo_upmix_set_level(&state_a, SPA_UPMIX_LEVEL_NATURAL);
+    process_blocks(&state_a, g_input, g_output_a);
+    assert(state_a._tune[14] > 0.0f && state_a._tune[14] < 1.0f);
+    process_blocks(&state_a, g_input, g_output_a);
+    assert(state_a._tune[14] == 1.0f && state_a._tune[6] < normal[6]);
 
     /* 2. Midband front_anchor: heavy 50 Hz sub-bass must not blind midrange protection */
     for (frame = 0; frame < TEST_FRAMES; ++frame) {
@@ -3138,8 +3148,84 @@ static void test_live_height_toggle_on_clear_512(void)
     assert(e_re > 1e-4);
 }
 
+/* Regression for a centered 1 kHz passage. With the shipped weights,
+ * the old six-channel Intense floor pulled the rears apart by 6.3 dB. */
+static void test_centered_rear_balance(void)
+{
+    static struct scene_mask_weights model;
+    static struct spa_stereo_upmix s;
+    struct spa_stereo_upmix_config cfg;
+    static float in[1024], out[4096];
+    unsigned f, block, ch;
+    FILE *file = fopen("models/scene-masknet-c/scene_masknet_c.bin", "rb");
+    assert(file && fread(&model, sizeof(model), 1, file) == 1);
+    fclose(file);
+    for (ch = 6; ch <= 8; ch += 2) {
+        double left = 0, right = 0;
+        make_scene_config(&cfg, 1);
+        spa_stereo_upmix_config_set_vehicle_scene(&cfg);
+        spa_stereo_upmix_config_set_profile(&cfg, ch == 8 ? SPA_UPMIX_PROFILE_CLEAR_512
+                                                        : SPA_UPMIX_PROFILE_STOCK_51);
+        spa_stereo_upmix_config_set_output_channels(&cfg, ch);
+        spa_stereo_upmix_config_set_scene_mask_blob(&cfg, &model, sizeof(model));
+        cfg.level = SPA_UPMIX_LEVEL_INTENSE;
+        assert(cfg.scene_mask_blob && spa_stereo_upmix_init(&s, &cfg) == SPA_STEREO_UPMIX_OK);
+        for (block = 0; block < 288; block++) {
+            for (f = 0; f < 512; ++f)
+                in[2*f] = in[2*f+1] = (float)(0.25*sin((block*512 + f) * 6.283185307179586 / 48.0));
+            assert(spa_stereo_upmix_process_gain_f32(&s, in, 512, out, 512, NULL) == 0);
+            if (block < 96) continue;
+            for (f = 0; f < 512; ++f) {
+                left += out[ch*f+4] * out[ch*f+4];
+                right += out[ch*f+5] * out[ch*f+5];
+            }
+        }
+        assert(left > 0.0 && right > 0.0);
+        assert(fabs(10.0 * log10(left / right)) < 0.5);
+    }
+}
+
+static void test_natural_controls(void)
+{
+    static struct spa_stereo_upmix s;
+    struct spa_stereo_upmix_config cfg;
+    static float in[1024], out[4096];
+    unsigned f, block;
+    make_scene_config(&cfg, 1);
+    spa_stereo_upmix_config_set_vehicle_scene(&cfg);
+    spa_stereo_upmix_config_set_profile(&cfg, SPA_UPMIX_PROFILE_CLEAR_512);
+    spa_stereo_upmix_config_set_output_channels(&cfg, 8);
+    cfg.level = SPA_UPMIX_LEVEL_NATURAL;
+    assert(spa_stereo_upmix_init(&s, &cfg) == SPA_STEREO_UPMIX_OK);
+    assert(s._tune[14] == 1.0f);
+    spa_stereo_upmix_set_trims(&s, 2, 2, 1, 0);
+    for (block = 0; block < 36; block++) {
+        for (f = 0; f < 512; ++f) {
+            double t = (block*512 + f) * 6.283185307179586 / 48000.0;
+            in[f*2] = in[f*2+1] = (float)(0.44*sin(40*t) + 0.50*sin(1000*t));
+        }
+        assert(spa_stereo_upmix_process_gain_f32(&s, in, 512, out, 512, NULL) == 0);
+        if (!block) assert(s.trim[2] > 1.0f && s.trim[2] < 1.25f);
+        for (f = 0; f < 4096; ++f)
+            assert(fabsf(out[f]) <= (f%8 >= 6 ? 0.481f : 0.986f));
+    }
+    assert(s.trim[0] < 0.85f && s.trim[1] == 1.0f);
+    assert(s.trim[2] > 1.25f && s.trim[3] > 1.25f);
+    spa_stereo_upmix_set_trims(&s, 0, 0, 2, 0);
+    assert(s.trim_target[0] == 1.0f && s.trim_target[1] < 0.85f);
+    assert(s.trim_target[2] < 0.8f && s.trim_target[3] < 0.8f);
+    spa_stereo_upmix_set_level(&s, SPA_UPMIX_LEVEL_OFF);
+    assert(spa_stereo_upmix_reset(&s) == 0);
+    for (block = 0; block < 4; ++block)
+        assert(spa_stereo_upmix_process_gain_f32(&s, in, 512, out, 512, NULL) == 0);
+    for (f = 0; f < 4096; ++f)
+        assert(out[f] == (f%8 < 2 ? in[(f/8)*2 + f%8] : 0.0f));
+}
+
 int main(void)
 {
+    test_centered_rear_balance();
+    test_natural_controls();
     test_sound_memory();
     test_default_validation_and_fail_closed();
     test_off_is_exact_and_overlap_safe();

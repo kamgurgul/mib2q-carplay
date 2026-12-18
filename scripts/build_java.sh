@@ -100,5 +100,6 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   rm -rf /src/build/java
 '
 
+printf '%s\n' "$BUILD_ID" > "$PROJECT_DIR/build/VERSION"
 echo "Output: $PROJECT_DIR/build/carplay_hook.jar"
 echo "Build ID: $BUILD_ID"

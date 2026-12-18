@@ -151,10 +151,37 @@ void spa_soundcheck_note_legacy(spa_soundcheck_state_t *state,
     if (state) state->legacyRecords += recordCount;
 }
 
+/* Ease metadata-free matching back to unity on disable or a new item.
+ * An explicit Apple gain always takes precedence. */
+static void reset_match(spa_soundcheck_state_t *state)
+{
+    state->fallbackPower = 0.0f;
+    state->fallbackFrames = 0;
+    state->matchChannels = 0;
+    if (!state->haveMetadata && state->haveAppliedGain)
+        spa_soundcheck_set_gain(state, 1.0f);
+}
+
+void spa_soundcheck_set_options(spa_soundcheck_state_t *state, int match, int peak)
+{
+    int mode = match ? SPA_SOUNDCHECK_FALLBACK_MATCH : SPA_SOUNDCHECK_FALLBACK_OFF;
+    int limiter = peak ? SPA_SOUNDCHECK_LIMITER_INTERSAMPLE : SPA_SOUNDCHECK_LIMITER_OFF;
+    if (mode != state->config.fallbackMode) {
+        reset_match(state);
+        state->config.fallbackMode = mode;
+    }
+    if (limiter != state->config.limiterMode) {
+        state->peakChannels = 0;
+        state->config.limiterMode = limiter;
+    }
+}
+
 void spa_soundcheck_discontinuity(spa_soundcheck_state_t *state)
 {
     if (!state) return;
     state->haveMetadata = 0;
+    state->peakChannels = 0;
+    if (state->config.fallbackMode == SPA_SOUNDCHECK_FALLBACK_MATCH) reset_match(state);
     memset(state->metadataBits, 0, sizeof(state->metadataBits));
     state->fallbackPower = 0.0f;
     state->fallbackFrames = 0;
@@ -182,6 +209,12 @@ static void spa_soundcheck_commit_fallback_power(spa_soundcheck_state_t *state,
     desiredDb = state->config.fallbackTargetDbfs - db;
     if (desiredDb > 6.0f) desiredDb = 6.0f;
     if (desiredDb < -12.0f) desiredDb = -12.0f;
+    if (state->config.fallbackMode == SPA_SOUNDCHECK_FALLBACK_MATCH) {
+        if (desiredDb > 0.0f) desiredDb = 0.0f;
+        if (desiredDb < -6.0f) desiredDb = -6.0f;
+        /* Never jump at the first estimate after warmup. */
+        state->haveAppliedGain = 1;
+    }
     gain = spa_soundcheck_db_gain(desiredDb);
     if (!state->haveAppliedGain ||
         gain > state->targetGain * 1.01f || gain < state->targetGain * 0.99f) {
@@ -259,7 +292,27 @@ void spa_soundcheck_observe_f32(spa_soundcheck_state_t *state,
 {
     if (!state || !samples || !frames || !channels || !state->config.enabled)
         return;
-    spa_soundcheck_update_fallback_f32(state, samples, frames, channels);
+    if (state->config.fallbackMode == SPA_SOUNDCHECK_FALLBACK_MATCH) {
+        /* Source PCM: C,L,R,Ls,Rs,LFE or L,R,C,LFE,Ls,Rs,Tl,Tr.
+         * Use summed main-channel power referenced to a stereo pair. Empty
+         * channels must not make a discrete track read artificially quiet. */
+        unsigned lfe = channels == 6 ? 5 : channels == 8 ? 3 : channels;
+        size_t f;
+        unsigned c;
+        float sum = 0.0f;
+        if (state->haveMetadata) return;
+        if (state->matchChannels != channels) reset_match(state);
+        state->matchChannels = channels;
+        for (f = 0; f < frames; ++f)
+            for (c = 0; c < channels; ++c) {
+                float v = samples[f * channels + c];
+                if (c != lfe && spa_soundcheck_finite(v)) sum += v * v;
+            }
+        if (sum > 2.0e-6f * frames)
+            spa_soundcheck_commit_fallback_power(state, sum / (2.0f * frames), frames);
+    } else {
+        spa_soundcheck_update_fallback_f32(state, samples, frames, channels);
+    }
 }
 
 void spa_soundcheck_apply_s16(spa_soundcheck_state_t *state,
@@ -398,6 +451,36 @@ void spa_soundcheck_limit_s16(spa_soundcheck_state_t *state,
     }
 }
 
+/* Four phases (original and three Hann-windowed sinc phases). Look ahead
+ * within the current PCM block, hold the endpoint at its boundary, then
+ * recheck the crossing with the real next sample. No added FIFO latency.
+ * This is a peak estimate, not a standards-certified true peak meter. */
+static float interpolated_peak(spa_soundcheck_state_t *s, const float *p,
+                               size_t remaining, unsigned n, unsigned c)
+{
+    float *x = s->previous[0];
+    float a = x[c], b = s->previous[1][c], d = s->previous[2][c], e = s->previous[3][c];
+    float f = spa_soundcheck_finite(p[c]) ? p[c] : 0.0f;
+    float g = remaining > 1 ? p[n+c] : f;
+    float h = remaining > 2 ? p[2*n+c] : g;
+    float i = remaining > 3 ? p[3*n+c] : h;
+    float q1, half, q3;
+    x[c] = b;
+    s->previous[1][c] = d;
+    s->previous[2][c] = e;
+    s->previous[3][c] = f;
+    q1 = -0.00582639f*a + 0.04019477f*b - 0.13982489f*d + 0.89023010f*e +
+          0.27437424f*f - 0.07673042f*g + 0.01815831f*h - 0.00057572f*i;
+    half = -0.00345092f*(a+i) + 0.03918042f*(b+h) - 0.14626240f*(d+g) + 0.61053290f*(e+f);
+    q3 = -0.00582639f*i + 0.04019477f*h - 0.13982489f*g + 0.89023010f*f +
+          0.27437424f*e - 0.07673042f*d + 0.01815831f*b - 0.00057572f*a;
+    float peak = fabsf(f);
+    if (fabsf(q1) > peak) peak = fabsf(q1);
+    if (fabsf(half) > peak) peak = fabsf(half);
+    if (fabsf(q3) > peak) peak = fabsf(q3);
+    return peak;
+}
+
 void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
                               float *samples, size_t frames,
                               unsigned channels)
@@ -406,8 +489,13 @@ void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
     size_t frame, channel;
 
     if (!state || !samples || !frames || !channels || !state->config.enabled ||
-        state->config.limiterMode != SPA_SOUNDCHECK_LIMITER_SAMPLE_PEAK)
+        (state->config.limiterMode == SPA_SOUNDCHECK_LIMITER_OFF && state->limiterGain >= 1.0f))
         return;
+    if (state->config.limiterMode == SPA_SOUNDCHECK_LIMITER_INTERSAMPLE &&
+        channels != state->peakChannels) {
+        memset(state->previous, 0, sizeof(state->previous));
+        state->peakChannels = channels;
+    }
     ceiling = spa_soundcheck_db_gain(state->config.limiterCeilingDbfs);
     releaseStep = 1.0f /
         ((float)state->config.sampleRate *
@@ -421,7 +509,11 @@ void spa_soundcheck_limit_f32(spa_soundcheck_state_t *state,
             float value = samples[frame * channels + channel];
             float magnitude = spa_soundcheck_finite(value) ?
                               (value < 0.0f ? -value : value) : 0.0f;
-            if (magnitude > peak) peak = magnitude;
+            if (state->config.limiterMode == SPA_SOUNDCHECK_LIMITER_INTERSAMPLE && channels <= 8)
+                magnitude = interpolated_peak(state, samples + frame * channels,
+                                              frames - frame, channels, channel);
+            if (magnitude > peak && state->config.limiterMode != SPA_SOUNDCHECK_LIMITER_OFF)
+                peak = magnitude;
         }
         if (peak > 0.0f && limiter > ceiling / peak) {
             limiter = ceiling / peak;

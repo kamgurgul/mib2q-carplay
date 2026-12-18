@@ -1,10 +1,99 @@
 package com.luka.carplay.connectivity;
 
+import de.audi.atip.base.IFrameworkAccess;
+import de.audi.atip.hmi.event.KeyEvent;
 import de.audi.atip.hmi.model.ChoiceModel;
+import de.audi.atip.hmi.view.Screen;
+import de.audi.atip.i18n.ILanguageManager;
+import de.audi.atip.i18n.Language;
 import de.audi.atip.model.ConnectivityModelBank;
+import de.audi.tghu.connectivity.hmi.evohigh.FontFactory;
+import de.esolutions.hmi.widgets.audi.base.AbstractWidget;
+import de.esolutions.hmi.widgets.audi.base.eal.IWrappedFont;
+import de.esolutions.hmi.widgets.audi.evo.ScreenWidgetEVO;
+import de.esolutions.hmi.widgets.audi.evo.widgets.ContainerController;
+import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuController;
+import de.esolutions.hmi.widgets.audi.evo.widgets.menu.MenuItemController;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Properties;
 
 /** Use Audi's actual model bank; retain stock IDs and register all added controls. */
 public final class SettingsModelTest {
+    private static void testMenu(Object log) throws Exception {
+        Field texts = CarPlaySettingsUi.class.getDeclaredField("TEXT_KEYS");
+        texts.setAccessible(true);
+        String[] keys = (String[]) texts.get(null);
+        Properties english = CarPlaySettingsTest.load("en");
+        if (keys.length != english.size() || !english.keySet().equals(new HashSet<String>(Arrays.asList(keys))))
+            throw new AssertionError("MMI text IDs differ from packaged settings keys");
+
+        Object languages =
+                Proxy.newProxyInstance(
+                        SettingsModelTest.class.getClassLoader(),
+                        new Class[] {ILanguageManager.class},
+                        (proxy, method, args) -> new Language(-1, "en_US", "en", "English", 0, java.util.Locale.US));
+        IFrameworkAccess fw =
+                (IFrameworkAccess)
+                        Proxy.newProxyInstance(
+                                SettingsModelTest.class.getClassLoader(),
+                                new Class[] {IFrameworkAccess.class},
+                                (proxy, method, args) -> {
+                                    if (method.getName().equals("getLogChannel")) return log;
+                                    if (method.getName().equals("getLanguageMgr")) return languages;
+                                    if (method.getReturnType() == int.class) return 1;
+                                    if (method.getReturnType() == boolean.class) return false;
+                                    return null;
+                                });
+        AbstractWidget.setFrameworkAccess(fw);
+        Field fonts = FontFactory.class.getDeclaredField("fontArrays");
+        fonts.setAccessible(true);
+        fonts.set(null, new IWrappedFont[7][0]);
+        ScreenWidgetEVO screen = new ScreenWidgetEVO(2500140);
+        ContainerController main = new ContainerController();
+        MenuController menu = new MenuController();
+        main.add(menu);
+        screen.add(main, 1);
+        CarPlaySettingsUi.Factory factory = new CarPlaySettingsUi.Factory(fw);
+        Method build = factory.getClass().getDeclaredMethod("buildCarPlaySettingsScreen", Screen.class, int.class);
+        build.setAccessible(true);
+        build.invoke(factory, screen, 0);
+        MenuItemController header = (MenuItemController) menu.getChild(0);
+        if (header.isFocusable()
+                || !factory.getText(header.getLabelId())
+                        .equals("Version " + CarPlaySettings.onUnit().installedVersion()))
+            throw new AssertionError("version header");
+        int position = 1;
+        for (CarPlaySettingsUi.Category page : CarPlaySettingsUi.CATEGORIES) {
+            if (!page.visible(WirelessSettings.installed(), AudioSettings.INCLUDED)) continue;
+            MenuItemController entry = (MenuItemController) menu.getChild(position);
+            if (entry.getType() != MenuItemController.TYPE_SUBMENU || entry.getLabelId() != page.title)
+                throw new AssertionError("category " + position);
+            entry.keyPressed(new KeyEvent(null, KeyEvent.KEY_PRESSED, 17, 0));
+            if (menu.getChildrenSize() != page.keys.length) throw new AssertionError("page size " + position);
+            for (int i = 0; i < page.keys.length; i++) {
+                if (menu.getChild(i) != screen.findViews(2500500 + page.keys[i])[0])
+                    throw new AssertionError("unbound setting " + page.keys[i]);
+            }
+            KeyEvent back = new KeyEvent(null, KeyEvent.KEY_PRESSED, KeyEvent.KEY_BACK, 0);
+            ((MenuItemController) menu.getChild(page.keys.length - 1)).keyPressed(back);
+            if (!back.isConsumed() || menu.getChild(position) != entry) throw new AssertionError("Back " + position);
+            position++;
+        }
+        MenuItemController favorites = (MenuItemController) menu.getChild(position);
+        if (menu.getChildrenSize() != position + 1 || favorites.getLabelId() != CarPlaySettingsUi.TEXT_FAV_BUTTONS)
+            throw new AssertionError("favorites entry");
+        favorites.keyPressed(new KeyEvent(null, KeyEvent.KEY_PRESSED, 17, 0));
+        MenuItemController refresh = (MenuItemController) menu.getChild(0);
+        if (refresh.getLabelId() != CarPlaySettingsUi.TEXT_FAV_REFRESH) throw new AssertionError("app picker");
+        refresh.keyPressed(new KeyEvent(null, KeyEvent.KEY_PRESSED, KeyEvent.KEY_BACK, 0));
+        if (menu.getChild(position) != favorites) throw new AssertionError("Back from app picker");
+    }
+
     public static void main(String[] args) throws Exception {
         java.lang.reflect.Constructor ctor =
                 Class.forName("com.luka.carplay.rgd.BAPBridge$SilentLogChannel").getDeclaredConstructor();
@@ -30,13 +119,20 @@ public final class SettingsModelTest {
                 throw new AssertionError("model ID collision");
         }
         boolean[] seen = new boolean[CarPlaySettings.COUNT];
-        for (int row = 0; row < seen.length; row++) {
-            int key = CarPlaySettingsUi.menuKey(row);
-            if (seen[key]) throw new AssertionError("duplicate setting " + key);
-            seen[key] = true;
-            if (row == 1 && key != CarPlaySettings.ALWAYS_DARK) throw new AssertionError("dark mode position");
-            CarPlaySettingsUi.labelOffset(key);
+        for (CarPlaySettingsUi.Category page : CarPlaySettingsUi.CATEGORIES) {
+            if (page.keys.length == 0 || !page.visible(true, true)) throw new AssertionError("empty or hidden page");
+            for (int key : page.keys) {
+                if (seen[key]) throw new AssertionError("duplicate setting " + key);
+                seen[key] = true;
+                if (page.visible(false, true) == WirelessSettings.isWirelessKey(key)
+                        || page.visible(true, false) == AudioSettings.isAudioKey(key))
+                    throw new AssertionError("incorrect optional page for " + key);
+                CarPlaySettingsUi.labelOffset(key);
+            }
         }
+        for (int key = 0; key < seen.length; key++) if (!seen[key]) throw new AssertionError("missing setting " + key);
+        if (CarPlaySettingsUi.CATEGORIES[0].keys[1] != CarPlaySettings.ALWAYS_DARK)
+            throw new AssertionError("dark mode position");
         java.lang.reflect.Field dark = CarPlaySettingsUi.class.getDeclaredField("alwaysDark");
         dark.setAccessible(true);
         for (boolean enabled : new boolean[] {false, true, false}) {
@@ -49,9 +145,10 @@ public final class SettingsModelTest {
             if (m.getValue() != CarPlaySettings.defaultValue(key)) throw new AssertionError("default " + key);
             if (bank.getModel(2500500 + key) != m) throw new AssertionError("model recreated");
         }
+        testMenu(log);
         System.out.println(
                 "SettingsModelTest: stock IDs preserved, all "
                         + CarPlaySettings.COUNT
-                        + " choice models registered PASS");
+                        + " choice models registered, version, categories, favorites and Back PASS");
     }
 }

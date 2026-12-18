@@ -172,8 +172,66 @@ static void test_f32_headroom_and_limiter(void)
     assert(state.limitedFrames == 1);
 }
 
+static void test_optional_music_controls(void)
+{
+    spa_soundcheck_state_t st;
+    float pcm[512*8];
+    float meta[3] = { -16.0f, -2.0f, -3.0f };
+    unsigned ch, f, block;
+    float stereo = 0;
+    for (ch = 2; ch <= 8; ch += ch == 2 ? 4 : 2) {
+        spa_soundcheck_init(&st, NULL, 1, 1, -16);
+        spa_soundcheck_set_options(&st, 1, 0);
+        memset(pcm, 0, sizeof(pcm));
+        for (f = 0; f < 512; f++) {
+            pcm[f*ch] = pcm[f*ch+1] = 0.18f;
+            if (ch > 2) pcm[f*ch+(ch == 6 ? 5 : 3)] = 0.90f;
+        }
+        for (block = 0; block < 200; ++block)
+            spa_soundcheck_observe_f32(&st, pcm, 512, ch);
+        assert(st.targetGain > 0.68f && st.targetGain < 0.72f);
+        if (ch == 2) stereo = st.targetGain;
+        else assert(nearf(stereo, st.targetGain, 0.0001f));
+        assert(st.currentGain == 1.0f && st.rampRemaining);
+        assert(spa_soundcheck_update_main(&st, 1, meta) && st.targetGain == 1.0f);
+        spa_soundcheck_observe_f32(&st, pcm, 512, ch);
+        assert(st.targetGain == 1.0f && !st.fallbackFrames);
+        spa_soundcheck_discontinuity(&st);
+        for (f = 0; f < 512*ch; ++f) pcm[f] = 0.01f;
+        for (block = 0; block < 200; ++block)
+            spa_soundcheck_observe_f32(&st, pcm, 512, ch);
+        assert(st.targetGain == 1.0f);
+        spa_soundcheck_set_options(&st, 0, 0);
+        assert(!st.fallbackFrames && st.targetGain == 1.0f);
+    }
+
+    /* A 12 kHz tone sampled 45 degrees off peak. Every stored sample
+     * is below -1 dBFS, but the continuous waveform exceeds full scale. */
+    spa_soundcheck_init(&st, NULL, 0, 0, 0);
+    for (f = 0; f < 512; ++f) {
+        pcm[2*f] = (f & 2) ? -0.8f : 0.8f;
+        pcm[2*f+1] = pcm[2*f] * 0.25f;
+    }
+    spa_soundcheck_limit_f32(&st, pcm, 512, 2);
+    assert(st.limiterGain == 1.0f);
+    spa_soundcheck_set_options(&st, 0, 1);
+    spa_soundcheck_limit_f32(&st, pcm, 117, 2);
+    spa_soundcheck_limit_f32(&st, pcm + 234, 395, 2);
+    assert(st.limitedFrames && st.limiterGain < 0.85f);
+    for (f = 16; f < 512; ++f) {
+        assert(fabsf(pcm[2*f]) < 0.66f);
+        assert(pcm[2*f+1] == pcm[2*f] * 0.25f);
+    }
+    spa_soundcheck_set_options(&st, 0, 0);
+    assert(!st.peakChannels);
+    for (block = 0; block < 12; ++block)
+        spa_soundcheck_limit_f32(&st, pcm, 512, 2);
+    assert(st.limiterGain == 1.0f);
+}
+
 int main(void)
 {
+    test_optional_music_controls();
     test_pioneer_main_gain();
     test_metadata_and_ramp();
     test_bypass_fallback_and_limiter();

@@ -2,7 +2,7 @@
  * upmix_level.c — the MMI "CarPlay settings" audio controls, hook side.
  *
  * Java owns the settings (stock HMI persistence, java_patch com/luka/carplay/
- * connectivity/CarPlaySettingsUi.java) and replays sticky CMD_UPMIX [u8 level]
+ * connectivity/CarPlaySettingsUi.java) and replays sticky CMD_UPMIX [level, center, bass, seat, match, peak, bose]
  * and CMD_SPATIAL [u8 enable] over CarplayBus on every hook connect and on live
  * UI changes.  The scene instances pick spa_upmix_level up on their own thread
  * (audio_hook.c); this file never touches audio state.
@@ -10,6 +10,9 @@
  * Copyright (c) 2026 LuKa (@LuKa_dev)
  */
 #include "audio_hook.h"
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
 #include "stereo_upmix.h"
 #include "../framework/bus.h"
 #include "../framework/logging.h"
@@ -17,17 +20,24 @@
 DEFINE_LOG_MODULE(UPMIX);
 
 static const char *const kLevelNames[SPA_UPMIX_LEVEL_COUNT] = {
-    "off", "normal", "intense"
+    "off", "normal", "intense", "natural"
 };
 
 static void upmix_on_cmd(uint16_t type, uint8_t flags, const uint8_t *payload, uint32_t len, void *ctx)
 {
     int level;
+    unsigned tuning = SPA_TUNE_NEUTRAL;
     (void)type; (void)flags; (void)ctx;
-    if (len < 1u || payload[0] >= SPA_UPMIX_LEVEL_COUNT) {
+    if ((len != 1u && len != 7u) || payload[0] >= SPA_UPMIX_LEVEL_COUNT ||
+        (len == 7u && (payload[1] > 2 || payload[2] > 2 || payload[3] > 2 ||
+                       payload[4] > 1 || payload[5] > 1 || payload[6] > 1))) {
         LOG_WARN(LOG_MODULE, "CMD_UPMIX rejected len=%u level=%u", (unsigned)len, len ? payload[0] : 0u);
         return;
     }
+    if (len == 7u)
+        tuning = payload[1] | (payload[2] << 2) | (payload[3] << 4) |
+                 (payload[4] << 6) | (payload[5] << 7) | (payload[6] << 8);
+    __atomic_store_n(&spa_tuning, tuning, __ATOMIC_RELEASE);
     level = (int)payload[0];
     __atomic_store_n(&spa_upmix_level, level, __ATOMIC_RELEASE);
     spa_settings_mark_received(1);
@@ -71,6 +81,40 @@ static void audio_cfg_on_cmd(uint16_t type, uint8_t flags, const uint8_t *payloa
              h20, h51);
 }
 
+/* Publish only on the bus timer, never from a decoder or QSA callback.
+ * A quiet second changes the label to idle. No audio or track data leaves the DSP. */
+#define AUDIO_STATUS "/tmp/carplay_audio.status"
+void spa_audio_status_tick(void)
+{
+    static unsigned last, quiet = 2;
+    unsigned blocks = __atomic_load_n(&spa_diag_blocks, __ATOMIC_ACQUIRE);
+    unsigned route = __atomic_load_n(&spa_diag_route, __ATOMIC_RELAXED);
+    unsigned tune = __atomic_load_n(&spa_tuning, __ATOMIC_RELAXED);
+    unsigned level = __atomic_load_n(&spa_upmix_level, __ATOMIC_ACQUIRE);
+    unsigned input = route & 15u, output = (route >> 4) & 15u;
+    char text[384];
+    int fd, n;
+    if (last == blocks && quiet == 1) return;
+    quiet = last == blocks;
+    last = blocks;
+    n = snprintf(text, sizeof(text),
+        "media=%s input=%s output=%uch rate=48000Hz\n"
+        "upmix=%s guard_bypass=%u match=%u peak=%u\n"
+        "buffered_rail_catches=%u peak_attacks=%u\n",
+        quiet ? "idle (last route)" : (route & 256u) ? "buffered" : "realtime",
+        input == 8 ? "5.1.2" : input == 6 ? "5.1" : input == 2 ? "2.0" : "-",
+        output, kLevelNames[level], !!(route & 512u), !!(tune & SPA_TUNE_MATCH),
+        !!(tune & SPA_TUNE_PEAK), __atomic_load_n(&spa_diag_over, __ATOMIC_RELAXED),
+        __atomic_load_n(&spa_diag_limited, __ATOMIC_RELAXED));
+    if (n <= 0 || (size_t)n >= sizeof(text)) return;
+    unlink(AUDIO_STATUS ".new");
+    fd = open(AUDIO_STATUS ".new", O_CREAT | O_EXCL | O_WRONLY, 0644);
+    if (fd < 0) return;
+    int ok = write(fd, text, (size_t)n) == n;
+    if (close(fd) == 0 && ok && rename(AUDIO_STATUS ".new", AUDIO_STATUS) == 0) return;
+    unlink(AUDIO_STATUS ".new");
+}
+
 static void upmix_init(void)
 {
     bus_set_sticky(EVT_AUDIO_FORMAT, true);
@@ -89,6 +133,7 @@ static void upmix_init(void)
 
 static void upmix_shutdown(void)
 {
+    unlink(AUDIO_STATUS);
     spa_audio_format_set_notifier(NULL);
     bus_off(CMD_AUDIO_CFG);
     bus_off(CMD_UPMIX);

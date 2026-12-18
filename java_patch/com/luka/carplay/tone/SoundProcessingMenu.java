@@ -99,7 +99,8 @@ final class SoundProcessingMenu implements SoundProcessingProfiles.UiListener {
     static final int TEXT_SOUND_EFFECTS              = 1001038;
     static final int TEXT_SPATIAL_REQUIRED_HINT      = 1001039;
     static final int TEXT_HEIGHT_EFFECT_OFF_HINT     = 1001040;
-    static final int TEXT_LAST                       = 1001040;
+    static final int TEXT_NATURAL                    = 1001041;
+    static final int TEXT_LAST                       = TEXT_NATURAL;
 
     private static final String[] FALLBACK_TEXTS = new String[]{
         "General",
@@ -132,7 +133,8 @@ final class SoundProcessingMenu implements SoundProcessingProfiles.UiListener {
         "Intense",
         "Sound effects",
         "Enable Spatial Audio in CarPlay settings to configure",
-        "Enable UpMix above to use Height effect"
+        "Enable UpMix above to use Height effect",
+        "Natural"
     };
 
     /* Deterministic internal IDs for focus restoration across Back and refreshes. */
@@ -644,7 +646,7 @@ final class SoundProcessingMenu implements SoundProcessingProfiles.UiListener {
     private void buildCp20Page() {
         if (cachedCp20Items == null) {
             MenuItemController upmix = createComboRow(SoundControlUi.MODEL_CP20_UPMIX,
-                TEXT_UPMIX, new int[]{ refHeightChoiceIds[0], TEXT_NORMAL, TEXT_INTENSE },
+                TEXT_UPMIX, new int[]{ refHeightChoiceIds[0], TEXT_NORMAL, TEXT_INTENSE, TEXT_NATURAL },
                 TEXT_UPMIX_HINT, INTERNAL_ID_CP20_UPMIX);
             SoundControlUi.registerScreenView(screen, SoundControlUi.MODEL_CP20_UPMIX, upmix);
 

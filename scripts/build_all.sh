@@ -53,6 +53,7 @@ FILES=(
     "$B/libcarplay_hook.so"
     "$B/maneuver_render"
     "$B/carplay_hook.jar"
+    "$B/VERSION"
     "$B/nav_boost"
     "$PROJECT_DIR/maneuver_render/resources/flag_atlas.rgba"
     "$PROJECT_DIR/deploy/hmi/HMIEarlyAppsEvoHigh/2199999.png"
