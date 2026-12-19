@@ -47,6 +47,9 @@
 #define AA_MARKER_RGD_OFF_TMP "/tmp/carplay_rgd.disabled"
 #endif
 /* Files; overridable for host tests. */
+#ifndef AA_FILE_MAIN_DPI
+#define AA_FILE_MAIN_DPI AA_MARKER_DIR "aa_main.dpi" /* MMI only, absent keeps gal's density */
+#endif
 #ifndef AA_FILE_DPI
 #define AA_FILE_DPI AA_MARKER_DIR "aa_cluster.dpi"           /* one number, 80..400 */
 #endif

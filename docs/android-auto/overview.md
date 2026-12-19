@@ -136,8 +136,8 @@ flowchart LR
   minutes and then reconnected, which cost the whole session (issue #48). GEM *HW decoder 2-min
   delayed start* brings that wait back for units that need it.
 - `aa_startup.sh`: `children.gal` wrapper. It always ends in the stock `gal`, starts the shared
-  monitor with the renderers' tested library path, and preloads the hook only if it is
-  installed and `aa_cluster.off` is absent.
+  monitor with the renderers' tested library path, and preloads the installed hook for
+  the cluster, wireless transport or a main-screen DPI override.
 
 ## 🔧 Switches
 
@@ -168,6 +168,14 @@ reads a record produced by the C parser and exercises the real Java route parser
 clock conversion, repeated samples, expiry and cancellation/reconnect. It runs from
 `scripts/test_java_transports.sh`. Live app/vehicle validation is still pending.
 
+### Main-screen DPI
+
+In GEM, open **CarPlay-RGI → Android Auto map → Android Auto MMI DPI**. Each press
+selects the next setting in order from stock to 100, 120, 140, 160, 180, 200 and back
+to stock. Reconnect Android Auto to apply it. Lower values make text and controls
+smaller and can fit more of the map on screen. The video resolution and cockpit
+density stay unchanged. This works with the cluster map turned off too.
+
 ### Marker files
 
 They apply on the next phone connection, except the first row, which needs a reboot, and the
@@ -187,7 +195,8 @@ the same files.
 | `/mnt/app/root/cluster_video.pause_hidden` | opt-in, experimental (1.5), shared with CarPlay: NATIVE video focus while the cockpit shows no phone map (Java writes `/tmp/aa_cluster_hidden`), PROJECTED when it is back (GEM *Pause cluster map while hidden*, MMI *Pause Hidden Cluster Map*) |
 | `/mnt/app/root/aa_cluster.wireless_1080p` | no menu: keep the 1920x1080 cluster stream over wireless Android Auto (default there is 1280x720, see *Wireless: 720p cluster stream*). Read when `gal` starts for a phone |
 | `/mnt/app/root/aa_cluster.720p` | no menu: the 1280x720 cluster stream over USB too (to compare the two on one transport). Read when `gal` starts for a phone |
-| `/mnt/app/root/aa_cluster.dpi` | density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
+| `/mnt/app/root/aa_main.dpi` | MMI main display density, one integer from 80 to 400. A missing or invalid file keeps the stock density. |
+| `/mnt/app/root/aa_cluster.dpi` | cockpit density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
 | `/mnt/app/root/mibr-carplay111-fps` | `60` = the cluster display is registered at 60 fps, anything else or no file = 30 (1.5; the CarPlay hook's file, MMI *Cluster Map Frame Rate*). The cockpit captures 30 fps either way; 60 doubles the 1080p decoder's work and is untested on the car |
 | `/mnt/app/root/aa_cluster.insets` | 12 numbers: top bottom left right for full, classic, sport, in viewport pixels. Sent as written: unlike the built-in values (`97 176 350 370  97 176 510 510  78 176 484 394` on a B9) they are not moved with the car's layout. `aa_cluster_hook.log` shows what was sent (`uiconfig.set`, `relayout.sent`) |
 | `/mnt/app/root/aa_cluster.uiconfig_legacy` | fallback (1.5): send the safe area the 1.4 way. Since 1.5 the UiConfig carries margins 270/270/240/240 around the viewport (field 1) and the safe area relative to the viewport as content and stable insets (fields 2, 3); 1.4 sent only field 2, measured from the full 1920x1080 frame, which Google Maps followed but Yandex did not (map off-centre in every view, issue #53). Read at phone connect; `uiconfig.set ... encoding=viewport|legacy` in `aa_cluster_hook.log` |

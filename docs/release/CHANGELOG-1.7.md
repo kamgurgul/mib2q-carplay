@@ -7,6 +7,9 @@ for setup and upgrade guidance. In-car testing is pending.
 
 - **CarPlay settings and GEM** group controls into submenus and show the installed version.
 - **Always Dark** requests night mode on both CarPlay screens. It defaults to off.
+- **Android Auto MMI DPI** ([#105](https://github.com/kamgurgul/mib2q-carplay/issues/105)).
+  Cycle the main display density in GEM under **Android Auto map** and reconnect
+  the phone. The default is stock. The cockpit keeps its own density.
 - **Wireless call controls** use the iPhone’s live iAP2 call list on the Virtual Cockpit.
 
 ### Spatial Audio, Dolby Atmos and UpMix
@@ -125,6 +128,9 @@ and HUD while route guidance continues. **Straight arrow** remains the default.
 
 ## Fixed
 
+- **Cockpit map day/night mode** ([#109](https://github.com/kamgurgul/mib2q-carplay/issues/109)).
+  CarPlay now sends the cockpit its own day/night request when the map opens and
+  whenever the MMI design changes. Reconnecting clears the previous session's mode.
 - **Audiobook pauses during navigation.** The HMI holds media focus through navigation
   speech and gives the player time to resume before releasing audio to the radio.
 - **Navigation audio.** The external amplifier path skips the voice boost for directions.

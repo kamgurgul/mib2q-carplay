@@ -148,6 +148,8 @@ status_page() {
         echo "no Android Auto session this boot"
     fi
     echo "== Options"
+    dpi=$(cat "$RD/aa_main.dpi" 2>/dev/null) || dpi=stock
+    echo "Android Auto MMI DPI for next connection: $dpi"
     if [ -e "$RD/aa_audio.probe" ]; then
         echo "Android Auto audio probe ON for next connection"
         [ ! -e "$RD/aa_cluster.off" ] || echo "Enable Android Auto cluster map to run the probe."
@@ -310,6 +312,28 @@ case $ACT in
             echo "DONE. Short voice-key press: Siri while CarPlay is connected."
         fi
         ;;
+    aa_main_dpi)
+        M=/mnt/app/root/aa_main.dpi
+        current=$(cat "$M" 2>/dev/null) || current=stock
+        case "$current" in
+            stock) next=100 ;;
+            100) next=120 ;;
+            120) next=140 ;;
+            140) next=160 ;;
+            160) next=180 ;;
+            180) next=200 ;;
+            *) next=stock ;;
+        esac
+        mount -uw /mnt/app 2>/dev/null
+        if [ "$next" = stock ]; then
+            remove_marker "$M"
+        else
+            echo "$next" > "$M" || { echo "FAILED: cannot write $M"; exit 1; }
+        fi
+        sync
+        echo "Android Auto MMI DPI: $next. Reconnect the phone to apply."
+        echo "Lower DPI fits more on the main screen. The cockpit stays unchanged."
+        ;;
     aa_daynight)
         # Opt-in: the Android Auto cluster map follows the MMI day/night design (Light by
         # day, Dark by night) instead of always Dark. Experimental. The theme is picked when
@@ -424,7 +448,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_daynight|aa_refocus|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_daynight|aa_refocus|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

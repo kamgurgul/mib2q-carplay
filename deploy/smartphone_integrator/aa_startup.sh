@@ -4,15 +4,15 @@
 # the stock gal so SI retains exact PID/watchdog ownership.
 #
 # It always ends in the stock gal: a missing helper only drops the cluster extras,
-# never Android Auto itself. The cluster-display hook is preloaded only when it is
-# installed and /mnt/app/root/aa_cluster.off is absent; it then still keeps stock
-# behaviour on a receiver it does not know (see aa_hook/aa_hook.c).
+# never Android Auto itself. With the cluster off the same library can still
+# supply the wireless transport and the optional main-screen DPI override.
 
 GALDIR=${GALDIR:-/mnt/app/eso/bin/apps}
 H=${H:-/mnt/app/root/hooks}
 WLOG=${WLOG:-/tmp/aa_wrapper.log}
 OWNER_FILE=${OWNER_FILE:-/tmp/aa_supervisor.owner}
 AA_OFF_MARKER=${AA_OFF_MARKER:-/mnt/app/root/aa_cluster.off}
+AA_MAIN_DPI_FILE=${AA_MAIN_DPI_FILE:-/mnt/app/root/aa_main.dpi}
 # The renderers' tested library path (the CarPlay child's). gal's own path also
 # carries /mnt/app/armle/graphics, which they were never run with.
 RENDER_LD_LIBRARY_PATH=/mnt/app/root/lib-target:/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
@@ -47,7 +47,7 @@ else
     echo "[aa-startup] renderer monitor not installed" >> "$WLOG"
 fi
 
-unset LD_PRELOAD AA_CLUSTER_HOOK
+unset LD_PRELOAD AA_CLUSTER_HOOK AA_MAIN_DPI_ONLY
 AA_MODE=wired
 if [ "${AA_WIRELESS_MODE:-0}" = "1" ]; then
     AA_MODE=wireless
@@ -56,7 +56,10 @@ if [ -r "$H/libaa_cluster_hook.so" ]; then
     # Only gal receives the hook; the monitor and renderers run LD_PRELOAD-clear.
     if [ "$AA_VIDEO" = 0 ]; then
         echo "[aa-startup] cluster display off ($AA_OFF_MARKER)" >> "$WLOG"
-        if [ "$AA_MODE" = "wireless" ]; then
+        if [ -s "$AA_MAIN_DPI_FILE" ]; then
+            export AA_MAIN_DPI_ONLY=1
+            export LD_PRELOAD="$H/libaa_cluster_hook.so"
+        elif [ "$AA_MODE" = "wireless" ]; then
             # Wireless AA still needs the USBDI-over-TCP shim inside libaa_cluster_hook.so
             # even when cluster display is switched off (AA_CLUSTER_HOOK stays unset).
             export LD_PRELOAD="$H/libaa_cluster_hook.so"

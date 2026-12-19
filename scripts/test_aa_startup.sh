@@ -16,7 +16,7 @@ setup() {
     cat > "$T/s/apps/gal" <<'EOF'
 #!/bin/sh
 { echo "pid=$$"; echo "pwd=$(pwd)"; echo "args=$*"
-  echo "preload=${LD_PRELOAD:-}"; echo "hook=${AA_CLUSTER_HOOK:-}"; } > "$OUT"
+  echo "preload=${LD_PRELOAD:-}"; echo "hook=${AA_CLUSTER_HOOK:-}"; echo "dpi_only=${AA_MAIN_DPI_ONLY:-}"; } > "$OUT"
 EOF
     cat > "$T/s/hooks/carplay_monitor.sh" <<'EOF'
 #!/bin/sh
@@ -34,7 +34,7 @@ run() {   # $1 shell; output in $T/out, monitor record in $T/mon
     ( cd /
       OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \
       OWNER_FILE=$T/s/owner AA_OFF_MARKER=$T/s/aa_cluster.off LD_PRELOAD= \
-      "$1" "$SRC" -x arg2 )
+      AA_MAIN_DPI_FILE=$T/s/aa_main.dpi "$1" "$SRC" -x arg2 )
 }
 
 wait_mon() { i=0; while [ ! -s "$T/mon" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; }
@@ -63,6 +63,14 @@ for sh in $shells; do
 
     wait_mon
     grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: wired off"
+    echo 120 > "$T/s/aa_main.dpi"
+    for wireless in 0 1; do
+        AA_WIRELESS_MODE=$wireless run "$sh" || fail "$sh" "DPI only"
+        wait_mon
+        grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" && grep -q "^dpi_only=1$" "$T/out" \
+            && grep -q '^hook=$' "$T/out" && grep -q '^video=0$' "$T/mon" || fail "$sh" "MMI DPI without cluster"
+    done
+    rm -f "$T/s/aa_main.dpi"
     # Wireless Android Auto: preload libaa_cluster_hook.so even when aa_cluster.off is set
     # (for the USBDI-over-TCP shim), keeping AA_CLUSTER_HOOK unset when cluster display is off.
     rm -f "$T/out" "$T/mon"

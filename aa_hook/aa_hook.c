@@ -37,7 +37,8 @@
  * before either) keeps Android Auto stock until the next reboot.
  * Without this hook Android Auto still drives the cluster arrow, HUD and lanes from Java.
  *
- * Runs only when gal is started by aa_startup.sh (AA_CLUSTER_HOOK=1). Log: /tmp/aa_cluster_hook.log.
+ * aa_startup.sh opts gal into the cluster (AA_CLUSTER_HOOK=1) or just the MMI
+ * density override (AA_MAIN_DPI_ONLY=1). Log: /tmp/aa_cluster_hook.log.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -129,6 +130,7 @@ static uint32_t input_vtable[10];
 static unsigned video_service, input_service, nav_service = 256;
 static unsigned input_channel = 256;
 static int enabled, registered, attempted, captured_session;
+static int main_dpi; /* zero passes through the density of each stock configuration */
 static volatile int unpinned;        /* running under an unpinned gal, safety marker armed */
 static unsigned long frame_count, frame_bytes;
 int aa_verbose;
@@ -492,9 +494,30 @@ EXPORT int _ZN11GalReceiver15registerServiceEP20ProtocolEndpointBase(void *r, vo
     return rc;
 }
 
-EXPORT void _ZN9VideoSink25addSupportedConfigurationEiiiiiii(void *s, int a, int b, int c, int d, int e, int f, int g) {
+/* Read once per gal launch. Reject extra tokens, signs and overlong numbers
+ * rather than advertising a truncated density to the phone. */
+static int read_main_dpi(const char *path) {
+    char digits[4], extra;
+    int dpi = 0;
+    FILE *file = fopen(path, "r");
+    if (!file) return 0;
+    if (fscanf(file, " %3[0-9] %c", digits, &extra) == 1 && feof(file)) dpi = atoi(digits);
+    fclose(file);
+    if (dpi >= 80 && dpi <= 400) return dpi;
+    aa_log("main.dpi invalid %s (expected 80..400), keeping stock", path);
+    return 0;
+}
+
+EXPORT void _ZN9VideoSink25addSupportedConfigurationEiiiiiii(void *s, int a, int b, int c, int d, int dpi, int f,
+                                                             int g) {
     if (enabled && s != secondary) pending = s;
-    if (real_config) real_config(s, a, b, c, d, e, f, g);
+    /* gal configures the main sink before registerService identifies it. Our
+     * extra sink calls real_config directly with its own scaled aa_dpi(). */
+    if (main_dpi && s && s != secondary && (!primary || s == primary)) {
+        aa_log("main.dpi %d -> %d resolution=%d", dpi, main_dpi, a);
+        dpi = main_dpi;
+    }
+    if (real_config) real_config(s, a, b, c, d, dpi, f, g);
 }
 
 EXPORT void _ZN9VideoSink16addDiscoveryInfoEP24ServiceDiscoveryResponse(void *sink, void *response) {
@@ -703,6 +726,7 @@ static void log_fingerprint(void) {
 __attribute__((constructor)) static void aa_hook_init(void) {
     const struct aa_profile *p;
     const char *opt = getenv("AA_CLUSTER_HOOK");
+    const char *dpi_only = getenv("AA_MAIN_DPI_ONLY");
     const char *port = getenv("AA_CLUSTER_TEE_PORT");
     int resolved, pinned;
     /* Always resolve: every interposer forwards to these, enabled or not. */
@@ -732,7 +756,7 @@ __attribute__((constructor)) static void aa_hook_init(void) {
     RES(sink_vtable, "_ZTV9VideoSink");
     RES(base_vtable, "_ZTV20ProtocolEndpointBase");
 #undef RES
-    if (!opt || strcmp(opt, "1")) return;          /* only the gal that aa_startup.sh launched */
+    if ((!opt || strcmp(opt, "1")) && (!dpi_only || strcmp(dpi_only, "1"))) return;
     logfile = fopen(AA_LOG_PATH, "a");
     resolved = real_register && real_config && real_discovery && real_input_discovery && send_config && set_focus &&
                ack_frames && real_open && real_route && queue_plain && queue_encrypted && real_version &&
@@ -755,8 +779,10 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         aa_log("init disabled reason=unknown_receiver (stock Android Auto; see the fingerprint line)");
         return;
     }
-    if (aa_marker(AA_MARKER_OFF)) {
-        aa_log("init disabled reason=%s", AA_MARKER_OFF);
+    if ((dpi_only && !strcmp(dpi_only, "1")) || aa_marker(AA_MARKER_OFF)) {
+        /* No cluster frame will arrive to clear an unpinned marker in this mode. */
+        if (p && (pinned || !aa_marker(AA_UNPINNED_PATH))) main_dpi = read_main_dpi(AA_FILE_MAIN_DPI);
+        aa_log("init cluster disabled main_dpi=%d", main_dpi);
         return;
     }
     if (p && !pinned) {
@@ -778,6 +804,7 @@ __attribute__((constructor)) static void aa_hook_init(void) {
         aa_log("init disabled reason=tee_listen");
         return;
     }
+    if (p) main_dpi = read_main_dpi(AA_FILE_MAIN_DPI);
     enabled = 1;
     if (aa_marker(AA_MARKER_AUDIO_PROBE)) {
         audio_probe = audio_matches(p, pinned);

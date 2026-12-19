@@ -248,6 +248,7 @@ typedef OSStatus (*fn_start_t)(AirPlayReceiverSessionRef, void *);
 typedef void (*fn_teardown_t)(AirPlayReceiverSessionRef, CFDictionaryRef, OSStatus, Boolean *);
 typedef CFDictionaryRef (*fn_serverinfo_t)(AirPlayReceiverSessionRef, CFArrayRef, uint8_t *, OSStatus *);
 typedef void (*fn_command_completion_t)(OSStatus, CFDictionaryRef, void *);
+typedef OSStatus (*fn_set_night_t)(AirPlayReceiverSessionRef, int, fn_command_completion_t, void *);
 typedef OSStatus (*fn_sendcmd_t)(AirPlayReceiverSessionRef, CFDictionaryRef, fn_command_completion_t, void *);
 typedef OSStatus (*fn_platform_control_t)(AirPlayReceiverSessionRef, uint32_t, CFStringRef, CFTypeRef, CFDictionaryRef,
                                           CFDictionaryRef *);
@@ -312,6 +313,7 @@ static fn_platform_control_t g_real_platform_control;
 static fn_session_control_t g_real_session_control;
 static fn_make_mode_state_t g_make_mode_state;
 static fn_serverinfo_t g_real_serverinfo;
+static fn_set_night_t g_real_set_night;
 static fn_sendcmd_t g_sendcmd;
 static fn_aes_cbc_init_t g_real_aes_cbc_init;
 static fn_aes_ctr_init_t g_aes_ctr_init;
@@ -360,6 +362,8 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_heartbeat_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_capture_lock = PTHREAD_MUTEX_INITIALIZER;
 static AirPlayReceiverSessionRef g_active_session;
+/* Under g_lock, scoped to g_active_session. -1 means no known mode. */
+static int g_night_mode = -1, g_night_pending;
 static uint8_t g_master_key[16];
 static int g_master_valid;
 static uintptr_t g_security_fn;
@@ -1372,6 +1376,8 @@ OSStatus AirPlayReceiverSessionPlatformControl(AirPlayReceiverSessionRef session
 OSStatus AirPlayReceiverSessionSetup(AirPlayReceiverSessionRef s, CFDictionaryRef request,
                                      CFDictionaryRef *outResponse);
 OSStatus AirPlayReceiverSessionStart(AirPlayReceiverSessionRef s, void *info);
+OSStatus AirPlayReceiverSessionSetNightMode(AirPlayReceiverSessionRef session, int night,
+                                            fn_command_completion_t completion, void *context);
 void AirPlayReceiverSessionTearDown(AirPlayReceiverSessionRef s, CFDictionaryRef request, OSStatus reason,
                                     Boolean *outDone);
 __attribute__((noinline)) OSStatus AES_CBCFrame_Init(void *ctx, const uint8_t key[16], const uint8_t iv[16],
@@ -2057,6 +2063,8 @@ static void set_active_session(AirPlayReceiverSessionRef s) {
     }
     old = g_active_session;
     g_active_session = keep;
+    g_night_mode = -1;
+    g_night_pending = 0;
     pthread_mutex_unlock(&g_lock);
     if (old) p_CFRelease(old);
 }
@@ -3589,6 +3597,55 @@ static void log_stock_url_capability(CFDictionaryRef stock_display, const char *
     }
 }
 
+static void resolve_set_night(void) {
+    if (!g_real_set_night)
+        g_real_set_night = (fn_set_night_t)sym_next_only("AirPlayReceiverSessionSetNightMode",
+                                                         (const void *)(uintptr_t)AirPlayReceiverSessionSetNightMode);
+}
+
+/* Stock sends setNightMode without a display UUID. Keep its callback and result
+ * intact. The control worker mirrors the effective mode (including Always Dark)
+ * to stream 111 once the phone has accepted showUI. See issue #109. */
+OSStatus AirPlayReceiverSessionSetNightMode(AirPlayReceiverSessionRef session, int night,
+                                            fn_command_completion_t completion, void *context) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    OSStatus rc;
+    pthread_once(&once, resolve_set_night);
+    if (!g_real_set_night) {
+        logf_u2("AirPlayReceiverSessionSetNightMode stock delegate unavailable");
+        return -1;
+    }
+    rc = g_real_set_night(session, night, completion, context);
+    if (g_enabled && session) {
+        pthread_mutex_lock(&g_lock);
+        if (session == g_active_session) {
+            g_night_mode = !!night;
+            g_night_pending = 1;
+        }
+        pthread_mutex_unlock(&g_lock);
+        logf_u2("gen2 stock setNightMode night=%d rc=%d", !!night, (int)rc);
+    }
+    return rc;
+}
+
+/* dio's top-level /info nightMode is the service startup value. A later
+ * /info on this session must not undo a live day/night change. */
+static void add_cluster_night_mode(AirPlayReceiverSessionRef session, CFDictionaryRef base,
+                                   CFMutableDictionaryRef alt) {
+    int64_t value;
+    int night = flight_dict_i64(base, "nightMode", &value) ? !!value : -1;
+    pthread_mutex_lock(&g_lock);
+    if (session && session == g_active_session) {
+        if (g_night_mode < 0 && night >= 0) {
+            g_night_mode = night;
+            g_night_pending = 1;
+        }
+        night = g_night_mode;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (night >= 0) set_i64(alt, "nightMode", night);
+}
+
 CFDictionaryRef AirPlayCopyServerInfo(AirPlayReceiverSessionRef session, CFArrayRef properties, uint8_t *mac,
                                       OSStatus *outErr) {
     CFDictionaryRef base, stock_display;
@@ -3686,6 +3743,7 @@ CFDictionaryRef AirPlayCopyServerInfo(AirPlayReceiverSessionRef session, CFArray
         set_i64(alt, "widthPhysical", (int64_t)width_mm);
         set_i64(alt, "heightPhysical", (int64_t)height_mm);
         set_str(alt, "uuid", g_alt_uuid);
+        add_cluster_night_mode(session, base, alt);
         set_str(alt, "initialURL", active_url);
         add_alt_suggest_ui_urls(alt);
         if (g_viewareas) add_reference_viewarea(alt);
@@ -3817,19 +3875,16 @@ static CFMutableDictionaryRef command_update_view(unsigned view) {
     return req;
 }
 
-/* Semantic cluster map zoom (harman-f/mhi2_altscreen_carplay research, iOS 26.7.1
- * command index): {uuid, zoomDirection}, 0 = in, 1 = out. Not vehicle-proven yet;
- * every dispatch and completion status is logged. */
-static CFMutableDictionaryRef command_map_zoom(int zoom_out) {
+static CFMutableDictionaryRef command_display_flag(const char *type, const char *key, int value) {
     CFMutableDictionaryRef req = dict_new(), params = dict_new();
     if (!req || !params) {
         if (req) p_CFRelease(req);
         if (params) p_CFRelease(params);
         return NULL;
     }
-    set_str(req, "type", "changeMapZoomLevel");
+    set_str(req, "type", type);
     set_str(params, "uuid", g_alt_uuid);
-    set_i64(params, "zoomDirection", zoom_out ? 1 : 0);
+    set_i64(params, key, value ? 1 : 0);
     {
         CFStringRef k = s_cf("params");
         p_CFDictionarySetValue(req, k, params);
@@ -3837,6 +3892,12 @@ static CFMutableDictionaryRef command_map_zoom(int zoom_out) {
     }
     p_CFRelease(params);
     return req;
+}
+
+/* Semantic cluster map zoom (harman-f/mhi2_altscreen_carplay research, iOS 26.7.1
+ * command index): {uuid, zoomDirection}, 0 = in, 1 = out. */
+static CFMutableDictionaryRef command_map_zoom(int zoom_out) {
+    return command_display_flag("changeMapZoomLevel", "zoomDirection", zoom_out);
 }
 
 /*
@@ -4186,6 +4247,12 @@ static void gen2_command_completion(OSStatus status, CFDictionaryRef response, v
     g2_last_completed_request = ctx->request;
     g2_last_completion_status = (int)status;
     crc = alt111_control_complete(&g2_control, ctx->session, ctx->request, status == K_NO_ERR, monotonic_ms());
+    if (crc == ALT111_OK && ctx->type == ALT111_CMD_SHOW && g2_control.shown_ack) {
+        /* A fresh map (including resume after stopUI) needs the current mode. */
+        pthread_mutex_lock(&g_lock);
+        g_night_pending = 1;
+        pthread_mutex_unlock(&g_lock);
+    }
     pthread_cond_broadcast(&g2_core_cv);
     pthread_mutex_unlock(&g2_core_lock);
 
@@ -4452,6 +4519,40 @@ static void gen2_process_reshow(void) {
     logf_u2("gen2 suggestUI -> showUI reshow rc=%d eta_flip=%u url=%s", rc, flip, url);
 }
 
+static void gen2_night_completion(OSStatus status, CFDictionaryRef response, void *opaque) {
+    (void)response;
+    (void)opaque;
+    logf_u2("gen2 cluster setNightMode completion status=%d", (int)status);
+}
+
+/* Best effort, independent of the ownership command retry budget. Snapshot
+ * the mode and retain its session together so a reconnect cannot retarget it. */
+static void gen2_process_night_mode(void) {
+    AirPlayReceiverSessionRef s = NULL;
+    CFMutableDictionaryRef req;
+    OSStatus rc = -1;
+    int night = -1;
+    pthread_mutex_lock(&g2_core_lock);
+    if (g2_command_ready && g2_control_session && g2_control.desired && g2_control.shown_ack) {
+        pthread_mutex_lock(&g_lock);
+        if (g_active_session && g_night_mode >= 0 && g_night_pending) {
+            s = (AirPlayReceiverSessionRef)p_CFRetain(g_active_session);
+            night = g_night_mode;
+            g_night_pending = 0;
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    pthread_mutex_unlock(&g2_core_lock);
+    if (!s) return;
+    req = command_display_flag("setNightMode", "nightMode", night);
+    if (req) {
+        rc = g_sendcmd(s, req, gen2_night_completion, NULL);
+        p_CFRelease(req);
+    }
+    p_CFRelease(s);
+    logf_u2("gen2 cluster setNightMode night=%d rc=%d", night, (int)rc);
+}
+
 static void *gen2_control_worker(void *arg) {
     (void)arg;
     for (;;) {
@@ -4479,6 +4580,7 @@ static void *gen2_control_worker(void *arg) {
             if (markers_due) marker_ms = now;
         }
         if (markers_due) gen2_process_diag_markers();
+        gen2_process_night_mode();
         gen2_process_map_zoom();
         gen2_process_reshow();
 

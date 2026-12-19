@@ -84,7 +84,11 @@ public final class CarPlaySettingsUi {
         "spatial",
         "upmix",
         "always_dark",
-        "center", "bass", "seat", "match", "peak"
+        "center",
+        "bass",
+        "seat",
+        "match",
+        "peak"
     };
     /* text offsets: title=0, label/hint pairs=1..30 (keys 0..14), choice labels=31..43, then
      * the label/hint pairs of later keys; labelOffset() finds a key's label by name. */
@@ -197,13 +201,22 @@ public final class CarPlaySettingsUi {
         "category.android",
         "category.video",
         "upmix_natural",
-        "center", "center.hint",
-        "bass", "bass.hint",
-        "seat", "seat.hint",
-        "match", "match.hint",
-        "peak", "peak.hint",
-        "trim_less", "trim_flat", "trim_more",
-        "seat_all", "seat_left", "seat_right"
+        "center",
+        "center.hint",
+        "bass",
+        "bass.hint",
+        "seat",
+        "seat.hint",
+        "match",
+        "match.hint",
+        "peak",
+        "peak.hint",
+        "trim_less",
+        "trim_flat",
+        "trim_more",
+        "seat_all",
+        "seat_left",
+        "seat_right"
     };
     private static final int[][] CHOICES = {
         null,
@@ -299,8 +312,17 @@ public final class CarPlaySettingsUi {
                     CarPlaySettings.TEL,
                     CarPlaySettings.RADIO
                 }),
-        new Category("audio", new int[] {CarPlaySettings.SPATIAL, CarPlaySettings.UPMIX,
-            CarPlaySettings.CENTER, CarPlaySettings.BASS, CarPlaySettings.SEAT, CarPlaySettings.MATCH, CarPlaySettings.PEAK}),
+        new Category(
+                "audio",
+                new int[] {
+                    CarPlaySettings.SPATIAL,
+                    CarPlaySettings.UPMIX,
+                    CarPlaySettings.CENTER,
+                    CarPlaySettings.BASS,
+                    CarPlaySettings.SEAT,
+                    CarPlaySettings.MATCH,
+                    CarPlaySettings.PEAK
+                }),
         new Category("android", new int[] {CarPlaySettings.AA_MAP, CarPlaySettings.AA_DAYNIGHT}),
         new Category("video", new int[] {CarPlaySettings.PAUSE_HIDDEN, CarPlaySettings.HW_DECODER, CarPlaySettings.FPS})
     };
@@ -967,10 +989,14 @@ public final class CarPlaySettingsUi {
         private MenuItemController createSetting(AppLinksSettingsMenu nav, int terminal, int key) {
             int label = TEXT_TITLE + labelOffset(key);
             boolean audio = AudioSettings.isAudioKey(key);
-            int hint = label + ((key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX) && AudioSettings.isAmp512() ? 2 : 1);
+            int hint =
+                    label
+                            + ((key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX)
+                                            && AudioSettings.isAmp512()
+                                    ? 2
+                                    : 1);
             /* Only the 5.1.2 Spatial Audio checkbox carries the Dolby badge. */
-            MenuItemController item =
-                    nav.createSettingItem(key == CarPlaySettings.SPATIAL && AudioSettings.isAmp512());
+            MenuItemController item = nav.createSettingItem(key == CarPlaySettings.SPATIAL && AudioSettings.isAmp512());
             CompositeRendererHigh r = new CompositeRendererHigh(item);
             item.setRenderer(r);
             item.setModelID(MODEL_FIRST + key);
@@ -994,9 +1020,15 @@ public final class CarPlaySettingsUi {
                 item.setType(MenuItemController.TYPE_COMBO_BOX);
             }
             if (audio) {
-                item.setInfolineTextIdsDisabled(new int[] {
-                    audio && key >= CarPlaySettings.CENTER && key <= CarPlaySettings.SEAT && AudioSettings.available()
-                        ? hint : TEXT_TITLE + textOffset("audio_unavailable")});
+                item.setInfolineTextIdsDisabled(
+                        new int[] {
+                            audio
+                                            && key >= CarPlaySettings.CENTER
+                                            && key <= CarPlaySettings.SEAT
+                                            && AudioSettings.available()
+                                    ? hint
+                                    : TEXT_TITLE + textOffset("audio_unavailable")
+                        });
                 AudioSettings.registerRow(key, item);
             }
             return item;

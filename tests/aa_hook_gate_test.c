@@ -225,6 +225,47 @@ static void check_audio_probe(const struct aa_profile *profile) {
     audio_probe = enabled = 0;
 }
 
+static int configured_dpi;
+static void fake_video_config(void *sink, int res, int fps, int x, int y, int dpi, int f, int g) {
+    assert(sink && res == 2 && fps == 30 && x == 10 && y == 20 && f == 3 && g == 10000);
+    configured_dpi = dpi;
+}
+
+static void check_main_dpi(void) {
+    static const char *path = AA_UNPINNED_PATH ".dpi";
+    static const struct {
+        const char *text;
+        int expected;
+    } cases[] = {{"", 0},       {"79", 0},      {"80", 80},  {"400\n", 400},       {"401", 0},
+                 {"160dpi", 0}, {"120 160", 0}, {"-120", 0}, {"1200000000000", 0}, {"  140\n", 140}};
+    unsigned char main_sink[0x50] = {0}, cluster[0x50] = {0};
+    unsigned i;
+    unlink(path);
+    assert(read_main_dpi(path) == 0);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        FILE *file = fopen(path, "w");
+        assert(file && fputs(cases[i].text, file) >= 0 && !fclose(file));
+        assert(read_main_dpi(path) == cases[i].expected);
+    }
+
+    real_config = fake_video_config;
+    _ZN9VideoSink25addSupportedConfigurationEiiiiiii(main_sink, 2, 30, 10, 20, 165, 3, 10000);
+    assert(configured_dpi == 165);
+    main_dpi = read_main_dpi(path);
+    unlink(path);
+    /* With the cluster disabled only the main display's density changes. */
+    _ZN9VideoSink25addSupportedConfigurationEiiiiiii(main_sink, 2, 30, 10, 20, 165, 3, 10000);
+    assert(configured_dpi == 140 && !pending);
+    enabled = 1;
+    _ZN9VideoSink25addSupportedConfigurationEiiiiiii(main_sink, 2, 30, 10, 20, 155, 3, 10000);
+    assert(configured_dpi == 140 && pending == main_sink);
+    secondary = cluster;
+    _ZN9VideoSink25addSupportedConfigurationEiiiiiii(cluster, 2, 30, 10, 20, 125, 3, 10000);
+    assert(configured_dpi == 125 && pending == main_sink);
+    pending = secondary = NULL;
+    main_dpi = enabled = 0;
+}
+
 int main(void) {
     const struct aa_profile *p5152 = &profiles[1], *got;
     int pinned;
@@ -245,6 +286,7 @@ int main(void) {
     logfile = NULL;
     aa_verbose = 0;
 
+    check_main_dpi();
     /* Validated combination: pinned, the exact profile. */
     load_receiver(p5152, 0x40000000u);
     got = match_profile(p5152->gal_controller, p5152->gal_vsink_vt, &pinned);
@@ -363,7 +405,8 @@ int main(void) {
     }
 
     check_audio_probe(p5152);
-    puts("aa_hook_gate_test: audio probe gate and forwarding, pinned/unpinned receiver match, receiver mismatch, "
+    puts("aa_hook_gate_test: main DPI and cluster isolation, audio probe gate and forwarding, pinned/unpinned receiver "
+         "match, receiver mismatch, "
          "unpinned marker "
          "(arm, leftover refuses, unwritable, first frame, clean exit), main-screen yield "
          "interposers PASS");

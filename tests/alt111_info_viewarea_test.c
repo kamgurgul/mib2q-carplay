@@ -3,7 +3,8 @@
  * Yandex Maps drew its first cluster frame off-centre until two VIEW presses sent
  * updateViewArea (index + adjacentViewAreas); /info gave only initialViewArea. Now /info
  * carries the same adjacentViewAreas list, and a layout Java sends before the session
- * (bus HELLO) becomes initialViewArea. Runs the shipping builders on a stub CF graph.
+ * (bus HELLO) becomes initialViewArea. Issue #109 exercises the same display's initial
+ * and live nightMode. Runs the shipping builders on a stub CF graph.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -23,6 +24,15 @@ static void s_set_int(CFMutableDictionaryRef d, CFStringRef k, int64_t n) {
 }
 static void s_release(CFTypeRef p) {
     t_release((void *)p);
+}
+static CFTypeRef s_retain(CFTypeRef p) {
+    return t_retain((void *)p);
+}
+static CFTypeID s_type(CFTypeRef p) {
+    return t_type((void *)p);
+}
+static int64_t s_get_int(CFDictionaryRef d, CFStringRef k, OSStatus *err) {
+    return t_get_int((void *)d, (void *)k, err);
 }
 static void s_append(CFMutableArrayRef a, CFTypeRef v) {
     t_append(a, v);
@@ -79,6 +89,110 @@ static test_cf *view_command(unsigned view) {
     return params;
 }
 
+static int stock_calls, cluster_calls, cluster_night, cluster_error;
+static void stock_completion(OSStatus status, CFDictionaryRef response, void *ctx) {
+    assert(status == 0 && !response && ctx == &stock_calls);
+    ++stock_calls;
+}
+
+static OSStatus stock_night(void *s, int night, fn_command_completion_t cb, void *ctx) {
+    assert(s && (night == 0 || night == 1));
+    if (cb) cb(0, NULL, ctx);
+    return 0;
+}
+
+static OSStatus cluster_send(void *s, CFDictionaryRef req, fn_command_completion_t cb, void *ctx) {
+    test_cf *params = get((void *)req, "params");
+    assert(s == g_active_session && ((test_cf *)s)->refs == 3);
+    assert(!strcmp(get((void *)req, "type")->string, "setNightMode"));
+    assert(!strcmp(get(params, "uuid")->string, g_alt_uuid));
+    cluster_night = (int)number(params, "nightMode");
+    ++cluster_calls;
+    if (cluster_error) return cluster_error;
+    cb(0, NULL, ctx);
+    return 0;
+}
+
+static void complete_show(void) {
+    struct alt111_command cmd;
+    struct gen2_command_context *ctx = calloc(1, sizeof(*ctx));
+    assert(ctx && alt111_control_next(&g2_control, monotonic_ms(), &cmd) == ALT111_OK);
+    assert(cmd.type == ALT111_CMD_SHOW);
+    ctx->type = cmd.type;
+    ctx->session = cmd.session;
+    ctx->request = cmd.request;
+    gen2_command_completion(0, NULL, ctx);
+}
+
+static void test_night_mode(void) {
+    test_cf *first = t_new(1), *second = t_new(1), *base = t_new(1), *alt = t_new(1);
+    g_real_set_night = stock_night;
+    g_sendcmd = cluster_send;
+    g2_status_path = "/dev/null";
+    g_desired_view = 0;
+    assert(alt111_control_init(&g2_control, g_view_count) == ALT111_OK);
+    set_active_session(first);
+    add_cluster_night_mode(first, base, alt);
+    assert(!get(alt, "nightMode")); /* no invented default */
+    set_i64(base, "nightMode", 0);
+    add_cluster_night_mode(first, base, alt);
+    assert(number(alt, "nightMode") == 0);
+
+    /* A headlight change between /info and showUI wins over a repeated /info. */
+    assert(AirPlayReceiverSessionSetNightMode(first, 1, stock_completion, &stock_calls) == 0);
+    assert(stock_calls == 1);
+    add_cluster_night_mode(first, base, alt);
+    assert(number(alt, "nightMode") == 1 && number(base, "nightMode") == 0);
+    g2_command_ready = 1;
+    gen2_control_projection_on();
+    gen2_process_night_mode();
+    assert(cluster_calls == 0);
+    complete_show();
+    gen2_process_night_mode();
+    gen2_process_night_mode();
+    assert(cluster_calls == 1 && cluster_night == 1);
+
+    assert(AirPlayReceiverSessionSetNightMode(first, 0, NULL, NULL) == 0);
+    gen2_process_night_mode();
+    assert(cluster_calls == 2 && cluster_night == 0);
+    assert(alt111_control_reshow(&g2_control, g2_control_session, 0) == ALT111_OK);
+    complete_show();
+    gen2_process_night_mode();
+    assert(cluster_calls == 3 && cluster_night == 0);
+
+    /* A pending night change and a late callback cannot leak into the next connection. */
+    assert(AirPlayReceiverSessionSetNightMode(first, 1, NULL, NULL) == 0);
+    assert(alt111_control_end(&g2_control, g2_control_session) == ALT111_OK);
+    g2_control_session = 0;
+    set_active_session(NULL);
+    set_active_session(second);
+    gen2_control_projection_on();
+    complete_show();
+    assert(AirPlayReceiverSessionSetNightMode(first, 1, NULL, NULL) == 0);
+    gen2_process_night_mode();
+    assert(cluster_calls == 3);
+    add_cluster_night_mode(second, base, alt);
+    gen2_process_night_mode();
+    assert(cluster_calls == 4 && cluster_night == 0);
+    /* A rejected cluster command leaves stock and the ownership controller alone.
+     * The next request for the same mode still reaches the cluster. */
+    cluster_error = -1;
+    assert(AirPlayReceiverSessionSetNightMode(second, 1, NULL, NULL) == 0);
+    gen2_process_night_mode();
+    gen2_process_night_mode();
+    assert(cluster_calls == 5 && g2_control.shown_ack && !g2_control.failures);
+    cluster_error = 0;
+    assert(AirPlayReceiverSessionSetNightMode(second, 1, NULL, NULL) == 0);
+    gen2_process_night_mode();
+    assert(cluster_calls == 6 && cluster_night == 1);
+    set_active_session(NULL);
+    assert(first->refs == 1 && second->refs == 1);
+    t_release(first);
+    t_release(second);
+    t_release(base);
+    t_release(alt);
+}
+
 int main(int argc, char **argv) {
     char logpath[512];
     test_cf *alt, *params;
@@ -91,6 +205,10 @@ int main(int argc, char **argv) {
     p_CFDictionaryCreateMutable = t_dict_new;
     p_CFDictionarySetValue = s_set;
     p_CFDictionarySetInt64 = s_set_int;
+    p_CFDictionaryGetInt64 = s_get_int;
+    p_CFGetTypeID = s_type;
+    p_CFDictionaryGetTypeID = t_dict_type;
+    p_CFRetain = s_retain;
     p_CFRelease = s_release;
     p_CFArrayCreateMutable = t_array_new;
     p_CFArrayAppendValue = s_append;
@@ -152,5 +270,7 @@ int main(int argc, char **argv) {
 
     puts("AltScreen /info ViewAreas: adjacentViewAreas with initialViewArea, same list as "
          "updateViewArea, layout before the session kept, single view unchanged PASS");
+    test_night_mode();
+    puts("AltScreen nightMode: /info, live UUID updates, showUI replay and reconnect PASS");
     return 0;
 }

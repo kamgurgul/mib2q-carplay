@@ -355,7 +355,8 @@ public final class AudioSettings {
     /* ---- the Audio category ---- */
 
     static boolean isAudioKey(int key) {
-        return key == CarPlaySettings.SPATIAL || key == CarPlaySettings.UPMIX
+        return key == CarPlaySettings.SPATIAL
+                || key == CarPlaySettings.UPMIX
                 || (key >= CarPlaySettings.CENTER && key <= CarPlaySettings.PEAK);
     }
 
@@ -399,8 +400,7 @@ public final class AudioSettings {
     static void syncRowsEnabledState() {
         try {
             boolean enabled = available();
-            for (int k = 0; k < rows.length; k++)
-                if (rows[k] != null) rows[k].setEnabled(enabled && active(k));
+            for (int k = 0; k < rows.length; k++) if (rows[k] != null) rows[k].setEnabled(enabled && active(k));
         } catch (Throwable t) {
             Log.w(TAG, "audio rows update failed: " + t);
         }

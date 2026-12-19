@@ -23,7 +23,7 @@ awk '
         rows++
         total++
     }
-    END { if (pages != 9 || total != 36 || !rows) exit 1 }
+    END { if (pages != 9 || total != 37 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -65,6 +65,17 @@ for sh in $shells; do
     echo 2.3.4 > "$T/st/root/hooks/carplay.version"
     # Exercise the installed switch on a temporary filesystem without mounting the HU.
     sed -e "s|/mnt/app/root/|$T/st/root/|g" -e 's/^    mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^        sync$/        :/' "$R" > "$T/toggle.sh"
+    grep -q '/aa_main_dpi.sh"' "$G/mib2q-carplay.esd" \
+        && grep -q 'run.sh aa_main_dpi$' "$G/scripts/carplay/aa_main_dpi.sh" || fail "$sh" "MMI DPI button"
+    echo 133 > "$T/st/root/aa_cluster.dpi"
+    for dpi in 100 120 140 160 180 200 stock; do
+        "$sh" "$T/toggle.sh" aa_main_dpi > "$T/out" || fail "$sh" "MMI DPI switch"
+        actual=$(cat "$T/st/root/aa_main.dpi" 2>/dev/null) || actual=stock
+        [ "$actual" = "$dpi" ] && [ "$(cat "$T/st/root/aa_cluster.dpi")" = 133 ] \
+            || fail "$sh" "MMI DPI expected $dpi, cockpit expected 133"
+        CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+        grep -q "MMI DPI for next connection: $dpi$" "$T/out" || fail "$sh" "MMI DPI status"
+    done
     grep -q '/aa_audio_probe.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_audio_probe$' "$G/scripts/carplay/aa_audio_probe.sh" \
         || fail "$sh" "missing audio probe button or dispatcher action"

@@ -31,7 +31,9 @@ public final class CarPlaySettingsTest {
             s.set(key, CarPlaySettings.defaultValue(key));
         }
         check(root.list().length == 1 && new File(root, "root").list().length == 0, "defaults remove overrides");
-        check(java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[]{3,1,1,0,0,0,0}), "neutral controls");
+        check(
+                java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[] {3, 1, 1, 0, 0, 0, 0}),
+                "neutral controls");
         AudioSettings.setAmpModeForTest("external", 17);
         check(AudioSettings.upmixPayload()[6] == 1, "Bose identification");
         AudioSettings.setAmpModeForTest("external_512", 21);
@@ -40,7 +42,7 @@ public final class CarPlaySettingsTest {
         AudioSettings.onSelected(CarPlaySettings.SEAT, 1);
         AudioSettings.onSelected(CarPlaySettings.MATCH, 1);
         AudioSettings.onSelected(CarPlaySettings.PEAK, 1);
-        check(java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[]{3,2,0,1,1,1,0}), "J525 controls");
+        check(java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[] {3, 2, 0, 1, 1, 1, 0}), "J525 controls");
         File version = new File(root, "root/hooks/carplay.version");
         check(version.getParentFile().mkdirs(), "version directory");
         check(s.installedVersion().equals(com.luka.carplay.core.CarPlayApp.BUILD_ID), "build fallback");

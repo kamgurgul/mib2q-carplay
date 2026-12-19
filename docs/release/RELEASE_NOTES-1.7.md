@@ -72,6 +72,9 @@ for 600 ms for the Audi function. Turn it off to open CarPlay as soon as you pre
 
 ## Other changes
 
+- **GEM → CarPlay-RGI → Android Auto map → Android Auto MMI DPI** cycles through
+  stock, 100, 120, 140, 160, 180 and 200 DPI. Lower values fit more on the main screen.
+  Reconnect Android Auto to apply the change. The cockpit map keeps its own density.
 - **CarPlay settings → Display and maps → Always Dark** requests night
   mode on both CarPlay displays. Turn it off to follow the MMI again.
 - Built-in wireless CarPlay now sends live call states to the cockpit phone tab.

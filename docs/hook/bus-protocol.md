@@ -56,9 +56,11 @@ No application heartbeat on this leg - Java relies on TCP FIN/RST + `setKeepAliv
   AltScreen hook in the same process (`altscreen111_*`, resolved with `dlsym`; dropped without it).
   `CMD_TEL` (0x0117) and `CMD_VEHICLE` (0x0118): [phone-and-vehicle](phone-and-vehicle.md).
   `CMD_ALT_APPEARANCE` (0x0114) and `CMD_ALT_UICTX` (0x0115) are reserved MHI3 ids with no
-  handler: the CarPlay command format for a per-display appearance is not known (the phone's
-  night mode is session-wide). **Always Dark** overrides the CarPlay startup and live
-  night requests. With the switch off, both follow the MMI.
+  handler. The AltScreen hook reads the initial `nightMode` from AirPlay `/info` and mirrors
+  `AirPlayReceiverSessionSetNightMode` changes to the cockpit with a UUID-addressed
+  `setNightMode` command. It reapplies the current mode when the phone acknowledges
+  `showUI`. **Always Dark** overrides the CarPlay startup and live requests. With the
+  switch off, both follow the MMI.
 
 ## ⚙️ Threads (hook side)
 
