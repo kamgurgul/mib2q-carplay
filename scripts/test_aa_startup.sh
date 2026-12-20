@@ -29,12 +29,12 @@ EOF
     chmod +x "$T/s/apps/gal" "$T/s/hooks/carplay_monitor.sh"
 }
 
-run() {   # $1 shell; output in $T/out, monitor record in $T/mon
+run() {   # $1 shell, $2 wireless mode (default wired); output in $T/out, monitor record in $T/mon
     rm -f "$T/out" "$T/mon"
     ( cd /
       OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \
       OWNER_FILE=$T/s/owner AA_OFF_MARKER=$T/s/aa_cluster.off LD_PRELOAD= \
-      AA_MAIN_DPI_FILE=$T/s/aa_main.dpi "$1" "$SRC" -x arg2 )
+      AA_WIRELESS_MODE=${2:-0} AA_MAIN_DPI_FILE=$T/s/aa_main.dpi "$1" "$SRC" -x arg2 )
 }
 
 wait_mon() { i=0; while [ ! -s "$T/mon" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; }
@@ -65,7 +65,7 @@ for sh in $shells; do
     grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: wired off"
     echo 120 > "$T/s/aa_main.dpi"
     for wireless in 0 1; do
-        AA_WIRELESS_MODE=$wireless run "$sh" || fail "$sh" "DPI only"
+        run "$sh" "$wireless" || fail "$sh" "DPI only"
         wait_mon
         grep -q "^preload=$T/s/hooks/libaa_cluster_hook.so$" "$T/out" && grep -q "^dpi_only=1$" "$T/out" \
             && grep -q '^hook=$' "$T/out" && grep -q '^video=0$' "$T/mon" || fail "$sh" "MMI DPI without cluster"
