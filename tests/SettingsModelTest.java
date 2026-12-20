@@ -80,8 +80,7 @@ public final class SettingsModelTest {
             position++;
         }
         MenuItemController favorites = (MenuItemController) menu.getChild(position);
-        if (favorites.getLabelId() != CarPlaySettingsUi.TEXT_FAV_BUTTONS)
-            throw new AssertionError("favorites entry");
+        if (favorites.getLabelId() != CarPlaySettingsUi.TEXT_FAV_BUTTONS) throw new AssertionError("favorites entry");
         MenuItemController footer = (MenuItemController) menu.getChild(position + 1);
         if (menu.getChildrenSize() != position + 2
                 || footer.isFocusable()

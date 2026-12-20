@@ -1084,8 +1084,7 @@ public final class CarPlaySettingsUi {
             }
             menu.addWithPosition(
                     nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950, null), position++);
-            menu.addWithPosition(
-                    nav.createSectionHeader(TEXT_TITLE + textOffset("version"), 2509939, false), position);
+            menu.addWithPosition(nav.createSectionHeader(TEXT_TITLE + textOffset("version"), 2509939, false), position);
         }
 
         private static void registerScreenView(AbstractScreenWidget screen, int modelId, HMIView item) {
