@@ -4,8 +4,8 @@
 iPhone apps from favorite buttons 1–8 and choose when turns appear on the cockpit and HUD.
 Cars with a Bang & Olufsen or Bose amplifier get Spatial Audio and UpMix.
 
-**Connection Manager → Options → CarPlay settings** shows the installed version above
-the new categories. In GEM, open **CarPlay-RGI → Installed version, audio and cluster video status**.
+**Connection Manager → Options → CarPlay settings** shows the installed version at the
+bottom of the menu. In GEM, open **CarPlay-RGI → Installed version, audio and cluster video status**.
 
 ## Spatial Audio and UpMix
 

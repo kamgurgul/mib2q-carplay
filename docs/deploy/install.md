@@ -211,7 +211,7 @@ Instead of swapping the `/mod` folder for every action, install the GEM menu onc
    **M.I.B. -> Advanced Settings -> Run Custom Script**, reboot.
 2. Open **CarPlay-RGI → Installed version, audio and cluster video status**. The first line
    shows the installed version. In the MMI, open **Connection Manager → Options → CarPlay settings**
-   to see it above the categories.
+   to see it at the bottom of the menu.
 
 The installer stores the payload's `VERSION` in `/mnt/app/root/hooks/carplay.version`.
 If the file is absent, GEM reports `unknown` and the MMI displays the Java build ID.

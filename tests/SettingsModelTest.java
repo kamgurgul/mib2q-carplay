@@ -62,12 +62,7 @@ public final class SettingsModelTest {
         Method build = factory.getClass().getDeclaredMethod("buildCarPlaySettingsScreen", Screen.class, int.class);
         build.setAccessible(true);
         build.invoke(factory, screen, 0);
-        MenuItemController header = (MenuItemController) menu.getChild(0);
-        if (header.isFocusable()
-                || !factory.getText(header.getLabelId())
-                        .equals("Version " + CarPlaySettings.onUnit().installedVersion()))
-            throw new AssertionError("version header");
-        int position = 1;
+        int position = 0;
         for (CarPlaySettingsUi.Category page : CarPlaySettingsUi.CATEGORIES) {
             if (!page.visible(WirelessSettings.installed(), AudioSettings.INCLUDED)) continue;
             MenuItemController entry = (MenuItemController) menu.getChild(position);
@@ -85,8 +80,14 @@ public final class SettingsModelTest {
             position++;
         }
         MenuItemController favorites = (MenuItemController) menu.getChild(position);
-        if (menu.getChildrenSize() != position + 1 || favorites.getLabelId() != CarPlaySettingsUi.TEXT_FAV_BUTTONS)
+        if (favorites.getLabelId() != CarPlaySettingsUi.TEXT_FAV_BUTTONS)
             throw new AssertionError("favorites entry");
+        MenuItemController footer = (MenuItemController) menu.getChild(position + 1);
+        if (menu.getChildrenSize() != position + 2
+                || footer.isFocusable()
+                || !factory.getText(footer.getLabelId())
+                        .equals("Version " + CarPlaySettings.onUnit().installedVersion()))
+            throw new AssertionError("version footer");
         favorites.keyPressed(new KeyEvent(null, KeyEvent.KEY_PRESSED, 17, 0));
         MenuItemController refresh = (MenuItemController) menu.getChild(0);
         if (refresh.getLabelId() != CarPlaySettingsUi.TEXT_FAV_REFRESH) throw new AssertionError("app picker");

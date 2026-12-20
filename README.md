@@ -101,7 +101,7 @@ CarPlay or Android Auto automatically.
   the phone map and the native Audi map. The choice survives phone reconnects and car
   restarts, and is shared by CarPlay and Android Auto. Phone map is the default.
 - **CarPlay settings in the MMI** (*Connection Manager → Options → CarPlay settings*) shows
-  the installed version at the top. Open a category and press **Back** to return to it.
+  the installed version at the bottom. Open a category and press **Back** to return to it.
   *Assign app to favorite button* stays on the main page. The menu builds on luka-dev's 2026-10-29
   release and includes 25 complete translations. Other languages use English. Shared controls use the
   same files as GEM. Host tests pass and in-car validation is pending.

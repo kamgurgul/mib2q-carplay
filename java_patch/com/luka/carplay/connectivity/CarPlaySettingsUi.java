@@ -1071,8 +1071,6 @@ public final class CarPlaySettingsUi {
             boolean wireless = WirelessSettings.installed();
             AppLinksSettingsMenu nav = new AppLinksSettingsMenu(getFramework(), screen, menu, terminal);
             int position = 0;
-            menu.addWithPosition(
-                    nav.createSectionHeader(TEXT_TITLE + textOffset("version"), 2509939, false), position++);
             for (int i = 0; i < CATEGORIES.length; i++) {
                 Category category = CATEGORIES[i];
                 if (!category.visible(wireless, AudioSettings.INCLUDED)) continue;
@@ -1085,7 +1083,9 @@ public final class CarPlaySettingsUi {
                 menu.addWithPosition(nav.createMainEntryItem(category.title, -1, 2509940 + i, rows), position++);
             }
             menu.addWithPosition(
-                    nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950, null), position);
+                    nav.createMainEntryItem(TEXT_FAV_BUTTONS, TEXT_FAV_BUTTONS_HINT, 2509950, null), position++);
+            menu.addWithPosition(
+                    nav.createSectionHeader(TEXT_TITLE + textOffset("version"), 2509939, false), position);
         }
 
         private static void registerScreenView(AbstractScreenWidget screen, int modelId, HMIView item) {
