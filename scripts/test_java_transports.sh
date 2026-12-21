@@ -70,7 +70,11 @@ done
 
 # Save 034: wired USB Android Auto hands over cleanly over active/activating Wireless CarPlay.
 "$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
-    -d "$TEST_DIR" "$PROJECT_DIR/tests/UsbAndroidAutoHandoverTest.java" "$PROJECT_DIR/tests/SmartphoneDeleteTest.java"
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/UsbAndroidAutoHandoverTest.java" "$PROJECT_DIR/tests/SmartphoneDeleteTest.java" \
+    "$PROJECT_DIR/tests/PhoneReminderTest.java" \
+    "$PROJECT_DIR/tests/stubs/reminder/de/mib/swdiagnosis/wirelesscharging/IWirelessChargingDiagComponent.java"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    com.luka.carplay.core.PhoneReminderTest "$TEST_DIR/reminder.conf"
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \
     com.luka.carplay.core.SmartphoneDeleteTest "$TEST_DIR/delete-policy"
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" \

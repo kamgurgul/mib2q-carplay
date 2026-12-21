@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.jar.JarFile;
 
-public final class SmartphoneDeletePatch implements Opcodes {
+public final class SmartphonePatch implements Opcodes {
     private static final String CONTROL = "de/audi/app/terminalmode/device/TMDeviceControl";
     private static final String MANAGER = CONTROL + "$IDeviceControlToDeviceManager";
     private static final String DEVICE = "de/audi/atip/interapp/terminalmode/TerminalModeDevice";
@@ -97,10 +97,53 @@ public final class SmartphoneDeletePatch implements Opcodes {
         throw new IllegalStateException("Missing stock smartphone property");
     }
 
+    // Keep Audi's active flag intact for the popup. Filter only its contribution to the sound.
+    private static void patchReminder(JarFile jar, Path out) throws Exception {
+        String handler = "de/audi/app/wirelesscharging/core/ReminderPopupHandler";
+        String policy = "com/luka/carplay/core/PhoneReminder";
+        String type = "L" + policy + ";";
+        ClassNode owner = read(jar, handler);
+        ClassNode listener = read(jar, handler + "$ReminderTMUpdateListener");
+        InsnList update = method(listener, "updateActiveDeviceState", "(L" + DEVICE + ";)V").instructions;
+        InsnList sound = method(owner, "isSoundReminderRequired", "()Z").instructions;
+        FieldInsnNode active = null;
+        for (AbstractInsnNode insn : sound.toArray()) {
+            if (insn.getOpcode() != GETFIELD) continue;
+            FieldInsnNode field = (FieldInsnNode) insn;
+            if (handler.equals(field.owner) && "isTerminalModeActive".equals(field.name) && "Z".equals(field.desc)) {
+                if (active != null) throw new IllegalStateException("Ambiguous reminder sound check");
+                active = field;
+            }
+        }
+        if (active == null) throw new IllegalStateException("Missing reminder sound check");
+        if (listener.fields.stream().noneMatch(f -> f.name.equals("this$0") && f.desc.equals("L" + handler + ";")))
+            throw new IllegalStateException("Missing reminder listener owner");
+
+        owner.fields.add(new FieldNode(ACC_VOLATILE, "phoneReminder", type, null, null));
+        InsnList track = new InsnList();
+        track.add(new VarInsnNode(ALOAD, 0));
+        track.add(new FieldInsnNode(GETFIELD, listener.name, "this$0", "L" + handler + ";"));
+        track.add(new InsnNode(DUP));
+        track.add(new FieldInsnNode(GETFIELD, handler, "phoneReminder", type));
+        track.add(new VarInsnNode(ALOAD, 1));
+        track.add(new MethodInsnNode(INVOKESTATIC, policy, "update", "(" + type + "L" + DEVICE + ";)" + type, false));
+        track.add(new FieldInsnNode(PUTFIELD, handler, "phoneReminder", type));
+        update.insert(track);
+
+        InsnList filter = new InsnList();
+        filter.add(new VarInsnNode(ALOAD, 0));
+        filter.add(new FieldInsnNode(GETFIELD, handler, "phoneReminder", type));
+        filter.add(new MethodInsnNode(INVOKESTATIC, policy, "requiresSound", "(Z" + type + ")Z", false));
+        sound.insert(active, filter);
+        write(out, owner);
+        write(out, listener);
+    }
+
     public static void main(String[] args) throws Exception {
         try (JarFile jar = new JarFile(args[0])) {
             patchDelete(jar, Paths.get(args[1]));
             patchMenu(jar, Paths.get(args[1]));
+            patchReminder(jar, Paths.get(args[1]));
         }
     }
 }

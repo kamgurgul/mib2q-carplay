@@ -78,9 +78,9 @@ MSYS_NO_PATHCONV=1 docker run --rm \
     echo "$GEN/$settings" >> "$SRCLIST"
   fi
   javac -implicit:none -source 1.4 -target 1.4 -cp "$CP" -sourcepath "$GEN:$SRC" -d "$OUT" -Xlint:-options @"$SRCLIST"
-  javac -XDignore.symbol.file -d "$GEN" /src/scripts/SmartphoneDeletePatch.java /src/scripts/PresetPatch.java \
+  javac -XDignore.symbol.file -d "$GEN" /src/scripts/SmartphonePatch.java /src/scripts/PresetPatch.java \
       /src/scripts/ThreeDModePatch.java /src/scripts/AudioLatencyPatch.java
-  java -cp "$GEN" SmartphoneDeletePatch "/stock/$STOCK_JAR_NAME" "$OUT"
+  java -cp "$GEN" SmartphonePatch "/stock/$STOCK_JAR_NAME" "$OUT"
   java -cp "$GEN" PresetPatch "/stock/$STOCK_JAR_NAME" "$OUT"
   if [ "$AUDIO" = 1 ]; then
     # Sound processing profiles: stock ThreeDMode keeps the 3D effect the owner chose on CarPlay connect.

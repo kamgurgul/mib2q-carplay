@@ -7,6 +7,11 @@ Cars with a Bang & Olufsen or Bose amplifier get Spatial Audio and UpMix.
 **Connection Manager → Options → CarPlay settings** shows the installed version at the
 bottom of the menu. In GEM, open **CarPlay-RGI → Installed version, audio and cluster video status**.
 
+The MMI skips the spoken phone reminder when only wireless CarPlay or Android Auto
+is active. The visual reminder stays unchanged. Wired projection, a phone detected
+in the charging tray and a phone connected by both USB and Bluetooth still follow
+the Audi reminder settings.
+
 ## Spatial Audio and UpMix
 
 With an external amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays in

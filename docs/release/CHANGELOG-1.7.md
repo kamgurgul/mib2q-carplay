@@ -11,6 +11,8 @@ for setup and upgrade guidance. In-car testing is pending.
   Cycle the main display density in GEM under **Android Auto map** and reconnect
   the phone. The default is stock. The cockpit keeps its own density.
 - **Wireless call controls** use the iPhone’s live iAP2 call list on the Virtual Cockpit.
+- **Phone reminder** skips the spoken alert for wireless-only CarPlay and Android Auto.
+  The visual alert, wired connections and charging tray detection keep their stock behavior.
 
 ### Spatial Audio, Dolby Atmos and UpMix
 
