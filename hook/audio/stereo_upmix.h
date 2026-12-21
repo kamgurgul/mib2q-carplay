@@ -241,6 +241,7 @@ struct spa_stereo_upmix_runtime {
     float _dyn_acc; uint32_t _dyn_acc_n, _dyn_hops;
     float _dyn_energy_short, _dyn_energy_long, _dyn_swell;
     float _dyn_gain;
+    uint32_t _ht_ramp;           /* 0..960 frames, live height gain after the FIFO */
     float _treble_lowpass[SPA_STEREO_UPMIX_OUTPUT_CHANNELS];
     /* Time-domain rear floor (spa_upmix_rear_floor): 220-6000 Hz biquad states
      * for (L, R, C, Ls, Rs), prime pre-delays + 2 Schroeder all-pass sections
@@ -311,7 +312,7 @@ struct spa_stereo_upmix {
     float _tune_from[SPA_UPMIX_TUNE_SLOTS];
     float _tune_target[SPA_UPMIX_TUNE_SLOTS];
     float _tune_t;                   /* 0..1 through the glide */
-    volatile int _height_req;        /* 1 = synthesize TFL/TFR on clear_512 8ch (default 1), 0 = mute height */
+    volatile int _height_req;        /* 1 = play TFL/TFR on clear_512 8ch (default 1), 0 = mute height */
 
     /* A complete 1024-frame stereo packet is staged before output starts.
      * This makes widening safe even when the PCM2 and PCM6 ranges overlap. */

@@ -44,6 +44,9 @@
  */
 #include "aa_hook.h"
 #include "aa_audio_probe.h"
+#ifdef AA_UPMIX_LAB
+#include "aa_upmix.h"
+#endif
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -809,6 +812,9 @@ __attribute__((constructor)) static void aa_hook_init(void) {
     if (aa_marker(AA_MARKER_AUDIO_PROBE)) {
         audio_probe = audio_matches(p, pinned);
         aa_log("audio.probe %s profile=%s", audio_probe ? "enabled" : "disabled reason=audio_abi", profile_name);
+#ifdef AA_UPMIX_LAB
+        if (audio_probe) aa_upmix_start("/mnt/app/root/hooks/scene_masknet_c.bin", AA_UPMIX_LAB);
+#endif
     }
     aa_debug("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");
 }
@@ -816,5 +822,8 @@ __attribute__((constructor)) static void aa_hook_init(void) {
 /* Normal gal exit (session end): an unpinned run that never got a frame did not crash either. */
 __attribute__((destructor)) static void aa_hook_fini(void) {
     if (audio_probe) aa_audio_shutdown();
+#ifdef AA_UPMIX_LAB
+    aa_upmix_finish();
+#endif
     unpinned_done("clean_exit");
 }

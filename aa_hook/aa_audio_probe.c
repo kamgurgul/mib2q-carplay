@@ -9,17 +9,33 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef AA_UPMIX_LAB
+#include "aa_upmix.h"
+static unsigned generation;
+static unsigned next_stream(void) {
+    generation++;
+    if (generation == 0) generation++;
+    return generation;
+}
+#endif
+
 enum { MAX_SINKS = 4, UNBOUND = 256, LOG_LIMIT = 128 };
 
 struct playback {
     int active;
     unsigned session, packets, acks, backwards;
     uint64_t bytes, first_pts, last_pts, max_pts_step, last_ack_ms, max_ack_gap_ms;
+#ifdef AA_UPMIX_LAB
+    unsigned stream;
+#endif
 };
 
 struct media_sink {
     const void *sink;
     unsigned service, channel;
+#ifdef AA_UPMIX_LAB
+    int stereo_at_index_zero, pcm_offer, pcm_setup;
+#endif
     struct playback play;
 };
 
@@ -69,6 +85,12 @@ void aa_audio_config(const void *sink, int index, unsigned rate, unsigned bits, 
     struct media_sink *m;
     pthread_mutex_lock(&lock);
     m = find_sink(sink, 1);
+#ifdef AA_UPMIX_LAB
+    if (m && index == 0) {
+        m->play.stream = 0;
+        m->stereo_at_index_zero = rate == 48000 && bits == 16 && channels == 2;
+    }
+#endif
     if (m)
         TRACE("config slot=%u index=%d rate=%u bits=%u channels=%u", (unsigned)(m - media), index, rate, bits,
               channels);
@@ -90,6 +112,10 @@ void aa_audio_discovery(const void *sink, unsigned service, unsigned codec) {
     m = find_sink(sink, 1);
     if (m) {
         end_playback(m, "discovery");
+#ifdef AA_UPMIX_LAB
+        m->pcm_offer = codec == 1;
+        m->pcm_setup = 0;
+#endif
         m->service = service;
         m->channel = UNBOUND;
         TRACE("discovery slot=%u service=%u codec=%u", (unsigned)(m - media), service, codec);
@@ -108,6 +134,9 @@ void aa_audio_open(unsigned service, unsigned channel) {
             m->channel = UNBOUND;
         }
         if (m->service == service) {
+#ifdef AA_UPMIX_LAB
+            m->pcm_setup = 0;
+#endif
             m->channel = channel;
             TRACE("open service=%u channel=%u", service, channel);
         }
@@ -146,7 +175,14 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
     n -= 2;
     switch (id) {
     case 0x8000:
+#ifdef AA_UPMIX_LAB
+        m->pcm_setup = 0;
+        s->stream = 0;
+#endif
         if (!control((aa_pb){p, n}, &first, NULL)) break;
+#ifdef AA_UPMIX_LAB
+        m->pcm_setup = first == 1;
+#endif
         TRACE("setup channel=%u codec=%u", m->channel, first);
         return;
     case 0x8001:
@@ -154,6 +190,10 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
         end_playback(m, "restart");
         s->active = 1;
         s->session = first;
+#ifdef AA_UPMIX_LAB
+        /* Only the measured P5152 PCM offer. Never feed an encoded or discrete stream to SCENE. */
+        if (m->stereo_at_index_zero && m->pcm_offer && m->pcm_setup && index == 0) s->stream = next_stream();
+#endif
         TRACE("start channel=%u session=%u index=%u", m->channel, first, index);
         return;
     case 0x8002: end_playback(m, "stop"); return;
@@ -163,6 +203,13 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
         if (!s->active) return;
         if (n <= 8) break;
         for (i = 0; i < 8; i++) pts = (pts << 8) | p[i];
+#ifdef AA_UPMIX_LAB
+        if (s->stream) {
+            /* Measured PTS increments are about 42667 us per 2048-frame packet. */
+            if (s->packets && (pts <= s->last_pts || pts - s->last_pts > 100000)) s->stream = next_stream();
+            aa_upmix_submit(s->stream, p + 8, n - 8);
+        }
+#endif
         if (!s->packets)
             s->first_pts = pts;
         else if (pts < s->last_pts)
@@ -176,6 +223,9 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
         return;
     default: return;
     }
+#ifdef AA_UPMIX_LAB
+    s->stream = 0;
+#endif
     TRACE("invalid channel=%u id=0x%04x bytes=%u", m->channel, id, n);
 }
 

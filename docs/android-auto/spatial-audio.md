@@ -1,30 +1,65 @@
-# Android Auto spatial audio plan
+# Android Auto audio on MHI2Q
 
-**Media probe implemented · 16 December 2026 · MHI2Q · car validation pending**
+**20 December 2026 · Wired P5152 baseline captured · UpMix lab builds available**
 
-Start with wired Android Auto on P5152 / MU1329 and an external amplifier.
-The first playback target is **discrete 5.1 music**. Keep stereo as the default.
-Treat 5.1.2, wireless playback and stereo UpMix as separate milestones.
-
-**First decision** — Can a phone deliver independent channels or a supported
-spatial bitstream over Android Auto projection? Collect evidence before changing
-the installed audio driver. If the source stays stereo, the existing SCENE engine
-could provide an optional UpMix feature. That result would still be stereo at
-the source.
+The first target is stereo UpMix on the external amplifier. The current lab hook
+renders a copy of the media stream and reports measurements. Audible playback
+still uses the stock stereo path. Native surround is a separate investigation.
 
 ## What we know
 
 | Boundary | Evidence | Consequence |
 | --- | --- | --- |
 | Phone | [Google](https://blog.google/products-and-platforms/platforms/android/android-in-cars-updates/) and [Dolby](https://professional.dolby.com/music/dolby-atmos-for-cars/press/) announced Atmos for supported apps and cars. Google's initial list omits Audi. Neither announcement specifies the projection payload. | Verify the phone, app and receiver combination. An app badge or an Android Automotive OS playback test cannot establish what crosses the Android Auto link. |
-| Receiver | In local run 020, `aa_cluster_hook.log` shows the [cluster hook](../../aa_hook/aa_hook.c) requesting 4.3, the phone replying 6.1 and stock `gal` seeing 1.7. | Record all three versions. The reply alone says nothing about the negotiated audio format. |
-| Audio output | In `carplay_logs/carplay_logs_aa/020/sloginfo_mmx.txt`, lines 4222–4250, 4355, 4395 and 4411 show `mpl6_gal_ent`, 48 kHz, stereo, 16 bits, 3,072-byte fragments, SAD mask `0xc0` and the CSD attachment. | This establishes the Audi output baseline. We still need the phone's selected configuration. |
+| Receiver | In the wired 20 December capture, the hook requested 4.3, the phone replied 6.2 and stock `gal` saw 1.7. The only recorded media offer was index 0, 48 kHz, 16-bit stereo. The phone selected index 0 on channel 5 with codec 1. | The phone had no surround option in this session. Its version reply alone does not establish support. |
+| Audio output | At the media attach, `mpl6_gal_ent` reported a minimum and maximum of two channels, 48 kHz, 3,072-byte fragments, 16-bit samples and SAD mask `0xc0`. | This Android Auto path remains stereo even with the CarPlay amplifier setting `external_512`. |
 | Driver | The stock and six-channel builds of `deva-ctrl-qc.so` in `deploy/deva-ctrl-qc/` have identical 48-byte records for DEVA ID 5 at file offset `0xa6e34`. The [CarPlay patch](../stock-patches/deva-ctrl-qc.so.md) widens ID 4 at `0xa6e04`. | Android Auto needs its own route validation and likely a driver extension. Keep `GAL_MEDIA` (156) and its focus. CarPlay uses `DIO_MEDIA` (162) and `mpl5_dio_ent`. |
 
 The [CarPlay audio port](../audio/README.md) provides output and DSP reference
 code. Its car validation in this fork is pending. Android Auto runs in `gal`,
 so leave AirPlay type 103, APAC, CarPlay timing and the CarPlay focus policy
 in their existing process.
+
+### Measured stereo baseline
+
+Local capture `2026-12-20/001`, lines 2–16 of `tmp/aa_cluster_hook.log` and
+3545–3685 of `sloginfo_mmx.txt`, covers 2,560 packets through the last summary.
+Subtract the first payload from the last total to measure the interval between
+summaries. The result is (20,971,520 − 8,192) / 109.196 = 191,979 bytes/s,
+consistent with stereo PCM at 192,000 bytes/s. No timestamps ran backwards.
+The ACK counters stayed zero and no final stop was logged. We cannot infer
+ACK latency or total session duration. The probe does not identify the player.
+
+### Try the UpMix lab build
+
+Run the host regression or cross-compile an isolated QNX hook from the repository root.
+
+```sh
+sh scripts/test_aa_upmix.sh
+bash scripts/build_aa_hook.sh --upmix-lab 6
+bash scripts/build_aa_hook.sh --upmix-lab 8
+```
+
+The two artifacts live in `build/aa-upmix-lab-6/` and `build/aa-upmix-lab-8/`.
+The usual build and SD-card package exclude this code. In a lab build, the
+[worker](../../aa_hook/aa_upmix.c) requires the same pinned receiver and opt-in
+probe as below, plus a valid installed `/mnt/app/root/hooks/scene_masknet_c.bin`.
+Use 6 for the stock 5.1 profile or 8 for the upgraded J525 5.1.2 profile.
+The choice selects DSP geometry only. It never requests more channels from the phone.
+
+The worker processes copies of confirmed index-0 stereo PCM with the Natural
+preset and bass assist. Three 2,048-frame packets produce eight 768-frame
+periods. A full or busy four-packet queue drops the copy. A new stream, dropped
+copy or timestamp discontinuity resets the DSP and partial period before reuse.
+Only the stock receiver writes audio and acknowledges frames. No PCM is saved.
+
+Look for `audio.upmix shadow` in the same log after eight periods and every
+512 periods thereafter. Check `drops`, `resets`, and `late` (DSP calls over
+16 ms). `worst_us` measures the DSP call, excluding queue delay and output I/O.
+`peak_q31` lists cumulative absolute peaks in L, R, C, LFE, Ls, Rs, TFL, TFR
+order. Height slots stay zero for 5.1. These measurements describe synthesized
+audio in memory. Confirm CPU headroom on QNX and [verify the output route](#3-prove-the-audi-route-independently)
+before enabling audible playback.
 
 ## 1. Observe one complete session
 
@@ -84,6 +119,35 @@ transport. Confirm the probe leaves discovery bytes, flow control and playback
 unchanged. A stereo result with a stereo-only offer is inconclusive.
 
 ## 2. Establish what the phone can send
+
+A December [Amazon Music observation in a Mahindra XEV 9e](https://www.androidauthority.com/android-auto-dolby-atmos-3746240/)
+makes that app a candidate for a comparison run. The report shows a badge and
+a listening impression. It provides no capture of the transport. Android's
+[spatialization API](https://developer.android.com/media/grow/spatial-audio)
+describes the active phone route. It cannot verify independent channels at GAL.
+
+The [community protocol reference](https://github.com/mrmees/open-android-auto/blob/main/docs/protocol-reference.md)
+identifies codec 1 as PCM and describes repeated configurations containing rate,
+depth and channel count. A count alone leaves speaker order unresolved. First
+compare the same app and phone against the current stereo offer, then vary only
+the offer on the bench. Keep UpMix disabled during native channel tests.
+
+Generate a 12-second reference with FFmpeg. Each two-second window contains a
+one-second burst on just one channel, in L, R, C, LFE, Ls, Rs order. Check the
+incoming PCM before any DSP for the same separation. A player can downmix a
+local 5.1 file before projection.
+
+```sh
+mkdir -p build
+tones=
+i=0
+for hz in 440 550 660 60 770 880; do
+    tones="${tones}${tones:+|}0.05*sin(2*PI*$hz*t)*between(t\,$i.5\,$((i+1)).5)"
+    i=$((i+2))
+done
+ffmpeg -v error -f lavfi -i "aevalsrc=$tones:s=48000:d=12:c=5.1(side)" \
+    -af 'afade=t=in:st=0.5:d=0.02' -c:a pcm_s16le -n build/aa-51-channel-id.wav
+```
 
 Use a bench receiver that can consume or discard test media and acknowledge it
 at the right cadence. Keep unknown formats away from the stock stereo renderer.

@@ -19,6 +19,11 @@ With an external amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio p
 In GEM, look for `AUDIO_AMP_MODE=external_512` and `output=8ch` during playback.
 The input changes with the track. Reconnect the iPhone after changing **Spatial Audio**.
 
+On upgraded J525 systems, try an Atmos track first after connecting. The MMI now
+announces all eight channels before playback starts. During stereo UpMix, switching
+height on or off fades only the two height channels. A lower peak limit leaves
+more headroom for synthesized height when MMI 3D is set to High.
+
 Open **CarPlay settings → Audio** to try **Natural**, the new default UpMix preset.
 Existing saved values keep their meaning. If you previously used the old default
 without a saved file, select **Intense** to restore that preset. **Off** and

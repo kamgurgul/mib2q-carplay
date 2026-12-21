@@ -2938,7 +2938,7 @@ static void test_upmix_profiles_stock_51_and_clear_512(void)
     }
 
     /* 3. clear_512 native 8ch 5.1.2 height synthesis: NORMAL/INTENSE glide, decorrelation,
-     *    <500 Hz HP rejection, 0.48 FS height rail ceiling, F32/S32/S16, and OFF bypass. */
+     *    <500 Hz HP rejection, 0.29 FS height rail ceiling, F32/S32/S16, and OFF bypass. */
     rng = UINT32_C(0xCAFE5128);
     for (i = 0; i < N; ++i) {
         double t = (double)i / 48000.0;
@@ -3013,7 +3013,7 @@ static void test_upmix_profiles_stock_51_and_clear_512(void)
         assert(nz32 && nz16);
     }
 
-    /* 4. Height rail ceiling (0.48 FS) under hot 0 dBFS + +12 dB SoundCheck gain. */
+    /* 4. Height rail ceiling (0.29 FS) under hot 0 dBFS + +12 dB SoundCheck gain. */
     for (i = 0; i < BLOCK; ++i) gain_hot[i] = 4.0f;
     for (f = 0; f < N; f += BLOCK) {
         size_t n = N - f < BLOCK ? N - f : BLOCK;
@@ -3024,7 +3024,7 @@ static void test_upmix_profiles_stock_51_and_clear_512(void)
     for (i = 0; i < N; ++i) {
         float hl = fabsf(out8_a[i * CH8 + SPA_STEREO_UPMIX_CHANNEL_TFL]);
         float hr = fabsf(out8_a[i * CH8 + SPA_STEREO_UPMIX_CHANNEL_TFR]);
-        assert(hl <= 0.481f && hr <= 0.481f);
+        assert(hl <= 0.290f && hr <= 0.290f);
         /* Diagonal bus bounds: 1.339 * |Ls/Rs| <= 32275 / 32768 = 0.985 */
         assert(1.3390f * fabsf(out8_a[i * CH8 + 4]) <= 0.986f);
         assert(1.3390f * fabsf(out8_a[i * CH8 + 5]) <= 0.986f);
@@ -3079,6 +3079,66 @@ static void test_upmix_profiles_stock_51_and_clear_512(void)
         assert(out8_a[i * CH8 + SPA_STEREO_UPMIX_CHANNEL_TFL] == 0.0f);
         assert(out8_a[i * CH8 + SPA_STEREO_UPMIX_CHANNEL_TFR] == 0.0f);
     }
+}
+
+static void test_click_free_height_toggle_ramp(void)
+{
+    enum { N = 12288, BLOCK = 256, CH8 = SPA_STEREO_UPMIX_MAX_OUTPUT_CHANNELS };
+    static struct spa_stereo_upmix st_ref, st_tog;
+    static float in[N * 2], out_ref[N * CH8], out_tog[N * CH8];
+    struct spa_stereo_upmix_config cfg;
+    size_t i, f;
+    float max_err = 0.0f, peak = 0.0f;
+    uint32_t rng = UINT32_C(0xCAFE5128);
+
+    /* Decorrelated stereo noise keeps both height channels active through the toggle. */
+    for (i = 0; i < N * 2; ++i) {
+        rng = rng * UINT32_C(1664525) + UINT32_C(1013904223);
+        in[i] = ((float)((int32_t)(rng >> 16) - 32768)) * (0.25f / 32768.0f);
+    }
+
+    spa_stereo_upmix_default_config(&cfg);
+    cfg.backend = SPA_STEREO_UPMIX_SCENE;
+    spa_stereo_upmix_config_set_profile(&cfg, SPA_UPMIX_PROFILE_CLEAR_512);
+    /* Setter order check: calling set_vehicle_scene AFTER set_profile(CLEAR_512) must keep bleed_cancel == 0. */
+    spa_stereo_upmix_config_set_vehicle_scene(&cfg);
+    assert(cfg.scene.bleed_cancel == 0.0f);
+    spa_stereo_upmix_config_set_output_channels(&cfg, CH8);
+    cfg.level = SPA_UPMIX_LEVEL_INTENSE;
+    assert(spa_stereo_upmix_init(&st_ref, &cfg) == SPA_STEREO_UPMIX_OK);
+    assert(spa_stereo_upmix_init(&st_tog, &cfg) == SPA_STEREO_UPMIX_OK);
+
+    for (f = 0; f < N; f += BLOCK) {
+        /* Fade out completely, then reverse direction 256 samples into the fade-in. */
+        if (f == 4096) spa_stereo_upmix_set_height_enabled(&st_tog, 0);
+        if (f == 6144) spa_stereo_upmix_set_height_enabled(&st_tog, 1);
+        if (f == 6400) spa_stereo_upmix_set_height_enabled(&st_tog, 0);
+        assert(spa_stereo_upmix_process_gain_f32(&st_ref, in + f * 2, BLOCK, out_ref + f * CH8, BLOCK, NULL) == SPA_STEREO_UPMIX_OK);
+        assert(spa_stereo_upmix_process_gain_f32(&st_tog, in + f * 2, BLOCK, out_tog + f * CH8, BLOCK, NULL) == SPA_STEREO_UPMIX_OK);
+    }
+    /* The six bed channels must be identical across the whole transition. */
+    for (i = 0; i < N; ++i)
+        assert(!memcmp(out_ref + i * CH8, out_tog + i * CH8, 6 * sizeof(float)));
+    /* Check both height channels against an uninterrupted render through the
+     * complete fade, silence, restart and reversal. Require audible input. */
+    for (i = 4096; i < N; ++i) {
+        size_t ch;
+        unsigned r = 0;
+        if (i < 4096 + 960) r = 959 - (i - 4096);
+        if (i >= 6144 && i < 6400) r = i - 6144 + 1;
+        if (i >= 6400 && i < 6656) r = 255 - (i - 6400);
+        float w = 0.5f * (1.0f - cosf(3.14159265358979323846f * (float)r / 960.0f));
+        for (ch = 6; ch < CH8; ++ch) {
+            float ref = out_ref[i * CH8 + ch], sample = out_tog[i * CH8 + ch];
+            float err = fabsf(sample - ref * w);
+            if (i < 4128 && fabsf(ref) > peak) peak = fabsf(ref);
+            if (!r) assert(sample == 0.0f);
+            assert(isfinite(err));
+            if (err > max_err) max_err = err;
+        }
+    }
+    assert(peak > 0.01f);
+    assert(max_err < 1e-4f);
 }
 
 static void test_live_height_toggle_on_clear_512(void)
@@ -3207,7 +3267,7 @@ static void test_natural_controls(void)
         assert(spa_stereo_upmix_process_gain_f32(&s, in, 512, out, 512, NULL) == 0);
         if (!block) assert(s.trim[2] > 1.0f && s.trim[2] < 1.25f);
         for (f = 0; f < 4096; ++f)
-            assert(fabsf(out[f]) <= (f%8 >= 6 ? 0.481f : 0.986f));
+            assert(fabsf(out[f]) <= (f%8 >= 6 ? 0.290f : 0.986f));
     }
     assert(s.trim[0] < 0.85f && s.trim[1] == 1.0f);
     assert(s.trim[2] > 1.25f && s.trim[3] > 1.25f);
@@ -3264,6 +3324,7 @@ int main(void)
     test_scene_lookahead_programme_gain();
     test_upmix_profiles_stock_51_and_clear_512();
     test_live_height_toggle_on_clear_512();
+    test_click_free_height_toggle_ramp();
     puts("stereo_upmix_test: OK (validation, OFF bypass, LFE V2 + cabin guard, centre spillover, S32 24-bit precision, SCENE smoke, mask worker, levels, vehicle refinements, stock_51/clear_512 profiles, live height toggle)");
     return 0;
 }

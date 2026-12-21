@@ -21,6 +21,10 @@ Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-car
 
 - **Spatial Audio**: Apple Music Spatial Audio tracks play as discrete 5.1. A B&O J525
   with upstream's custom amplifier firmware plays discrete 5.1.2 Dolby Atmos.
+- Selected fixes from [MHI2Q-2026-12-19](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-19)
+  (`d20ac09`) announce the amplifier channel layout before the first buffered track
+  and preserve it when CarPlay takes over playback. Stereo UpMix fades the height
+  channels over 20 ms and limits synthesized height peaks to 29% of full scale.
 - **Natural** is the new default for stereo UpMix. Off, Normal and Intense retain
   their saved numbers. Adaptive rear fill reduces uneven levels on centered sounds.
 - The Audio category adds center and bass trims, seat compensation and optional

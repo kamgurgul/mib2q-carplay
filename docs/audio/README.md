@@ -1,7 +1,9 @@
 # Spatial Audio, Dolby Atmos and UpMix
 
 Ported in 1.7 from [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)
-(`main` at `5de7216`). Upstream's audio documentation is copied into this folder; start at
+(`main` at `5de7216`) with selected playback and height fixes from
+[MHI2Q-2026-12-19](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-19)
+(`d20ac09`). For upstream's original audio documentation, start at
 [README.upstream.md](README.upstream.md). It covers the research, the measurements and the
 DSP. [Upstream material](#upstream-material) lists the rest that was copied with it. This page covers what the fork ships,
 where it differs from upstream and how to check it on a unit. In-car testing in this fork
@@ -59,6 +61,14 @@ Open **CarPlay-RGI → Installed version, audio and cluster video status** in GE
 a track plays. The installer mode should be `external_512`. A stereo track can show
 `input=2.0 output=8ch`. Check for `input=5.1.2 output=8ch` with a known discrete track.
 The channel counts describe the digital route. They cannot verify the speaker wiring.
+
+To check the first track, start a fresh CarPlay session with a known 5.1.2 track
+before playing stereo. Listen for both height channels. If logging is enabled,
+look for `SAD metadata (cold_buffered)` with `8ch/24bit/48000Hz`, `asad=0xff`
+and `rc=0`. That confirms the driver accepted the eight-channel layout. Repeat
+after a stereo track to compare. For stereo UpMix, toggle height while music
+plays and listen for a smooth transition with no interruption in the other speakers.
+
 `buffered_rail_catches` counts interventions by the final sample guard and
 `peak_attacks` counts interpolated limiter attacks since the hook started. Neither
 counter measures clipping in the amplifier. A realtime deadline fallback shows

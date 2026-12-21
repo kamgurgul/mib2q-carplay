@@ -393,6 +393,9 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
     tests/aa_audio_probe_test.c aa_hook/aa_audio_probe.c -o "$OUT/aa_audio_probe"
 "$OUT/aa_audio_probe"
 
+printf '%-32s ' aa_upmix_test
+sh scripts/test_aa_upmix.sh
+
 printf '%-32s ' aa_uiconfig_test
 # -rdynamic: the hook finds the fake queueOutgoing via dlsym(RTLD_DEFAULT) (Linux needs the export).
 cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
