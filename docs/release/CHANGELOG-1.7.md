@@ -1,105 +1,101 @@
 # mib2q-carplay 1.7 - changelog
 
-**Unreleased.** Changes since [1.6](CHANGELOG-1.6.md). See the [1.7 release notes](RELEASE_NOTES-1.7.md)
-for setup and upgrade guidance. In-car testing is pending.
+Changes since [1.6](CHANGELOG-1.6.md). The [1.7 release notes](RELEASE_NOTES-1.7.md) cover
+installation and upgrading. Host tests pass for every feature below. In-car testing is still pending.
 
-## Added
+## Highlights
 
-- **CarPlay settings and GEM** group controls into submenus and show the installed version.
-- **Always Dark** requests night mode on both CarPlay screens. It defaults to off.
-- **Android Auto MMI DPI** ([#105](https://github.com/kamgurgul/mib2q-carplay/issues/105)).
-  Cycle the main display density in GEM under **Android Auto map** and reconnect
-  the phone. The default is stock. The cockpit keeps its own density.
-- **Wireless call controls** use the iPhone’s live iAP2 call list on the Virtual Cockpit.
-- **Phone reminder** skips the spoken alert for wireless-only CarPlay and Android Auto.
-  The visual alert, wired connections and charging tray detection keep their stock behavior.
+- **Spatial Audio, Dolby Atmos and UpMix** for cars with a Bang & Olufsen or Bose amplifier.
+- **Faster Siri and calls** on every car. CarPlay stays the audio source across a restart.
+- **Console button shortcuts**: choose the CarPlay screen each button opens.
+- **CarPlay apps on favorite buttons 1–8.**
+- **Guidance preview**: hide distant turns on the cockpit and HUD, and choose when the next turn appears.
+- **Calls on the cockpit phone tab during wireless CarPlay.**
+- **Always Dark** for both CarPlay screens and **Android Auto MMI DPI** for the main screen.
+
+## New features
 
 ### Spatial Audio, Dolby Atmos and UpMix
 
-Ported from luka-dev's [mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)
-(`main` at `5de7216`). It needs an external amplifier (Bang & Olufsen or Bose).
+For cars with an external amplifier (Bang & Olufsen or Bose). Ported from luka-dev's
+[mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi).
 
-- **Spatial Audio**: Apple Music Spatial Audio tracks play as discrete 5.1. A B&O J525
-  with upstream's custom amplifier firmware plays discrete 5.1.2 Dolby Atmos.
-- Selected fixes from [MHI2Q-2026-12-19](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-19)
-  (`d20ac09`) announce the amplifier channel layout before the first buffered track
-  and preserve it when CarPlay takes over playback. Stereo UpMix fades the height
-  channels over 20 ms and limits synthesized height peaks to 29% of full scale.
-- **Natural** is the new default for stereo UpMix. Off, Normal and Intense retain
-  their saved numbers. Adaptive rear fill reduces uneven levels on centered sounds.
-- The Audio category adds center and bass trims, seat compensation and optional
-  volume matching and peak protection for buffered music. GEM reports the current
-  input and output channel counts and peak protection activity.
-- **Sound processing**: **Sound → Sound effects → Sound processing** keeps separate
+- **Spatial Audio.** Apple Music Spatial Audio tracks play in discrete 5.1. A B&O J525
+  with upstream's 5.1.2 amplifier firmware plays discrete 5.1.2 Dolby Atmos through its
+  height speakers. The firmware is not included.
+- **UpMix.** Stereo apps such as Spotify and YouTube Music play in surround. Choose
+  **Natural** (the new default), **Normal**, **Intense** or **Off**.
+- **UpMix tuning.** **Center level**, **Bass assist** and **Listening position** (All seats,
+  Front left or Front right) fine-tune the stereo UpMix.
+- **Volume matching** reduces loud tracks that have no volume metadata. **Peak protection**
+  limits peaks between samples. Both are off by default.
+- **Sound processing profiles.** **Sound → Sound effects → Sound processing** keeps separate
   surround and height settings for General, CarPlay 2.0, CarPlay 5.1 and CarPlay 5.1.2.
   Switching between them does not mute the amplifier. **Subwoofer** is unlocked on
   amplifiers that have one.
-- **Format badges**: **2.0**, **5.1** or the Dolby Double-D in the Now Playing bar and the
-  Entertainment drawer. The Spatial Audio checkbox also shows the Dolby badge on an
-  upgraded 5.1.2 system.
-- **Audio diagnostics** include the amplifier inventory when available, both upgrade
-  marker locations and the buffered stream's format index and output width. The audio
-  environment log now saves only the audio settings.
+- **Format badges.** **2.0**, **5.1** or the Dolby badge in the Now Playing bar and the
+  Entertainment drawer show the current track's format.
+- **Audio status in GEM** shows the amplifier mode, the input and output channel counts
+  and peak protection activity.
 
-The audio controls are under **CarPlay settings → Audio**. On the
-MMI's built-in amplifier they stay greyed out and the sound stays stereo. The installer
-detects the amplifier from the car's coding. On an external amplifier it patches the
-audio driver `deva-ctrl-qc.so` in place. Both uninstallers verify the live file and
-its backup before restoring stock audio, so a newer firmware file stays in place.
-The installer rejects incomplete audio packages and rolls back driver, calibration
-and policy changes together if activation fails. An `AUDIO=0` build removes a verified
-audio installation and leaves the stock audio menus in place.
-The built-in amplifier keeps its stock driver. The texts come in 25
-languages without changes to `lang_data.zip`. Details and the remaining differences from
-upstream are in [`docs/audio/README.md`](../audio/README.md).
+Find the controls under **CarPlay settings → Audio**. The installer detects the amplifier
+from the car's coding and sets up audio only for an external amplifier. It keeps a backup
+of the audio driver and rolls back if setup fails. Uninstall restores stock audio.
+Cars with the MMI's built-in amplifier keep stock stereo sound. Their audio controls are
+greyed out with an explanation. Unlike upstream, navigation prompts get no extra voice
+boost. All texts are translated into 25 languages. See the [audio guide](../audio/README.md).
 
-### Faster Siri and call audio, CarPlay remembered as the audio source
+### Faster Siri and calls
 
-Also from luka-dev, on every car whatever the amplifier:
+On every car, whatever the amplifier, Siri, navigation prompts and call audio start sooner
+over CarPlay. A call opens the speakers and the microphone together. Android Auto is unchanged.
 
-- Siri, navigation prompts and call audio start without waiting for the MMI's audio
-  route, and a call opens its output and the microphone together. Android Auto is
-  unchanged.
-- If CarPlay was playing when the car was switched off, the MMI keeps entertainment audio
-  for CarPlay at the next start instead of starting the radio. It stays silent until the
-  phone connects. Picking another source, or CarPlay stopping while the car stays on,
-  makes the radio the remembered source again. Android Auto can use the same audio
-  channel without setting the CarPlay restart flag.
+### CarPlay remembered as the audio source
+
+If CarPlay was playing when the car was switched off, the MMI no longer starts the radio at
+the next start. It stays silent until the iPhone connects and CarPlay continues. Choose
+another source, or stop CarPlay playback while the car is on, and the radio is remembered
+again.
 
 ### Console button shortcuts
 
-Open **CarPlay settings → Console keys**. Leave **Console Keys Open CarPlay**
-on and scroll down to the individual key settings. Each button now has its own assignment.
-The defaults preserve the shortcuts from 1.6.
+Open **CarPlay settings → Console keys** and assign a CarPlay screen to each button.
+**Console Keys Open CarPlay** turns all assignments on or off. The defaults match 1.6.
 
-| Button | Default short press | What it does |
+| Button | Default | Notes |
 | --- | --- | --- |
-| MENU | Off | Keeps the Audi menu. A custom assignment applies only while CarPlay is on screen. |
-| NAV/MAP | Maps | Opens the app guiding the route or the default navigation app. |
+| MENU | Off | Keeps the Audi menu. An assignment applies only while CarPlay is on screen. |
+| NAV/MAP | Maps | Opens the app guiding the route, or the default navigation app. |
 | MEDIA | Now Playing | Opens playback controls for the current track. |
 | TEL | Phone | Opens Phone or the active call. |
-| RADIO | Now Playing | Opens playback controls for the current track. |
+| RADIO | Now Playing | Set to **Off** to keep FM/DAB a press away. |
 
-Any button can use **Off**, **CarPlay Home**, **Maps**, **Media App**, **Now Playing** or **Phone**.
-Choose **Media App** to open the current player's library. If the player is unknown, the
-button opens **Now Playing**. To keep FM/DAB a tap away, set **RADIO Key** to **Off**.
+Each button can use **Off**, **CarPlay Home**, **Maps**, **Media App**, **Now Playing** or
+**Phone**. **Media App** opens the current player's library, or Now Playing if the player is
+unknown.
 
-**Hold Key for Car Function** defaults to on. A short press opens the assigned screen on
-release. Hold the button for 600 ms to use its Audi function. Turn this option off for
-immediate activation on press. BACK keeps its usual function.
+**Hold Key for Car Function** is on by default. A short press opens CarPlay and a 600 ms hold
+uses the Audi function. Turn it off to open CarPlay as soon as the button is pressed.
 
 ### CarPlay apps on favorite buttons
 
-In **Assign app to favorite button**, highlight an app and hold a favorite button from **1 to 8**.
-Press the assigned button while CarPlay is connected to open the app. The MMI caches app
-names and icons by iPhone. Use **Refresh app list** with the iPhone connected if the list
-is empty. Some iPhones require Enhanced Integration to share the app list.
+In **CarPlay settings → Assign app to favorite button**, highlight a CarPlay app and hold a
+favorite button from 1 to 8. Pressing that button while CarPlay is connected opens the app.
+The MMI remembers app names and icons for each iPhone. If the list is empty, connect the
+iPhone and select **Refresh app list**. Some iPhones share the app list only with Enhanced
+Integration.
 
 ### Guidance preview
 
-**Maneuver preview** adds **Hidden**. It hides distant turns on the Virtual Cockpit
-and HUD while route guidance continues. **Straight arrow** remains the default.
-**Preview timing** controls when the next turn appears in either mode.
+**CarPlay settings → Route guidance → Maneuver preview** controls distant turns on the
+Virtual Cockpit and HUD:
+
+- **Always show next turn** shows the upcoming maneuver at any distance.
+- **Straight arrow** (default) shows a straight arrow until the turn gets closer.
+- **Hidden** (new) hides guidance until the turn gets closer, while route guidance continues.
+
+**Preview timing** (new) sets when the next turn appears for Straight arrow and Hidden.
+Existing choices carry over.
 
 | Preview timing | City | Highway |
 | --- | ---: | ---: |
@@ -107,61 +103,92 @@ and HUD while route guidance continues. **Straight arrow** remains the default.
 | Medium | 750 m | 2,000 m |
 | Late | 350 m | 1,600 m |
 
-**Always next maneuver** ignores the timing setting. Existing preview choices carry over.
+### Calls on the cockpit during wireless CarPlay
 
-## Changed
+In 1.6 the Virtual Cockpit phone tab showed no calls during built-in wireless CarPlay.
+It now follows the iPhone's live call list, with the same controls as a wired connection.
+This covers incoming calls and calls dialed from recents, favorites or the phone.
 
-- **USB handover.** During wireless CarPlay, the MMI switches automatically to USB only
-  for a matching device address or a matching, non-generic phone name. A generic name
-  such as *iPhone* alone no longer triggers a switch. Give phones distinct names if they
-  share the car.
-- **Wireless startup and recovery.** Updated Bluetooth pairing initiated from the MMI,
-  reconnect after standby and recovery after a hotspot reset. With **Car Wi-Fi Internet**
-  on, automatic connection can wait briefly for the car's SIM or eSIM data connection.
-  Selecting the phone manually bypasses that wait.
-- **Wireless installation.** The installer checks the unit's AirPlay receiver layout and
-  saves a profile for the hook. The smartphone integrator adapter checks the layout at
-  runtime. An unsupported layout can still leave the unit with wired CarPlay only.
-- **Diagnostics.** Wireless drop reports now include recent hotspot packet and error
-  counters. The wireless log warns when the MMI hides the hotspot name.
-- **Languages.** All 25 CarPlay settings bundles now include the map, video, wireless
-  and console controls. The menu uses English for unsupported languages.
-- **Bus.** The jar now keeps the last value of each state command and sends it again to
-  every hook that connects (`sendStickyBinary`), so a `dio_manager` restart keeps the
-  audio settings.
-- **Logs.** The logging mod saves `audio/`: the installer's audio profile, the `AUDIO_*`
-  environment of `dio_manager` and hashes of the audio driver and its backup.
+### Always Dark
 
-## Fixed
+**CarPlay settings → Display and maps → Always Dark** requests dark mode on the main CarPlay
+screen and the cockpit map, even during the day. It is off by default, which follows the
+MMI's day/night setting. Android Auto keeps its own setting.
 
-- **Cockpit map day/night mode** ([#109](https://github.com/kamgurgul/mib2q-carplay/issues/109)).
-  CarPlay now sends the cockpit its own day/night request when the map opens and
-  whenever the MMI design changes. Reconnecting clears the previous session's mode.
-- **Audiobook pauses during navigation.** The HMI holds media focus through navigation
-  speech and gives the player time to resume before releasing audio to the radio.
-- **Navigation audio.** The external amplifier path skips the voice boost for directions.
-  Wireless CarPlay keeps the patched navigation output at 48 kHz when offering Opus.
+### Android Auto MMI DPI
 
-- **Cockpit contacts.** Contact labels handle emoji and multilingual names. If several
-  displayed entries share a label, name-only dialing no longer picks the first match.
-- **Route text.** Shortening a long road name no longer cuts through a UTF-8 character.
-- **Parking display.** Parking overlay changes run on the HMI event thread. Late cleanup
-  from a disconnect checks for a new CarPlay session before changing the display.
-- **Wireless disconnects.** Ending the main video stream releases a blocked screen
-  reader without waiting for the phone to send another frame.
-- **Startup scripts.** Upgrades recognize the older wireless autostart block in
-  `rc.local`. An incomplete or mismatched block stops the update before it can remove
-  unrelated startup commands.
+([#105](https://github.com/kamgurgul/mib2q-carplay/issues/105))
+**GEM → CarPlay-RGI → Android Auto map → Android Auto MMI DPI** cycles the main screen
+density through stock, 100, 120, 140, 160, 180 and 200 DPI. Lower values fit more on the
+screen. Reconnect the phone to apply. The default is stock, and the cockpit map keeps its
+own density.
 
-## Compatibility and verification
+### Quieter phone reminder with wireless projection
 
-This update includes selected changes from luka-dev's
+When only wireless CarPlay or wireless Android Auto is active, the MMI skips the spoken
+phone reminder. The visual reminder stays. Wired projection, a phone detected in the
+charging tray and a phone connected over both USB and Bluetooth still follow the Audi
+reminder settings.
+
+### Installed version at a glance
+
+**CarPlay settings** shows the installed version at the bottom of the menu. In GEM,
+**CarPlay-RGI → Installed version, audio and cluster video status** shows it as well.
+
+## Improvements
+
+- **Reorganized CarPlay settings.** Seven categories: Display and maps, Route guidance,
+  Wireless connections, Console keys, Audio, Android Auto maps and Cluster map video.
+  **Back** returns to the category. Labels are clearer, and all 25 translations cover
+  every control. Other languages use English.
+- **Reorganized GEM menu.** CarPlay-RGI groups its actions into submenus: Cluster map,
+  Route guidance, CarPlay controls, Android Auto map, Cluster video, Map calibration,
+  Diagnostics and Installation.
+- **USB handover during wireless CarPlay.** The MMI switches to USB only for the same
+  iPhone: a matching device address or a matching, distinctive phone name. A second iPhone
+  can charge over USB without taking over. A generic name such as *iPhone* no longer
+  triggers a switch, so give iPhones that share the car distinct names.
+- **Wireless reliability.** Better pairing started from the MMI, reconnect after standby and
+  recovery after a hotspot reset.
+- **Car Wi-Fi Internet** waits briefly for the car's SIM or eSIM on a cold start before
+  connecting automatically. Selecting the phone manually connects at once.
+- **Wireless installation adapts to the firmware.** The installer checks the unit's AirPlay
+  receiver and records its layout. This allows for firmware differences such as the CN K1004
+  receiver. A unit the check does not recognize keeps wired CarPlay.
+- **Hidden hotspot warning.** Wireless CarPlay needs the MMI's Wi-Fi name to be visible.
+  The wireless log now warns when it is hidden.
+- **Diagnostics.** **Save logs** includes the audio setup. Wireless drop reports include
+  recent hotspot traffic and error counters.
+- **Audio settings are restored** automatically if the CarPlay process restarts.
+
+## Fixes
+
+- **Cockpit map day/night** ([#109](https://github.com/kamgurgul/mib2q-carplay/issues/109)).
+  The CarPlay map on the cockpit follows the MMI design from the moment it opens and on
+  every change. A reconnect no longer keeps the previous session's mode.
+- **Audiobooks and navigation prompts.** When an audiobook pauses for a navigation prompt,
+  the MMI no longer switches to the radio before the book resumes.
+- **Contacts on the cockpit.** Names with emoji display cleanly: the emoji are left out
+  and names in other scripts stay intact. Calling a favorite without a phone number no
+  longer dials the wrong person when several favorites share a name.
+- **Long road names** on the cockpit no longer end in a broken character.
+- **Parking display.** A disconnect that finishes late no longer changes the display of a
+  new CarPlay session.
+- **Wireless disconnect.** Ending wireless CarPlay no longer leaves the cockpit map video
+  waiting for another frame from the phone.
+- **Upgrading wireless installs.** Setup recognizes the startup entry of older wireless
+  builds. A damaged entry stops the update instead of removing unrelated startup commands.
+
+## Compatibility
+
+1.7 includes selected changes from luka-dev's
 [MHI2Q-2026-12-13](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-13)
-(`37b4e89`). It retains this fork's Android Auto integration, AltScreen renderer, audio
-processing and hardware MFi authentication. It includes no amplifier firmware or bundled
-MFi identity. See the [wireless guide](../wireless/README.md).
+(controls, favorites, guidance and wireless) and the audio work up to
+[MHI2Q-2026-12-19](https://github.com/luka-dev/mib2q-carplay-rgi/releases/tag/MHI2Q-2026-12-19).
+It keeps this fork's Android Auto integration, cluster map renderer, audio setup and
+hardware MFi authentication. It includes no amplifier firmware and no MFi identity.
+See the [wireless guide](../wireless/README.md) for supported firmware.
 
-The QNX builds, host tests, Java tests, 211 Rust tests and installer checks passed.
-Java linkage checks passed against both stock HMI jars. Seven AirPlay detection tests
-were skipped because the unpacked firmware images were unavailable. The new shortcuts,
-favorite buttons, guidance timing and wireless transitions still need in-car verification.
+The QNX release build passed, as did the native, installer and menu suites, the Java suites
+against the stock HMI and all 211 wireless daemon tests. Seven AirPlay layout tests were
+skipped because they need unpacked firmware images. The new features still need in-car testing.

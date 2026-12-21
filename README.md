@@ -11,7 +11,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 > Use it only on a unit you own, back up every file you change, and accept that
 > you do it at your own risk.
 
-[Upcoming 1.7 changelog](docs/release/CHANGELOG-1.7.md) · [Release notes for 1.6](docs/release/RELEASE_NOTES-1.6.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
+[Release notes for 1.7](docs/release/RELEASE_NOTES-1.7.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
 
@@ -59,7 +59,7 @@ CarPlay or Android Auto automatically.
 - **Spatial Audio, Dolby Atmos and UpMix (1.7, from luka-dev).** With an external
   amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays as discrete 5.1, stereo
   apps can use UpMix (Natural by default, plus Off, Normal and Intense) and **Sound → Sound effects →
-  Sound processing** keeps separate profiles for General, CarPlay 2.0 and CarPlay 5.1. A B&O
+  Sound processing** keeps separate profiles for General, CarPlay 2.0, CarPlay 5.1 and CarPlay 5.1.2. A B&O
   J525 flashed with upstream's custom firmware plays discrete 5.1.2 Dolby Atmos. The
   installer patches the audio driver `deva-ctrl-qc.so` only on external amplifiers; the MMI's
   built-in amplifier stays stock and stereo, with *Spatial Audio* and *UpMix* greyed out.
