@@ -1,10 +1,11 @@
 # Android Auto audio on MHI2Q
 
-**20 December 2026 · Wired P5152 baseline captured · UpMix lab builds available**
+**23 December 2026 · Wired P5152 stereo and 5.1.2 writes confirmed**
 
-The first target is stereo UpMix on the external amplifier. The current lab hook
-renders a copy of the media stream and reports measurements. Audible playback
-still uses the stock stereo path. Native surround is a separate investigation.
+The standard build and timing trials play stereo. The separate 1.8
+[output trial](#experimental-wired-512-output) can send SCENE UpMix to the
+GAL media device on a matched external J525 installation. The physical route
+still needs validation. Native surround is a separate investigation.
 
 ## What we know
 
@@ -29,6 +30,63 @@ summaries. The result is (20,971,520 − 8,192) / 109.196 = 191,979 bytes/s,
 consistent with stereo PCM at 192,000 bytes/s. No timestamps ran backwards.
 The ACK counters stayed zero and no final stop was logged. We cannot infer
 ACK latency or total session duration. The probe does not identify the player.
+
+### Test track and Spotify, capture 002
+
+The wired session selected codec 1, index 0 on channel 5 again. GAL reported
+986 packets of 8,192 bytes over 42.121 seconds, consistent with 48 kHz S16
+stereo. The log does not separate the test track from Spotify. In
+`tmp/aa_cluster_hook.log` (lines 3–21), the last worker report covers 2,560
+periods (40.96 seconds). All eight synthesized slots had nonzero peaks.
+There were zero copy drops or resets and one render over 16 ms (17,122 µs).
+There is no final worker report for the rest of the session.
+
+In `sloginfo_mmx.txt` (lines 4462–4546, 4625 and 4705), GAL still had a
+two-channel device with 3,072-byte periods and a 30,720-byte DMA buffer.
+It set and read the SAD before CSD attach. The active mask was `0xc0` and
+the bitrate was 1,536,000 bit/s. GAL reported zero FIFO and renderer
+underruns. The installed driver hash in `audio/files.txt` matches the
+CarPlay 5.1.2 build. That build leaves the GAL media record at stereo.
+The eight peaks establish DSP activity only. Speaker output and native
+surround from the phone remain unverified.
+
+### GAL write timing, capture 003
+
+The 1.7 diagnostic logged three stereo sessions on P5152. The first two
+reported zero FIFO and renderer underruns. The third was still running at
+the last report. The six-channel attach in the gap belongs to the internal
+media device `mpl1_int_ent`. GAL returned to two channels on `mpl6_gal_ent`.
+See `sloginfo_mmx.txt` lines 4078, 4250, 4321–4373 and 4455–4577.
+
+The QSA plugin accepted 5,760 writes through the last summary. The totals
+match 2,048 stereo frames per write and 15,360 periods of 768 frames each.
+The render worker reported no drops or calls over 16 ms. Its longest call
+took 14.101 ms. Yet the two-period trial recorded 7,682 simulated fallbacks
+out of 15,354 decisions after priming (`tmp/aa_cluster_hook.log` lines
+34–36, 87–89 and 125–127).
+
+A worker can start only after GAL finishes the write containing the last
+input frame. Its deadline is the start of the write containing the first
+output frame. With two periods of buffering those can be the same write.
+Replaying the batch sizes with immediate completion accounts for 7,680 of
+the misses. Four periods leave 2,304 frames between input completion and
+output start, so they always fall in different 2,048-frame writes.
+
+The [1.8 host regression](../../tests/aa_route_test.c) uses 1,143, 2,664
+and 1,953 synthetic writes, with four priming periods per session. It checks
+15,348 decisions for each layout and separately forces a missed deadline
+across a split period. The simulated cadence cannot establish scheduling
+headroom on QNX.
+
+### Capture 004 with four periods
+
+The 1.8 diagnostic recorded 2,930 writes through the first stop. The last
+summary during the second session reached 3,842 writes, 10,230 ready periods
+and zero simulated fallbacks. One copy was dropped, one result went stale
+and one render took 18.129 ms in the first 512 periods. Those counts held
+through the second session (`tmp/aa_cluster_hook.log` lines 13–18, 66–69
+and 85–87). The diagnostic still played stereo. A dropped copy restarts
+priming, so zero simulated fallbacks alone cannot rule out interruptions.
 
 ### Try the UpMix lab build
 
@@ -61,6 +119,144 @@ order. Height slots stay zero for 5.1. These measurements describe synthesized
 audio in memory. Confirm CPU headroom on QNX and [verify the output route](#3-prove-the-audi-route-independently)
 before enabling audible playback.
 
+### Measure timing at the GAL writer
+
+Build the [QSA observer](../../aa_hook/aa_route.c) separately. Use the existing
+stereo GAL driver and the same model, receiver and probe switch as above.
+
+```sh
+bash scripts/build_aa_hook.sh --route-lab 8
+bash scripts/build_aa_hook.sh --route-lab 6
+
+# Complete 1.8 diagnostic package for the upgraded J525
+AA_ROUTE_LAB=8 bash scripts/build_release.sh
+```
+
+The diagnostic ZIP ends in `-aa-route8.zip` or `-aa-route6.zip` and includes
+only the matching hook from `build/aa-route-lab-{6,8}/`. The standard stage
+and ZIP retain the existing export list. The diagnostic variant feeds
+SCENE from accepted writes to `mpl6_gal_ent`
+instead of phone packets. GAL retains its original buffers, return values
+and timing control. The observer copies only whole stereo frames after a
+successful write. It ignores other devices and resets its trial on gaps,
+reconfiguration, prepare, flush or close. It never writes to the device.
+
+Play, pause, seek, resume and disconnect. Save the logs and compare these
+cumulative counters in `tmp/aa_cluster_hook.log` across the session.
+
+- `audio.route` shows the params API (1 raw, 2 plugin), fragment and
+  requested write sizes, short writes, errors and rejected formats. Zero
+  writes means the observation path needs investigation.
+- `audio.playout shadow` reports `lead_periods=4` and `delay_frames=4096`.
+  Four 768-frame periods plus 1,024 frames of SCENE latency give a
+  simulated delay of 85.33 ms. The
+  deadline is the start of the first write for each period. A render that
+  finishes while that write blocks is late. After priming, `ready` counts
+  usable periods and `fallback` counts periods that would need equally
+  delayed stereo on L/R. `stale` counts discarded results. `pending` is
+  the partial input in frames. None of this delay is added to playback.
+- Compare `audio.upmix shadow` drops, resets and worst render time against
+  captures 002 and 003. Require sustained output without misses under load before
+  considering live output. The host regression simulates stalls and short
+  writes with both layouts.
+
+### Experimental wired 5.1.2 output
+
+```sh
+bash scripts/build_aa_hook.sh --output-lab 8
+AA_UPMIX_OUTPUT=8 bash scripts/build_release.sh
+```
+
+Only `-aa-output8.zip` pairs the [output hook](../../aa_hook/aa_output.c)
+with a request to widen the GAL record. The installer checks the P5152
+receiver, hook and model hashes, active driver and calibration, original
+backups, receipts and upgraded amplifier. It verifies the new driver hash
+before activating it. The package ships no driver image. See the [release
+notes](../release/RELEASE_NOTES-1.8.md) for installation and recovery.
+
+The trial uses the cluster hook, the installed output policy and the
+confirmed index-0 PCM stream. It skips wireless mode and runs independently
+of the GEM audio probe switch. GAL retains its handle, playback pacing and
+focus. The hook checks the name, native capabilities, stereo request,
+eight-slot readback and PCM metadata. If wide preparation fails it attempts
+to restore stereo. Unknown metadata or a failed restore blocks writes on
+that handle. The driver change persists until the standard package is
+reinstalled.
+
+GAL sees stereo byte counts. Only accepted frames advance the timeline.
+At each period boundary the writer selects the completed SCENE block or
+falls back to equally delayed L/R, with zeros in the other slots. Both
+paths have 4,096 frames of delay. A missed input copy restarts the worker
+timeline while the stereo delay continues. A stop clears the stream and
+silences remaining writes on the wide handle.
+
+Capture 005 confirmed the output policy and matching driver file. The
+first stream ended with `refused=1`, `last_issue=geometry` and no UpMix
+frames. The capture ended during the second stream. The original check
+required fixed device limits, and the log omitted the values that failed.
+QSA can advertise [a range of supported widths and fragment sizes](../../tools/qsa-emu/README.md).
+The trial now checks that the advertised ranges include eight channels,
+48 kHz and 24,576 bytes per fragment. It still requires S32_LE support
+and exact setup readback.
+
+Capture 006 showed fixed eight-channel limits at 48 kHz. GAL requested
+16-bit stereo with a 24,576-byte fragment, matching the native device
+fragment. The hook rejected this as `client_fragment` before rendering
+any UpMix audio. The MMX log also recorded two buffer underruns during
+stereo playback. Check for recurrences independently of UpMix activity.
+
+The hook now accepts the 3,072-byte stereo and 24,576-byte native fragment
+requests. Both paths use 768 frames per period. The device must confirm
+eight S32_LE slots and a 24,576-byte fragment. GAL sees a 3,072-byte
+stereo period while UpMix is active. Recovery resubmits GAL's original
+request and checks the stereo format and returned fragment size.
+
+Check `audio.caps` in `tmp/aa_cluster_hook.log` after a USB connection.
+The `req_` fields describe GAL's original request. The ranges and format
+mask come from the device. A nonzero `caps_rc` means the capability query
+failed. The `result` field identifies the first failed check. A result of
+`configured` precedes metadata and playback preparation. For a short test,
+play for 30–60 seconds, disconnect and save logs before rebooting.
+
+Check `audio.output` in the numbered capture. `opened` counts successful
+wide prepares, `wet_frames` counts accepted UpMix frames, `priming` counts
+frames while filling the pipeline and `dry_frames` counts subsequent stereo
+fallback. `gaps` records missed input copies. Check `refused`, `rollback`,
+`errors`, `busy` and `short` before interpreting peaks. `last_issue` identifies
+the latest configuration or write failure across the session. The [host
+regression](../../tests/aa_output_test.c) uses a simulated QSA device.
+Actual speaker assignment and focus changes still need separate tests.
+
+Capture 007 showed eight successful starts and 6,662,144 accepted UpMix
+frames through the last report. No short writes, errors or stereo fallback
+frames were reported. Playback sounded normal in the car.
+
+### Measure wired playback
+
+Use the [stereo and UpMix comparison](../release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix)
+on the output package. The hook reads `/mnt/app/root/aa_upmix.off` and
+`/mnt/app/root/aa_audio.measure` at startup. Both markers are absent by
+default. Check `audio.options` for the active choices. The separate audio
+probe controls negotiation diagnostics.
+
+The [meter](../../aa_hook/aa_meter.c) copies accepted media frames into a
+bounded queue. A worker computes statistics and logs a window every ten
+seconds at 48 kHz. In wide mode it skips the initial 4,096 frames and
+compares the output with the corresponding delayed input. A stream change,
+a gap or shutdown can produce a shorter window. No PCM is saved.
+
+| Log field | How to read it |
+| --- | --- |
+| `mode`, `epoch`, `frames`, `skipped_frames` | Prefer 480,000-frame windows from the same passage. An increase in the cumulative skipped count means the meter missed samples. Check playback errors separately in `audio.output`. |
+| `input_lufs`, `output_lufs` | Estimated gated loudness for each window using [ITU-R BS.1770-5](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I%21%21PDF-E.pdf) K-weighting. Stereo reports input only. Output assumes the nominal 5.1.2 layout with surround weights of 1.41 and excludes LFE. Silence and windows shorter than 400 ms read −160. |
+| `input_corr`, `front_corr`, `surround_corr`, `height_corr` | Pair correlation from −1 to +1. A silent channel gives zero. |
+| `rms_dbfs`, `peak_dbfs`, `crest_db`, `full_scale` | Per-channel RMS, sample peak, peak minus RMS and count of full-scale samples. Full-scale hits warrant inspection. This is not a true-peak measurement. |
+| `bands_dbfs` | Approximate low, mid and high levels from first-order splits at 200 Hz and 4 kHz. |
+
+Check `wet_frames` and `dry_frames` alongside wide readings, since the
+eight-slot signal can include delayed stereo fallback. These measurements
+cannot verify amplifier processing, speaker placement or cabin loudness.
+
 ## 1. Observe one complete session
 
 The [media probe](../../aa_hook/aa_audio_probe.c) is off by default. It runs
@@ -77,7 +273,7 @@ receiver control. It does not enable multichannel audio.
    Script** and reboot the MMI. The GEM **Install / update CarPlay** button
    alone leaves the old menu in place. See [installation](../deploy/install.md).
 2. Open **GEM → CarPlay-RGI**. Leave **Android Auto cluster map** on and
-   select **Android Auto audio probe ON / OFF**. Confirm the message says ON.
+   select **Android_Auto_audio → Android Auto audio probe ON / OFF**. Confirm the message says ON.
    **Cluster video status** shows the saved setting for the next connection.
    The switch defaults to OFF and persists across reboots. General verbose
    logging is optional.
@@ -183,33 +379,55 @@ contain duplicated stereo or silence. Verify real app playback separately.
 
 ## 3. Prove the Audi route independently
 
-Use a reversible lab build on an external six-channel system. Keep
-`stock`, `internal`, unknown drivers and unverified amplifier configurations
-on their existing paths. Start with low-level synthetic channel IDs during a
-real, parked Android Auto media session with entertainment focus.
+### Emulator only
 
-1. Extend [the patcher](../../deploy/binpatch/binpatch.py) with a separately
-   selectable combined CarPlay and GAL variant built from verified stock.
-   Check signatures against the original image, including adjacent records.
-   Preserve existing CarPlay changes and every unrelated device. Keep installer
-   checksums, backup verification, atomic activation and uninstall coverage.
-2. Prototype the [existing 5.1 geometry](../audio/DISCRETE_5_1_ROUTING.md)
-   on `mpl6_gal_ent`. Target 48 kHz, six S32_LE slots with 24 significant
-   bits, 768 frames per 16 ms period, `0x4800` bytes per fragment and
-   `0x2d000` bytes for ten fragments. Verify format support, static minima,
-   active DMA, CSD channel map and buffer size together. The current GAL
-   device uses 16-bit samples. Changing only the channel count risks wrong
-   playback speed or an invalid period size.
-3. Trace GAL's own `DCMD_PCM_SET_SAD_METADATA` on the media handle.
-   Preserve unrelated fields. Verify six active channels (`asad=0xfc`) and
-   matching sample width at CSD attach and after focus returns. The existing
-   CarPlay metadata callbacks are specific to DIO.
-4. Use [QSA emulation](../../tools/qsa-emu/README.md) for geometry checks
-   (playback index 4, DEVA ID 5). Confirm [live routing](../audio/QNX_AUDIO_TOPOLOGY.md)
-   and speaker placement in the car. Account for the amplifier's own mixing.
+The [offline builder](../../scripts/build_aa_driver_lab.py) verifies the
+stock hash, reproduces the selected CarPlay profile and checks its hash
+and three adjacent device records. It copies that profile’s geometry to
+the GAL media record alone. Both candidates use 48 kHz, 24 significant
+bits in S32_LE and 768 frames per 16 ms period.
+
+| Slots | Bytes per period | Ten-period DMA target | SAD mask |
+| --- | ---: | ---: | --- |
+| 6 | 18,432 | 184,320 | `0xfc` |
+| 8 | 24,576 | 245,760 | `0xff` |
+
+```sh
+# Cross-compile the guest probe and build the matching data-table candidate
+bash scripts/build_aa_bench.sh 6
+bash scripts/build_aa_bench.sh 8
+
+# With the QNX guest BSP and extracted firmware under AUDI_WORKSPACE
+QSA_GAL_LAB=6 bash tools/qsa-emu/build_ifs.sh
+QSA_GAL_LAB=8 bash tools/qsa-emu/build_ifs.sh
+```
+
+The [emulator](../../tools/qsa-emu/README.md) image is
+`build/aa-route-lab-{6,8}/qsa.bin`. Keep `gal_probe`, `deva-ctrl-qc.so.bench`
+and the guest image off the SD card and head unit. The installer does not
+use them. Building the artifacts or passing the host mocks does not
+establish that the driver accepts the new geometry.
+
+The [guest probe](../../tools/aa-lab/gal_probe.c) checks card 0, playback
+index 4 by name. It opens a stereo client, a wide client, then stereo again,
+even after a failed trial. It checks native capabilities independently of
+plugin readback, updates and reads back PCM metadata before prepare, then
+writes one low-level marker per slot and drains playback. Look for
+`GAL bench stereo_before=1 wide=1 stereo_after=1`. Inspect the device logs
+for the actual DMA geometry and conversion. The guest lacks Audioman, so
+even successful writes can go to a silent route.
+
+### Before deployment
+
+Confirm [live routing](../audio/QNX_AUDIO_TOPOLOGY.md), active DMA,
+CSD channel map, metadata after focus returns and speaker placement on a
+verified external amplifier. Keep stock, internal and unknown systems on
+their existing paths. The trial uses the installer's existing staged writes,
+receipts and backups. Test the matching standard package for recovery on
+the target hardware before general deployment.
 
 **Exit test** — Confirm each input reaches the expected output in order
-`L R C LFE Ls Rs`, at normal pitch and timing. Verify ordinary stereo also
+`L R C LFE Ls Rs` (plus `TFL TFR` for 5.1.2), at normal pitch and timing. Verify ordinary stereo also
 plays with the AA hook disabled or missing while the modified driver is
 installed. If it fails, block deployment until stereo compatibility is solved.
 Test restoring the previous driver and policy after reboot.

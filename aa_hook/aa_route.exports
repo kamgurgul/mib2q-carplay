@@ -1,0 +1,9 @@
+snd_pcm_channel_flush;
+snd_pcm_channel_params;
+snd_pcm_channel_prepare;
+snd_pcm_close;
+snd_pcm_plugin_flush;
+snd_pcm_plugin_params;
+snd_pcm_plugin_prepare;
+snd_pcm_plugin_write;
+snd_pcm_write;

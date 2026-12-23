@@ -101,6 +101,10 @@ marker_toggle() {
     fi
 }
 
+aa_output_installed() {
+    grep -qx '# AA_OUTPUT=8' "$1/hooks/carplay_audio.env" 2>/dev/null
+}
+
 # Read-only status page: what the cluster video renderer and the hooks report right now.
 # Paths overridable for the host test (CP_TMP, CP_ROOT).
 status_page() {
@@ -150,6 +154,15 @@ status_page() {
     echo "== Options"
     dpi=$(cat "$RD/aa_main.dpi" 2>/dev/null) || dpi=stock
     echo "Android Auto MMI DPI for next connection: $dpi"
+    if aa_output_installed "$RD"; then
+        mix=ON; measure=OFF
+        [ ! -e "$RD/aa_upmix.off" ] || mix=OFF
+        [ ! -e "$RD/aa_audio.measure" ] || measure=ON
+        echo "Wired Android Auto next connection: UpMix $mix, measurements $measure"
+        [ ! -e "$RD/aa_cluster.off" ] || echo "Enable Android Auto cluster map for audio controls."
+    else
+        echo "Android Auto UpMix and measurements require the aa-output8 package."
+    fi
     if [ -e "$RD/aa_audio.probe" ]; then
         echo "Android Auto audio probe ON for next connection"
         [ ! -e "$RD/aa_cluster.off" ] || echo "Enable Android Auto cluster map to run the probe."
@@ -382,6 +395,22 @@ case $ACT in
             remove_marker /mnt/app/root/aa_cluster.keyframe_refocus; sync
         fi
         ;;
+    aa_upmix|aa_measure)
+        if ! aa_output_installed /mnt/app/root; then
+            echo "Android Auto UpMix and measurements require the aa-output8 package."
+            exit 1
+        fi
+        if [ "$ACT" = aa_upmix ]; then
+            marker_toggle /mnt/app/root/aa_upmix.off \
+                "Android Auto UpMix OFF. Reconnect over USB for stereo." \
+                "Android Auto UpMix ON. Reconnect over USB for Natural 5.1.2."
+        else
+            marker_toggle /mnt/app/root/aa_audio.measure \
+                "Audio measurements ON. Reconnect over USB, play music, then select Save logs to SD." \
+                "Audio measurements OFF. Reconnect over USB to stop measuring."
+        fi
+        [ ! -e /mnt/app/root/aa_cluster.off ] || echo "Enable Android Auto cluster map for audio controls."
+        ;;
     aa_audio_probe)
         marker_toggle /mnt/app/root/aa_audio.probe \
             "Android Auto audio probe ON. Reconnect the phone to start logging." \
@@ -448,7 +477,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_daynight|aa_refocus|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

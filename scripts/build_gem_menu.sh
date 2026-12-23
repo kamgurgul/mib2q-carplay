@@ -22,6 +22,7 @@ ON_UNIT=/mnt/app/eso/hmi/engdefs/scripts/carplay
 # button script | run.sh action | GEM label. A screen row starts a child of CarPlay-RGI.
 BUTTONS="
 status|status|Installed version, audio and cluster video status
+logs|logs|Save logs to SD (+ verbose on)
 screen|Cluster_map
 altscreen_on|altscreen_on|Cluster video (AltScreen) ON
 altscreen_off|altscreen_off|Cluster video (AltScreen) OFF
@@ -44,6 +45,9 @@ aa_cluster_on|aa_cluster_on|Android Auto cluster map ON
 aa_cluster_off|aa_cluster_off|Android Auto cluster map OFF
 aa_daynight|aa_daynight|Android Auto cluster day/night ON / OFF (toggle, opt-in, test)
 aa_refocus|aa_refocus|Android Auto cluster key frame on demand ON / OFF (toggle, default ON)
+screen|Android_Auto_audio
+aa_upmix|aa_upmix|Wired Android Auto UpMix ON / OFF (next connect, default ON)
+aa_measure|aa_measure|Audio measurements ON / OFF (next connect, default OFF)
 aa_audio_probe|aa_audio_probe|Android Auto audio probe ON / OFF (next connect, default OFF)
 screen|Cluster_video
 pause_hidden|pause_hidden|Pause cluster map while hidden ON / OFF (toggle, CarPlay + Android Auto, opt-in, test)
@@ -56,7 +60,6 @@ safearea|safearea|Apply SafeArea from SD (carplay_safearea*.conf)
 safearea_reset|safearea_reset|Reset SafeArea to built-in
 singleview|singleview|Small-map SafeAreas ON / OFF (3 ViewAreas)
 screen|CarPlay_diagnostics
-logs|logs|Save logs to SD (+ verbose on)
 verbose|verbose|Verbose logging ON / OFF (toggle, survives reboot, default OFF)
 reacquire|reacquire|Re-request cluster map (test app switching)
 omxprobe|omxprobe|HW decoder probe (OMX, logs only)

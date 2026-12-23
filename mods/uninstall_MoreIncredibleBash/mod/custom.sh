@@ -114,7 +114,7 @@ audio_owned() {
     [ -f "$1.carplay-audio" ] || return 2
     read -r variant installed original < "$1.carplay-audio" || return 1
     case $1:$variant in
-        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$ACDB_FILE":acdb_512) ;;
+        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
         *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
     esac
     current=$(audio_id "$1") || return 1

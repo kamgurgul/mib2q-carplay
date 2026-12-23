@@ -1,0 +1,78 @@
+# mib2q-carplay 1.8
+
+**Unreleased.** In **GEM → CarPlay-RGI**, **Save logs to SD (+ verbose on)**
+now sits directly below status. It saves the numbered capture and enables
+verbose logging. The Android Auto audio logs contain statistics, never PCM.
+
+## Choose a package
+
+| ZIP suffix | Android Auto media |
+| --- | --- |
+| `1.8.zip` | Standard stereo playback. Use this build for normal use and recovery. |
+| `1.8-aa-route6.zip` or `1.8-aa-route8.zip` | Stereo playback with an optional 5.1 or 5.1.2 timing simulation. |
+| `1.8-aa-output8.zip` | Experimental wired 5.1.2 UpMix for the verified P5152 and upgraded B&O J525 combination. |
+
+All variants show 1.8 in the MMI. Spotify still sends stereo. The output
+trial synthesizes eight channels in the head unit. Native surround from the
+phone remains unverified.
+
+## Install the menu and package
+
+Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
+the M.I.B. card root. Run **M.I.B. → Advanced Settings → Run Custom Script**
+and reboot the MMI. The GEM update action alone leaves the old menu in place.
+
+## Experimental output
+
+**Speaker validation is pending.** The output package changes the GAL media
+driver configuration on the unit. The first in-car playback test succeeded.
+Speaker order and focus recovery still need verification. Keep the matching
+standard build available before testing. Older installers may reject the new
+driver receipt.
+
+- Requires an existing managed external 5.1.2 installation, original backups,
+  matching calibration, model, receiver and driver, and the Android Auto
+  cluster map enabled. The installer refuses an unrecognized combination.
+- The package opts into Natural UpMix automatically on a supported USB session.
+  Turning off the audio probe does not turn off output. The additional
+  buffering and DSP delay total 4,096 frames (85.33 ms at 48 kHz).
+- With the car parked and volume low, check music, pause, seek, navigation
+  interruptions and reconnect. Stop if playback is silent, distorted or loses
+  focus. Save logs from the main CarPlay-RGI page. In `tmp/aa_cluster_hook.log`,
+  check `audio.output` for `opened` and increasing `wet_frames`. Check
+  `refused`, `rollback`, `errors`, `dry_frames` and `gaps` for problems.
+  Accepted frames alone cannot establish which speakers played.
+- To remove the experimental driver changes, install both folders from the
+  matching standard 1.8 package with **Run Custom Script**, then reboot. This
+  restores the CarPlay-only driver profile and replaces the experimental hook.
+
+## Compare stereo and UpMix
+
+The `-aa-output8` package adds two independent controls under **GEM →
+CarPlay-RGI → Android_Auto_audio**. **Wired Android Auto UpMix** defaults to
+ON. Switching it OFF leaves GAL playing stereo with the installed driver.
+**Audio measurements** defaults to OFF. The main status page shows the
+saved settings. Changes take effect on the next USB connection.
+
+1. Park, keep the Android Auto cluster map ON and leave the audio probe OFF.
+   Enable **Audio measurements** and switch **Wired Android Auto UpMix** OFF.
+2. Connect over USB and play a familiar 30–60 second passage. Disconnect and
+   select **Save logs to SD** on the main CarPlay-RGI page before rebooting.
+3. Switch UpMix ON, reconnect and replay the same passage. Keep the volume,
+   EQ and normalization settings unchanged. Disconnect and save logs again.
+4. Switch measurements OFF and reconnect for everyday use.
+
+Each numbered capture includes `tmp/aa_cluster_hook.log`. Compare the
+[`audio.measure` readings](../android-auto/spatial-audio.md#measure-wired-playback)
+for loudness, peaks and channel balance. These measure the digital signal
+before the amplifier. Physical speaker levels require a microphone.
+
+## Timing diagnostics
+
+With either route package, enable the Android Auto cluster map and **Android
+Auto audio probe** before connecting over USB. Play Spotify, the channel test
+and Spotify again. Pause, seek, resume, disconnect and save logs. Check
+`tmp/aa_cluster_hook.log` for increasing `audio.route` writes and
+`audio.playout shadow` with `delay_frames=4096`, `lead_periods=4` and increasing
+`ready`. Look for fallback, stale results, drops and write errors. The delay
+is simulated in these packages. Turn off the probe and reconnect after testing.

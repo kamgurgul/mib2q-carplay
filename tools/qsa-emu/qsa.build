@@ -37,8 +37,8 @@
     display_msg ">>> wait for a real device node, not just the directory"
     waitfor /dev/snd/pcmPreferredp 25
 
-    display_msg ">>> drive playback device PROBE_DEVICE: S16 in, PROBE_VOICES voices"
-    MEASURE_ENV LD_PRELOAD=/proc/boot/libtap.so qsa_probe PROBE_DEVICE -1 PROBE_VOICES
+    display_msg ">>> PROBE_MESSAGE"
+    MEASURE_ENV LD_PRELOAD=/proc/boot/libtap.so qsa_probe PROBE_ARGS
     display_msg "=== AUDIO STACK PROBE DONE ==="
     TOPOLOGY_SLOG_COMMAND
 }
@@ -58,7 +58,7 @@
 /proc/boot/sloginfo=SDP/bin/sloginfo
 /proc/boot/devstub=OUT/devstub
 /proc/boot/qsa_probe=OUT/qsa_probe
-/proc/boot/music6.s16=OUT/music6.s16
+MUSIC_REFERENCE
 /proc/boot/libtap.so=OUT/libtap.so
 /proc/boot/libm.so.2=SDP/lib/libm.so.2
 

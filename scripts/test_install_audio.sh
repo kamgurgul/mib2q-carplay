@@ -32,6 +32,7 @@ case "$target:$in" in
     deva:6ch) exit 3 ;;
     deva_512:stock-deva|deva_512:6ch) echo 512 > "$out"; exit 0 ;;
     deva_512:512) exit 3 ;;
+    gal_512:512) echo gal512 > "$out"; exit 0 ;;
     acdb_512:stock-acdb) echo acdb512 > "$out"; exit 0 ;;
     acdb_512:acdb512) exit 3 ;;
 esac
@@ -87,7 +88,7 @@ done
 cmp "$T/install.restore" "$T/uninstall.restore"
 
 reject_install() {
-    if FAKE_AMP=02 FAKE_MP_LOG=$S/mp.log CARPLAY_MICROPYTHON=$T/fake_mp E2P_AMP_READ=$T/e2p \
+    if FAKE_AMP=02 FAKE_MP_LOG=$S/mp.log CARPLAY_MICROPYTHON=${3-$T/fake_mp} E2P_AMP_READ=$T/e2p \
         CARPLAY_AMP512_MARKERS="$S/swdl/amp_512" CARPLAY_SAVE_WAIT=0 \
         "$1" "$S/install/custom.sh" install > "$S/out.log" 2>&1; then
         fail "$1" "unexpected success: $2"
@@ -139,6 +140,60 @@ for sh in $shells; do
     run "$sh" 02 install
     FAKE_MP_LOG=$S/mp.log "$sh" "$S/uninstall/custom.sh" > "$S/out.log" 2>&1 || fail "$sh" "standalone uninstall"
     stock_audio "$sh" "standalone uninstall"
+
+    # Only the dedicated package may upgrade an already owned J525 pair.
+    # Stand in for known firmware hashes in the sandbox. The geometry test
+    # applies the actual data edit to the matching driver and checks its SHA.
+    unit "$T/gal"
+    : > "$S/swdl/amp_512"
+    printf '{\n    "children": {\n        "gal": {\n            "exec": "gal"\n        },\n        "carplay": {\n            "exec": "dio_manager"\n        }\n    }\n}\n' > "$S/mnt/system/etc/eso/production/smartphone_integrator.json"
+    cp "$ROOT/deploy/smartphone_integrator/aa_child.json" "$S/install/carplay/aa_child.json"
+    echo launcher > "$S/install/carplay/aa_startup.sh"
+    echo output > "$S/install/carplay/libaa_cluster_hook.so"
+    mkdir -p "$S/mnt/app/eso/bin/apps"
+    echo gal > "$S/mnt/app/eso/bin/apps/gal"
+    echo receiver > "$S/mnt/app/armle/lib/libautoreceiver.so"
+    sed 's/^    digest=$(openssl dgst .*$/    case "$(cat "$1")" in\
+        output) digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;\
+        gal|receiver|scene_masknet_c.bin|stock-acdb|acdb512|stock-deva|512|gal512) digest=$2 ;;\
+        *) return 1 ;;\
+    esac/' "$S/install/custom.sh" > "$S/gal.sh"
+    mv "$S/gal.sh" "$S/install/custom.sh"
+    gal_mode=aa-output8-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    echo "$gal_mode" > "$S/install/carplay/audio.mode"
+    reject_install "$sh" "output on unowned driver"
+    is "$S/$DEVA" stock-deva || fail "$sh" "output touched stock"
+    echo 1 > "$S/install/carplay/audio.mode"
+    run "$sh" 02 install
+    echo "$gal_mode" > "$S/install/carplay/audio.mode"
+    echo other > "$S/install/carplay/libaa_cluster_hook.so"
+    reject_install "$sh" "output mismatched hook"
+    is "$S/$DEVA" 512 || fail "$sh" "hook mismatch changed driver"
+    echo output > "$S/install/carplay/libaa_cluster_hook.so"
+    touch "$S/mnt/app/root/aa_cluster.off"
+    reject_install "$sh" "cluster map off"
+    rm "$S/mnt/app/root/aa_cluster.off"
+    cp "$S/install/custom.sh" "$S/gal-install.sh"
+    sed '/^# BEGIN shared audio rollback/a\
+mv() { case "$2" in *.env.audio-new.*) return 1 ;; esac; command mv "$@"; }
+' "$S/gal-install.sh" > "$S/install/custom.sh"
+    reject_install "$sh" "GAL policy rename failure"
+    is "$S/$DEVA" 512 && grep -q '^deva_512 ' "$S/$DEVA.carplay-audio" &&
+        is "$S/$ENVF" 'export AUDIO_AMP_MODE=external_512' || fail "$sh" "GAL rollback"
+    cp "$S/gal-install.sh" "$S/install/custom.sh"
+    run "$sh" 02 install
+    is "$S/$DEVA" gal512 && is "$S/$DEVA.carplay-stock" stock-deva && is "$S/$ACDB" acdb512 &&
+        grep -qx '# AA_OUTPUT=8' "$S/$ENVF" || fail "$sh" "GAL output installation"
+    run "$sh" 02 install
+    echo 1 > "$S/install/carplay/audio.mode"
+    reject_install "$sh" "remove GAL without MicroPython" ""
+    is "$S/$DEVA" gal512 && grep -qx '# AA_OUTPUT=8' "$S/$ENVF" || fail "$sh" "partial GAL removal"
+    run "$sh" 02 install
+    is "$S/$DEVA" 512 && is "$S/$ENVF" 'export AUDIO_AMP_MODE=external_512' || fail "$sh" "return to J525"
+    echo "$gal_mode" > "$S/install/carplay/audio.mode"
+    run "$sh" 02 install
+    run "$sh" 02 uninstall
+    stock_audio "$sh" "GAL uninstall"
 
     # Internal amplifier: driver stock, no backup, stock audio; MMI rows stay greyed out.
     unit "$T/int"

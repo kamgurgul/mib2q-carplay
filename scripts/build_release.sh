@@ -4,6 +4,9 @@
 #   ./scripts/build_release.sh              # the newest docs/release/CHANGELOG-<version>.md, full build first
 #   VERSION=1.6 ./scripts/build_release.sh  # explicit version (its RELEASE_NOTES-<version>.md must exist)
 #   NO_BUILD=1 ./scripts/build_release.sh   # reuse the current staged build
+#   AA_ROUTE_LAB=8 ./scripts/build_release.sh  # separate AA timing trial (6 or 8 channels)
+#
+#   AA_UPMIX_OUTPUT=8 ./scripts/build_release.sh  # experimental wired J525 output
 #
 # Layout:
 #   SD-CARD/mod/custom.sh, command.sh   one-run setup (CarPlay + Green Engineering Menu)
@@ -26,6 +29,21 @@ latest_changelog_version() {
 VERSION="${VERSION:-$(latest_changelog_version)}"
 [ -n "$VERSION" ] || { echo "ERROR: no docs/release/CHANGELOG-<version>.md; set VERSION="; exit 1; }
 NAME="mib2q-carplay-$VERSION"
+AA_ROUTE_LAB="${AA_ROUTE_LAB:-0}"
+AA_UPMIX_OUTPUT="${AA_UPMIX_OUTPUT:-0}"
+LAB=
+case "$AA_ROUTE_LAB:$AA_UPMIX_OUTPUT" in
+    0:0) ;;
+    6:0|8:0) LAB=route; WIDTH=$AA_ROUTE_LAB ;;
+    0:8) LAB=output; WIDTH=8 ;;
+    *) echo "ERROR: choose AA_ROUTE_LAB=6 or 8, or AA_UPMIX_OUTPUT=8"; exit 2 ;;
+esac
+if [ -n "$LAB" ]; then
+    [[ "${AUDIO:-1}" == 1 && "${ANDROID_AUTO:-1}" == 1 ]] || {
+        echo "ERROR: AA lab builds need AUDIO=1 and ANDROID_AUTO=1"; exit 2;
+    }
+    NAME="$NAME-aa-$LAB$WIDTH"
+fi
 OUT="$PROJECT_DIR/release/$NAME"
 MODS="$PROJECT_DIR/mods"
 STAGED="$MODS/install_MoreIncredibleBash/mod/carplay"
@@ -59,6 +77,12 @@ case "$(cat "$STAGED/audio.mode"):$AUDIO_STAGED" in
     1:6) ;;
     *) echo "ERROR: audio.mode inconsistent with $AUDIO_STAGED staged audio files - run without NO_BUILD=1"; exit 1 ;;
 esac
+if [ -n "$LAB" ]; then
+    [ "$AUDIO_STAGED" = 6 ] && [ "$(cat "$STAGED/VERSION")" = "$VERSION" ] || {
+        echo "ERROR: AA lab build needs matching staged version and audio assets"; exit 1;
+    }
+    bash "$PROJECT_DIR/scripts/build_aa_hook.sh" "--$LAB-lab" "$WIDTH"
+fi
 [ -s "$MODS/menu_install_MoreIncredibleBash/mod/carplay_menu/mib2q-carplay.esd" ] \
     || bash "$PROJECT_DIR/scripts/build_gem_menu.sh"
 
@@ -69,6 +93,16 @@ mkdir -p "$OUT/SD-CARD/mod/install" "$OUT/SD-CARD/mod/menu" "$OUT/SD-CARD/carpla
 
 # SD card: release payload
 for f in $RELEASE_FILES; do cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"; done
+# Keep the normal stage intact. Copy only the selected hook, never the bench files.
+if [ -n "$LAB" ]; then
+    trial="$PROJECT_DIR/build/aa-$LAB-lab-$WIDTH/libaa_cluster_hook.so"
+    cp "$trial" "$OUT/SD-CARD/carplay/"
+    if [ "$LAB" = output ]; then
+        cmp "$STAGED/binpatch.py" "$PROJECT_DIR/deploy/binpatch/binpatch.py"
+        if command -v sha256sum >/dev/null 2>&1; then digest=$(sha256sum < "$trial"); else digest=$(shasum -a 256 < "$trial"); fi
+        printf 'aa-output8-%s\n' "${digest%% *}" > "$OUT/SD-CARD/carplay/audio.mode"
+    fi
+fi
 [ "$AUDIO_STAGED" = 0 ] || for f in $AUDIO_RELEASE_FILES; do cp "$STAGED/$f" "$OUT/SD-CARD/carplay/"; done
 echo "$VERSION" > "$OUT/SD-CARD/carplay/VERSION"
 # Wireless CarPlay stage (scripts/build_all.sh WIRELESS=1): checked file by file on the unit.

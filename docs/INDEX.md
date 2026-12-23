@@ -43,7 +43,7 @@ final verified fact. `reconciles:` frontmatter records which legacy docs were fo
 
 ## 🤖 Android Auto  [x]
 - [overview](android-auto/overview.md) - what works without / with the gal hook, topology, Java bridge, cluster map, switches, logs
-- [Android Auto audio](android-auto/spatial-audio.md) - wired stereo baseline, UpMix lab builds and native surround experiments
+- [Android Auto audio](android-auto/spatial-audio.md) - wired stereo captures, UpMix timing, experimental J525 output, GAL emulator trials and native surround experiments
 - [firmware-porting](android-auto/firmware-porting.md) - receiver profiles: get gal + libautoreceiver.so, compute, verify layouts, trial marker
 
 ## 🎛️ Input  [x]

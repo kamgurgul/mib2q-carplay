@@ -697,7 +697,7 @@ prepare_wireless_and_flush() {
 # The hook processes samples only on an external amplifier (Bang & Olufsen / Bose) with the
 # 6-channel deva-ctrl-qc.so patch (8-channel + Speaker_cal.acdb on a B&O J525 flashed with
 # upstream's 5.1.2 firmware, which leaves /HBpersistence/SWDL/amp_512).  This stage records the
-# result as one line, AUDIO_AMP_MODE, in $AUDIO_ENV; carplay_startup.sh and the MMI derive
+# result on the AUDIO_AMP_MODE line of $AUDIO_ENV; carplay_startup.sh and the MMI derive
 # everything from it (no file = stock).  Unlike upstream, the driver of an internal amplifier
 # stays stock: it has no 5.1 path, and its 24 kHz voice / 48 kHz navigation formats come only
 # with the patch.  binpatch.py (upstream's, run under M.I.B.'s MicroPython) finds every patch
@@ -724,7 +724,7 @@ audio_owned() {
     [ -f "$1.carplay-audio" ] || return 2
     read -r variant installed original < "$1.carplay-audio" || return 1
     case $1:$variant in
-        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$ACDB_FILE":acdb_512) ;;
+        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
         *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
     esac
     current=$(audio_id "$1") || return 1
@@ -891,14 +891,64 @@ stage_audio_mode() {
         audio_stage "$audio_work.env" "$AUDIO_ENV" 644
 }
 
+# Only the explicit output package requests this transition. Require the exact
+# P5152 reference, existing 5.1.2 upgrade, both receipts and original backups.
+audio_matches_sha() {
+    [ -s "$1" ] && [ -n "$2" ] || return 1
+    digest=$(openssl dgst -sha256 "$1" 2>/dev/null) || return 1
+    [ "${digest##* }" = "$2" ]
+}
+prepare_gal_output() {
+    [ "$AMP" = external ] && has_amp_512_marker && find_mp || return 1
+    [ -z "$AA_WARN" ] && [ -s "$SI_NEW" ] && grep -q 'aa_startup.sh' "$SI_NEW" || return 1
+    [ ! -e /mnt/app/root/aa_cluster.off ] || return 1
+    audio_matches_sha "$RES/libaa_cluster_hook.so" "$gal_hook_sha" || return 1
+    audio_matches_sha "$RES/scene_masknet_c.bin" 58cdc72f573d4718f6325de8a481ecd904096d8f589372e6de5cb05222d98957 || return 1
+    audio_matches_sha /mnt/app/eso/bin/apps/gal a659a9551b139910937539e64d28ac1af95617461e886f3882b7bd2897acc0cf || return 1
+    receiver=
+    for d in /eso/lib /mnt/app/usr/lib /mnt/app/armle/lib /mnt/app/armle/lib/dll /mnt/app/armle/usr/lib /mnt/app/root/lib-target /mnt/app/eso/lib; do
+        if [ -f "$d/libautoreceiver.so" ]; then receiver=$d/libautoreceiver.so; break; fi
+    done
+    audio_matches_sha "$receiver" 6ef4abea8264ab7787b0ecb3fe278a65488301f703148d0175010f7b228bdaf6 || return 1
+    audio_owned "$ACDB_FILE" && [ "$variant" = acdb_512 ] || return 1
+    audio_matches_sha "$ACDB_FILE" 59408929d2449d09b8c7783f9a2792829a965c5d7e56a68e8f5989365dc81877 || return 1
+    audio_matches_sha "$ACDB_FILE.carplay-stock" a203ec5c28e689c5db5f2a10aac09596a55a92664c819acffe43a574e3cf9f9b || return 1
+    audio_owned "$DEVA_LIB" || return 1
+    audio_matches_sha "$DEVA_LIB.carplay-stock" 58dddcabaa94c2fecf989855a6f810ec219926f49669a0ed9482ed629fdc64b9 || return 1
+    gal_sha=12d60aba27b68b00cf392bac891e377edefa7d08850616b31cc2632a274bb039
+    case $variant in
+        deva_512)
+            audio_matches_sha "$DEVA_LIB" 653c49eca6fd92a20bf4f7b66d7634c4c6a13b835b188c9b9bfd5b69a3349d73 || return 1
+            binpatch gal_512 "$DEVA_LIB" "$audio_work.patch" || return 1
+            audio_matches_sha "$audio_work.patch" "$gal_sha" || return 1
+            audio_receipt deva_512_gal "$audio_work.patch" "$DEVA_LIB.carplay-stock" "$DEVA_LIB" || return 1
+            audio_stage "$audio_work.patch" "$DEVA_LIB" 755 || return 1 ;;
+        deva_512_gal) audio_matches_sha "$DEVA_LIB" "$gal_sha" || return 1 ;;
+        *) return 1 ;;
+    esac
+    echo "  Wired Android Auto 5.1.2 output trial, external_512"
+    printf 'export AUDIO_AMP_MODE=external_512\n# AA_OUTPUT=8\n' > "$audio_work.env" &&
+        audio_stage "$audio_work.env" "$AUDIO_ENV" 644
+}
+
 prepare_audio() {
     read_amp
+    if [ -n "$gal_hook_sha" ]; then
+        prepare_gal_output || { echo "FAILED Android Auto output requires the matched P5152 and installed J525 5.1.2 profile"; return 1; }
+        return 0
+    fi
     if ! find_mp || [ ! -s "$DEVA_LIB" ]; then
+        if [ -f "$DEVA_LIB.carplay-audio" ] && grep -q '^deva_512_gal ' "$DEVA_LIB.carplay-audio"; then
+            echo "FAILED need MicroPython and the audio driver to remove the Android Auto output trial"
+            return 1
+        fi
         echo "  WARN no MicroPython or audio driver; keeping stock audio policy"
         stage_audio_mode stock; return $?
     fi
     audio_source "$DEVA_LIB" "deva_512 deva" || return 1
     driver_src=$source_file; driver_live=$active_variant
+    # Return from the trial by rebuilding the CarPlay-only profile from stock.
+    [ "$driver_live" != deva_512_gal ] || driver_live=deva_512
     if [ "$AMP" != external ]; then
         case $driver_live in
             stock) echo "  $DEVA_LIB left stock ($AMP amplifier: no 5.1 path)"
@@ -971,9 +1021,16 @@ install_audio() {
 # Legacy cards without a mode can have either all six files or none.
 audio_count=0
 audio_mode=auto
+gal_hook_sha=
 if [ "$ACTION" = install ] && [ -e "$RES/audio.mode" ]; then
     audio_mode=$(cat "$RES/audio.mode") || exit 1
-    case $audio_mode in 0|1) ;; *) echo "FAILED invalid audio.mode"; exit 1 ;; esac
+    case $audio_mode in
+        0|1) ;;
+        aa-output8-*) gal_hook_sha=${audio_mode#aa-output8-}
+            [ "${#gal_hook_sha}" = 64 ] || { echo "FAILED invalid output hook digest"; exit 1; }
+            audio_mode=1 ;;
+        *) echo "FAILED invalid audio.mode"; exit 1 ;;
+    esac
 fi
 if [ "$audio_mode" != 0 ]; then
     OPTIONAL_ASSETS="$OPTIONAL_ASSETS $AUDIO_ASSETS"

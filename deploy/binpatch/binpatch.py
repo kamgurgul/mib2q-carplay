@@ -22,8 +22,14 @@ def h(s):
     return binascii.unhexlify(s.replace(' ', ''))
 
 
+# Only used on the matching, already installed J525 profile. A complete
+# DIO/GAL/BCL triplet isolates the middle record. No code changes here.
+_DIO8 = struct.pack('<12I', 0x2b3, 12, 0x80, 48000, 48000, 8, 8, 24576, 24576, 245760, 10, 24)
+_GAL2 = struct.pack('<12I', 0x2b3, 4, 0x80, 48000, 48000, 2, 2, 3072, 3072, 30720, 10, 16)
+
 # name -> [(context before, stock bytes, patched bytes, context after)]
 PATCHES = {
+    'gal_512': [(_DIO8, _GAL2, _DIO8, _GAL2)],
     # SI error re-arm (docs/connect-and-usb/USB_REPLUG_RECOVERY.md): the CarPlay device-error
     # path passes the real direction instead of 0, so a failed session re-arms on replug.
     # MOV R3, #0  ->  AND R3, R9, LR, LSR #6

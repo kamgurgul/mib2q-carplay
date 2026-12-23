@@ -219,7 +219,7 @@ If the file is absent, GEM reports `unknown` and the MMI displays the Java build
 | button | runs | needs the card |
 | --- | --- | --- |
 | CarPlay_installation → Install / update CarPlay | install mod | yes, release in `<card>/mod/carplay/` or `<card>/carplay/` |
-| CarPlay_diagnostics → Save logs to SD | logging mod | yes, any writable card or USB stick |
+| Save logs to SD | logging mod | yes, any writable card or USB stick |
 | Cluster_map → Cluster video ON / OFF | altscreen_on / altscreen_off | no |
 | Route_guidance → Route guidance ON / OFF | rgd_enable / rgd_disable | no |
 | CarPlay_diagnostics → Copy stock lsd.jxe to SD | extract_lsd mod | yes |

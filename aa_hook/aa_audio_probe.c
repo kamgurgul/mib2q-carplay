@@ -11,6 +11,9 @@
 
 #ifdef AA_UPMIX_LAB
 #include "aa_upmix.h"
+#ifdef AA_ROUTE_LAB
+#include "aa_route.h"
+#endif
 static unsigned generation;
 static unsigned next_stream(void) {
     generation++;
@@ -29,6 +32,15 @@ struct playback {
     unsigned stream;
 #endif
 };
+
+#ifdef AA_UPMIX_LAB
+static void reset_stream(struct playback *s) {
+#ifdef AA_ROUTE_LAB
+    if (s->stream) aa_route_stream(0);
+#endif
+    s->stream = 0;
+}
+#endif
 
 struct media_sink {
     const void *sink;
@@ -77,6 +89,12 @@ static void summary(struct media_sink *m, const char *why) {
 
 static void end_playback(struct media_sink *m, const char *why) {
     summary(m, why);
+#ifdef AA_ROUTE_LAB
+    if (m->play.stream) {
+        aa_route_stream(0);
+        aa_upmix_route_summary();
+    }
+#endif
     memset(&m->play, 0, sizeof(m->play));
 }
 
@@ -87,7 +105,7 @@ void aa_audio_config(const void *sink, int index, unsigned rate, unsigned bits, 
     m = find_sink(sink, 1);
 #ifdef AA_UPMIX_LAB
     if (m && index == 0) {
-        m->play.stream = 0;
+        reset_stream(&m->play);
         m->stereo_at_index_zero = rate == 48000 && bits == 16 && channels == 2;
     }
 #endif
@@ -177,7 +195,7 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
     case 0x8000:
 #ifdef AA_UPMIX_LAB
         m->pcm_setup = 0;
-        s->stream = 0;
+        reset_stream(s);
 #endif
         if (!control((aa_pb){p, n}, &first, NULL)) break;
 #ifdef AA_UPMIX_LAB
@@ -192,7 +210,13 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
         s->session = first;
 #ifdef AA_UPMIX_LAB
         /* Only the measured P5152 PCM offer. Never feed an encoded or discrete stream to SCENE. */
-        if (m->stereo_at_index_zero && m->pcm_offer && m->pcm_setup && index == 0) s->stream = next_stream();
+        if (m->stereo_at_index_zero && m->pcm_offer && m->pcm_setup && index == 0) {
+            s->stream = next_stream();
+#ifdef AA_OUTPUT_LAB
+            /* GAL may configure the sink before the first data packet. */
+            aa_route_stream(s->stream);
+#endif
+        }
 #endif
         TRACE("start channel=%u session=%u index=%u", m->channel, first, index);
         return;
@@ -207,7 +231,11 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
         if (s->stream) {
             /* Measured PTS increments are about 42667 us per 2048-frame packet. */
             if (s->packets && (pts <= s->last_pts || pts - s->last_pts > 100000)) s->stream = next_stream();
+#ifdef AA_ROUTE_LAB
+            aa_route_stream(s->stream);
+#else
             aa_upmix_submit(s->stream, p + 8, n - 8);
+#endif
         }
 #endif
         if (!s->packets)
@@ -224,7 +252,7 @@ static void observe(struct media_sink *m, const unsigned char *p, unsigned n) {
     default: return;
     }
 #ifdef AA_UPMIX_LAB
-    s->stream = 0;
+    reset_stream(s);
 #endif
     TRACE("invalid channel=%u id=0x%04x bytes=%u", m->channel, id, n);
 }
@@ -261,7 +289,7 @@ void aa_audio_ack(const void *sink, int session, unsigned count) {
 void aa_audio_shutdown(void) {
     unsigned i;
     pthread_mutex_lock(&lock);
-    for (i = 0; i < MAX_SINKS; i++) summary(&media[i], "shutdown");
+    for (i = 0; i < MAX_SINKS; i++) end_playback(&media[i], "shutdown");
     memset(media, 0, sizeof(media));
     pthread_mutex_unlock(&lock);
 }

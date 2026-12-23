@@ -46,6 +46,9 @@
 #include "aa_audio_probe.h"
 #ifdef AA_UPMIX_LAB
 #include "aa_upmix.h"
+#ifdef AA_OUTPUT_LAB
+#include "aa_route.h"
+#endif
 #endif
 
 #include <dlfcn.h>
@@ -809,11 +812,21 @@ __attribute__((constructor)) static void aa_hook_init(void) {
     }
     if (p) main_dpi = read_main_dpi(AA_FILE_MAIN_DPI);
     enabled = 1;
-    if (aa_marker(AA_MARKER_AUDIO_PROBE)) {
+    int watch_audio = aa_marker(AA_MARKER_AUDIO_PROBE);
+#ifdef AA_OUTPUT_LAB
+    int output = aa_output_requested();
+    watch_audio |= output;
+#endif
+    if (watch_audio) {
         audio_probe = audio_matches(p, pinned);
         aa_log("audio.probe %s profile=%s", audio_probe ? "enabled" : "disabled reason=audio_abi", profile_name);
 #ifdef AA_UPMIX_LAB
-        if (audio_probe) aa_upmix_start("/mnt/app/root/hooks/scene_masknet_c.bin", AA_UPMIX_LAB);
+#ifdef AA_OUTPUT_LAB
+        if (output && audio_probe && aa_output_configure())
+#else
+        if (audio_probe)
+#endif
+            aa_upmix_start("/mnt/app/root/hooks/scene_masknet_c.bin", AA_UPMIX_LAB);
 #endif
     }
     aa_debug("init enabled profile=%s gal=%s", profile_name, !p ? "unchecked" : pinned ? "pinned" : "unpinned");
@@ -824,6 +837,9 @@ __attribute__((destructor)) static void aa_hook_fini(void) {
     if (audio_probe) aa_audio_shutdown();
 #ifdef AA_UPMIX_LAB
     aa_upmix_finish();
+#ifdef AA_OUTPUT_LAB
+    aa_output_finish();
+#endif
 #endif
     unpinned_done("clean_exit");
 }

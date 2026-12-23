@@ -19,11 +19,13 @@ awk '
         rows = 0
     }
     /sys 1 0x0100/ {
-        if ((pages == 1) != ($NF ~ /\/status.sh"$/) || buttons[$NF]++) exit 1
+        if ((pages == 1) != ($NF ~ /\/(status|logs)[.]sh"$/) || buttons[$NF]++) exit 1
+        if (pages == 1 && ((rows == 0 && $NF !~ /\/status[.]sh"$/) || (rows == 1 && $NF !~ /\/logs[.]sh"$/))) exit 1
+        if (pages == 1) main_buttons++
         rows++
         total++
     }
-    END { if (pages != 9 || total != 37 || !rows) exit 1 }
+    END { if (pages != 10 || main_buttons != 2 || total != 39 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -64,7 +66,7 @@ for sh in $shells; do
     echo 'media=buffered input=5.1.2 output=8ch rate=48000Hz' > "$T/st/tmp/carplay_audio.status"
     echo 2.3.4 > "$T/st/root/hooks/carplay.version"
     # Exercise the installed switch on a temporary filesystem without mounting the HU.
-    sed -e "s|/mnt/app/root/|$T/st/root/|g" -e 's/^    mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^        sync$/        :/' "$R" > "$T/toggle.sh"
+    sed -e "s|/mnt/app/root|$T/st/root|g" -e 's/^    mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^        sync$/        :/' "$R" > "$T/toggle.sh"
     grep -q '/aa_main_dpi.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_main_dpi$' "$G/scripts/carplay/aa_main_dpi.sh" || fail "$sh" "MMI DPI button"
     echo 133 > "$T/st/root/aa_cluster.dpi"
@@ -92,6 +94,20 @@ for sh in $shells; do
         && grep -q 'Save logs to SD' "$T/out" && ! grep -q 'Enable Android Auto cluster map' "$T/out" \
         || fail "$sh" "probe ON with map enabled"
     [ -x "$G/scripts/carplay/rgd_per_route.sh" ] || fail "$sh" "missing guidance switch"
+    for action in aa_upmix aa_measure; do
+        grep -q "run.sh $action$" "$G/scripts/carplay/$action.sh" || fail "$sh" "missing $action"
+        if "$sh" "$T/toggle.sh" "$action" > "$T/out"; then fail "$sh" "standard build accepted $action"; fi
+    done
+    echo '# AA_OUTPUT=8' >> "$T/st/root/hooks/carplay_audio.env"
+    for row in 'status ON OFF' 'aa_measure ON ON' 'aa_upmix OFF ON' 'aa_measure OFF OFF' 'aa_upmix ON OFF'; do
+        set -- $row
+        if [ "$1" != status ]; then
+            "$sh" "$T/toggle.sh" "$1" > "$T/out" && grep -q 'Reconnect over USB' "$T/out" || fail "$sh" "$1 switch"
+        fi
+        CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+        grep -q "UpMix $2, measurements $3" "$T/out" && [ -f "$T/st/root/aa_audio.probe" ] \
+            || fail "$sh" "independent audio controls $row"
+    done
     for state in on off on; do
         "$sh" "$T/toggle.sh" rgd_per_route > "$T/out" || fail "$sh" "guidance switch"
         actual=off

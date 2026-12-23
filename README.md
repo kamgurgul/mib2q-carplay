@@ -11,7 +11,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 > Use it only on a unit you own, back up every file you change, and accept that
 > you do it at your own risk.
 
-[Release notes for 1.7](docs/release/RELEASE_NOTES-1.7.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
+[Upcoming 1.8 changelog](docs/release/CHANGELOG-1.8.md) · [Release notes for 1.7](docs/release/RELEASE_NOTES-1.7.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
 
@@ -276,10 +276,19 @@ To package a versioned release (the layout of the GitHub release zips) instead:
 ```sh
 ./scripts/build_release.sh              # full build, then release/mib2q-carplay-<version>/ and .zip
 NO_BUILD=1 ./scripts/build_release.sh   # package the build that is already staged
+AA_ROUTE_LAB=8 ./scripts/build_release.sh  # separate 1.8 Android Auto timing trial (6 or 8 channels)
+AA_UPMIX_OUTPUT=8 ./scripts/build_release.sh  # experimental wired AA output on upgraded P5152/J525
 ```
 
 It needs `docs/release/RELEASE_NOTES-<version>.md`. The zip's `SD-CARD/` folder is what goes on
 the card (see [Install](#install)).
+
+The [1.8 diagnostic packages](docs/release/RELEASE_NOTES-1.8.md) measure
+UpMix timing on a copy of the Android Auto stream. Playback stays stereo.
+The separate **-aa-output8** package changes the GAL driver configuration
+and sends synthesized 5.1.2 to the media device on matching wired sessions.
+Bench and speaker validation are pending. Keep the matching standard 1.8
+ZIP for recovery. The standard build keeps Android Auto stereo.
 
 The individual builds write to `build/`:
 
@@ -399,7 +408,8 @@ Run Custom Script**, then reboot. The Green Engineering Menu now has a **CarPlay
 Select **Installed version, audio and cluster video status** to see the version without an SD card.
 Release builds show the package version and source builds show the build ID.
 Map, guidance, controls, Android Auto, video and calibration settings have separate submenus.
-Find logging and probes under **CarPlay_diagnostics** and updates and removal under **CarPlay_installation**.
+Select **Save logs to SD** directly below status on the **CarPlay-RGI** page.
+Verbose logging and probes remain under **CarPlay_diagnostics**. Updates and removal are under **CarPlay_installation**.
 Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 `/mnt/app/eso/hmi/engdefs/scripts/carplay/`.
 
@@ -421,7 +431,9 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | HW decoder 2-min delayed start ON / OFF | CarPlay and Android Auto decode in software for the first 2 minutes after an MMI start, then switch to hardware (default OFF: hardware at once). Turn on if the MMI freezes when the phone connects right after a start | no |
 | Software decoder plain C (no NEON) ON / OFF | the software fallback decoder uses FFmpeg's C code instead of its ARM/NEON assembly (default OFF = NEON; after the next reboot). For a unit where the 1.5 software decoder misbehaves | no |
 | Android Auto cluster map ON / OFF | Android Auto cluster map on/off (next phone connect) | no |
-| Android Auto audio probe ON / OFF | [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
+| Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
+| Audio measurements ON / OFF | Under **Android_Auto_audio** in the output trial. Default OFF. [Measure stereo or UpMix](docs/android-auto/spatial-audio.md#measure-wired-playback) on the next USB connection with the cluster map enabled. | no |
+| Android Auto audio probe ON / OFF | Under **Android_Auto_audio**. [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
 | Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
 | Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
 | Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |

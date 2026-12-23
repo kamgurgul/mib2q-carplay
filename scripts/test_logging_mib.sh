@@ -12,6 +12,8 @@ for sh in $shells; do
     rm -rf "$T/card" "$T/src" "$T/core" "$T/errdump"; mkdir -p "$T/card" "$T/src" "$T/core" "$T/errdump"
     cp -R "$ROOT/mods/logging_MoreIncredibleBash/mod" "$T/card/"
     echo h > "$T/src/carplay_hook.log"; echo a > "$T/src/maneuver_render.log"; echo s > "$T/src/shmem_obj"
+    echo 'audio.output enabled=1 opened=1 wet_frames=768' > "$T/src/aa_cluster_hook.log"
+    echo 'audio.measure mode=stereo epoch=1 frames=480000 skipped_frames=0' >> "$T/src/aa_cluster_hook.log"
     for private in aa_trip carplay_manual_peer carplay_bdaddr dnsmasq.log dhcpd.leases; do echo fixture > "$T/src/$private"; done
     # HMI crash evidence (#62): j9 cores and the HMI's ErrorDumpDir, capped at 1 MB per file.
     echo j > "$T/core/j9.core.gz"; echo b > "$T/core/btstack.core.gz"; echo o > "$T/core/radio_tuner.core.gz"
@@ -62,6 +64,9 @@ EOF
     grep -q '^=== hogs not found' "$L/002/hogs.txt" && grep -q '^=== pidin not found' "$L/002/hogs.txt" \
         || fail "$sh" "missing samplers not reported"
     [ -f "$L/001/tmp/carplay_hook.log" ] && [ -f "$L/002/tmp/maneuver_render.log" ] || fail "$sh" "logs not copied"
+    for capture in 001 002; do
+        cmp "$T/src/aa_cluster_hook.log" "$L/$capture/tmp/aa_cluster_hook.log" || fail "$sh" "AA output log missing"
+    done
     for private in tmp/aa_trip tmp/carplay_manual_peer tmp/carplay_bdaddr tmp/dnsmasq.log wireless/dhcpd.leases; do
         [ ! -e "$L/001/$private" ] && [ -f "$L/002/$private" ] || fail "$sh" "verbose selection: $private"
     done

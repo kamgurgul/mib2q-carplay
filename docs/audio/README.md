@@ -211,7 +211,7 @@ installed by this fork's scripts.
 
 ## Checking a unit
 
-Run **CarPlay-RGI → CarPlay_diagnostics → Save logs to SD**. In `carplay_logs/NNN/`, check each layer separately.
+Run **CarPlay-RGI → Save logs to SD**. In `carplay_logs/NNN/`, check each layer separately.
 
 1. **Hardware.** Compare `audio/amplifier.txt` (when RCC inventory is available) or the
    M.I.B. backup's `*-version.txt` with the [upstream J525 targets](../../amp_upgrade_SWUP/README.txt).
