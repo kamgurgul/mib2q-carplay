@@ -46,6 +46,7 @@ def main():
             e=ELFFile(f);section=e.get_section_by_name('.graft');code=section.data();base=section['sh_addr']
             symbols=e.get_section_by_name('.symtab')
             fn=symbols.get_symbol_by_name('graft_rf_callback')[0]['st_value']
+            init=symbols.get_symbol_by_name('graft_init')[0]['st_value']
             cmgr_cb=symbols.get_symbol_by_name('test_cmgr_cb')[0]['st_value']
             worker=symbols.get_symbol_by_name('graft_worker')[0]['st_value']
             lo=symbols.get_symbol_by_name('test_layout')[0]['st_value']-base
@@ -81,12 +82,52 @@ def main():
         cmgr_acl_hold(code,base,fn,cmgr_cb,channel,cmgr_off,cmgr_reg_off,cmgr_held_off,bridge_ready_off)
         diagnostics(code,base,fn,worker,channel,local_published)
         outbound(code, base, fn, begin, tick, parse, layout)
+        aa_off_marker(code,base,init)
+
+def aa_off_marker(code,base,init):
+    """graft_init registers the Android Auto RFCOMM server and SDP record only while
+    the MMI's aa_wireless.off marker is absent; CarPlay registers either way."""
+    for off in (False,True):
+        u=Uc(UC_ARCH_ARM,UC_MODE_ARM);u.mem_map(0x508000,0x8000);u.mem_write(base,code)
+        u.mem_map(STATE,0x20000);u.mem_map(STACK-0x10000,0x10000);u.mem_map(END,0x1000)
+        for page in (0x116000,0x117000,0x1db000,0x207000,0x243000,0x277000):u.mem_map(page,0x1000)
+        u.reg_write(UC_ARM_REG_C1_C0_2,u.reg_read(UC_ARM_REG_C1_C0_2)|(0xf<<20))
+        u.reg_write(UC_ARM_REG_FPEXC,0x40000000)
+        calls=[];opened=[];logs=[]
+        def text(address):
+            out=bytes(u.mem_read(address,128));return out[:out.index(0)].decode()
+        def register(m):  # grant channel 4 to CarPlay, then 5 to Android Auto
+            m.mem_write(m.reg_read(UC_ARM_REG_R1),bytes([3+calls.count(RF_REGISTER)]));return 0
+        def open64(m):
+            opened.append(text(m.reg_read(UC_ARM_REG_R0)));return 3 if off else -1
+        def slog(m):
+            logs.append(text(m.reg_read(UC_ARM_REG_R2)));return 0
+        stubs={RF_REGISTER:register,RF_DEREGISTER:lambda m:0,SDP_ADD:lambda m:0,SDP_REMOVE:lambda m:0,
+               EIR_REQUEST:lambda m:0,CMGR_REGISTER:lambda m:0,PTHREAD_CREATE:lambda m:0,UNLINK:lambda m:0,
+               OPEN64:open64,CLOSE:lambda m:0,SLOGF:slog}
+        def hook(m,address,size,data):
+            if address==END:m.emu_stop()
+            elif address in stubs:
+                calls.append(address)
+                m.reg_write(UC_ARM_REG_R0,stubs[address](m)&0xffffffff)
+                m.reg_write(UC_ARM_REG_PC,m.reg_read(UC_ARM_REG_LR))
+        u.hook_add(UC_HOOK_CODE,hook)
+        u.reg_write(UC_ARM_REG_SP,STACK-0x100);u.reg_write(UC_ARM_REG_LR,END)
+        u.emu_start(init,0,count=100000);assert u.reg_read(UC_ARM_REG_PC)==END
+        assert opened==['/mnt/app/root/aa_wireless.off'],opened
+        assert calls.count(RF_REGISTER)==(1 if off else 2) and calls.count(SDP_ADD)==(2 if off else 3),calls
+        assert calls.count(CLOSE)==(1 if off else 0) and calls.count(PTHREAD_CREATE)==1
+        assert any(line.startswith('[cp-graft] init ok') for line in logs),logs
+        assert any('not advertised' in line for line in logs)==off,logs
+    print('graft init ARM: Android Auto RFCOMM/SDP registered without aa_wireless.off, skipped with it PASS')
 
 # btstack imports the graft calls, by the fixed addresses in graft.c.
 RF_ACCEPT,RF_DISCONNECT=0x2774BC,0x277578
 CMGR_CREATE_LINK,CMGR_REMOVE_LINK=0x2436AC,0x2432E0
 SOCKET,CONNECT,POLL,CLOSE,USLEEP=0x117618,0x117660,0x116D00,0x1174B0,0x116E74
 SLOGF,CLOCK_GETTIME=0x11790C,0x116E14
+RF_REGISTER,RF_DEREGISTER,SDP_ADD,SDP_REMOVE=0x277B98,0x277B34,0x2073C4,0x207344
+EIR_REQUEST,CMGR_REGISTER,PTHREAD_CREATE,OPEN64,UNLINK=0x1DB648,0x2436F4,0x1173FC,0x1179B4,0x1176A8
 
 def cmgr_acl_hold(code,base,fn,cmgr_cb,channel,cmgr_off,cmgr_reg_off,cmgr_held_off,bridge_ready_off):
     """Verify CMGR ACL refcount hold on RFCOMM open, event 3/failed-1 clearing, and clean release on close."""
