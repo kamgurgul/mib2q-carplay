@@ -294,6 +294,15 @@ int main(void) {
             assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == wn && !memcmp(p, want, wn));
             assert(aa_relayout_message(p, wn - 1, 0, UI_THEME_DARK) == 0);   /* never truncated */
             check_view(1, 97, 176, 510, 510);               /* a view change keeps the flag */
+            /* With the car's card, Sport is SPORT_WIDEN wider on both sides (same centre), on
+             * the B9 and on a Q7 layout after its shift; full and classic are unchanged. */
+            check_view(2, 78, 176, 334, 244);
+            geo_dx = -460;
+            geo_y = 18;
+            check_view(2, 86, 168, 318, 260);
+            check_view(0, 105, 168, 350, 370);
+            geo_dx = -476;
+            geo_y = 26;
         }
         legacy = 0;
 
@@ -308,6 +317,7 @@ int main(void) {
         assert(!conn_turncard && !conn_legacy);
         assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire) &&
                !memcmp(p, full_wire, sizeof(full_wire)));
+        check_view(2, 78, 176, 484, 394);                   /* the phone's card: Sport as measured */
         turncard_off = 0;
         rgd_off = 1;                      /* no opt-out, route guidance off */
         memset(vconf, 0, sizeof(vconf));
@@ -345,6 +355,9 @@ int main(void) {
     check_view(2, 12, 22, 32, 42);
     geo_dx = -476;
     geo_y = 26;
+    conn_turncard = 1;                                   /* not widened either */
+    check_view(2, 12, 22, 32, 42);
+    conn_turncard = 0;
     put(AA_FILE_INSETS, "10 20 30\n");                   /* too few: defaults back */
     load_insets();
     check_view(0, 97, 176, 350, 370);
