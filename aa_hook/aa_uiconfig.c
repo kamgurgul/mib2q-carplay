@@ -582,8 +582,9 @@ static uint64_t mono_ms(void) {
 
 /* Receiver thread only (the thread the receiver itself sends from): the cluster sink's frame
  * callback and every routed message. The phone sends almost no pictures while its map is
- * still, so messages drive it too. The view file is read at most every 300 ms; a change picked
- * up on one call is sent on the next one. A change is another view, or the same view with other
+ * still, so messages drive it too. The view file is read at most every 50 ms and a change is
+ * sent in the same call, so the cockpit shows the old layout for as short a time as the calls
+ * allow. A change is another view, or the same view with other
  * insets: the stock layout arriving after a connect that still had the fallback one. The theme
  * never changes mid-session (issue #19): every 0x8009 carries conn_theme, and a new day/night
  * state is only logged, once. The same goes for the session's turn-card value; only the Sport
@@ -612,6 +613,34 @@ void aa_relayout_tick(void *sink) {
         if (!cur_sink) return;
     }
     if (off) return;
+    now = mono_ms();
+    if (now >= next_check) {
+        next_check = now + 50u;
+        view = view_read(&dx, &y);
+        if (view < 0) {
+            view = sent_view;
+            dx = geo_dx;
+            y = geo_y;
+        }   /* mid-write / no record: keep */
+        view_insets(view, dx, y, in);
+        if (view != sent_view || memcmp(in, sent_in, sizeof(in))) {
+            pending_view = view;
+            pending_dx = dx;
+            pending_y = y;
+        }
+        theme = aa_theme_state();
+        if (theme != deferred_theme) {
+            deferred_theme = theme;
+            aa_debug("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
+                     theme_name(conn_theme));
+        }
+        turncard = aa_turncard_state();
+        if (turncard != deferred_turncard) {
+            deferred_turncard = turncard;
+            aa_debug("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
+                     turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
+        }
+    }
     if (pending_view >= 0) {
         int v = pending_view;
         pending_view = -1;
@@ -621,33 +650,5 @@ void aa_relayout_tick(void *sink) {
             sent_view = v;
             view_insets(v, geo_dx, geo_y, sent_in);
         }
-        return;
-    }
-    now = mono_ms();
-    if (now < next_check) return;
-    next_check = now + 300u;
-    view = view_read(&dx, &y);
-    if (view < 0) {
-        view = sent_view;
-        dx = geo_dx;
-        y = geo_y;
-    }   /* mid-write / no record: keep */
-    view_insets(view, dx, y, in);
-    if (view != sent_view || memcmp(in, sent_in, sizeof(in))) {
-        pending_view = view;
-        pending_dx = dx;
-        pending_y = y;
-    }
-    theme = aa_theme_state();
-    if (theme != deferred_theme) {
-        deferred_theme = theme;
-        aa_debug("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
-                 theme_name(conn_theme));
-    }
-    turncard = aa_turncard_state();
-    if (turncard != deferred_turncard) {
-        deferred_turncard = turncard;
-        aa_debug("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
-                 turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
     }
 }

@@ -41,6 +41,8 @@ still need verification.
 - **Sport layout:** the safe area is 150 px wider on both sides. The Google
   Maps logo, which the centre dial cut in half, now sits fully behind the dial.
   The car arrow and the ETA pill stay where they were.
+- **View switches:** the phone gets the new layout within about 80 ms of a
+  view switch instead of up to 300 ms or more, so the old layout hardly shows.
 
 ## Green Engineering Menu
 

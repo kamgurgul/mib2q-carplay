@@ -444,11 +444,12 @@ int main(void) {
         aa_relayout_tick(sink);               /* reads both records */
         aa_relayout_tick(sink);
         assert(queued == 0);                  /* theme change alone: nothing sent */
-        usleep(350000);                       /* past the 300 ms read gate */
+        usleep(350000);                       /* past the 50 ms read gate */
         put(AA_VIEW_PATH, "classic\n");
-        aa_relayout_tick(sink);               /* view change picked up */
-        aa_relayout_tick(sink);               /* ... and sent */
+        aa_relayout_tick(sink);               /* view change picked up and sent in the same call */
         assert(queued == 1 && queued_channel == 64);
+        aa_relayout_tick(sink);
+        assert(queued == 1);
         assert(queued_msg[0] == 0x80 && queued_msg[1] == 0x09);
         assert(queued_msg[queued_len - 2] == 0x20 && queued_msg[queued_len - 1] == UI_THEME_DARK);
         daynight = 0;
