@@ -400,7 +400,7 @@ printf '%-32s ' aa_uiconfig_test
 # -rdynamic: the hook finds the fake queueOutgoing via dlsym(RTLD_DEFAULT) (Linux needs the export).
 cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
     "-DAA_VIEW_PATH=\"$OUT/aa_view\"" "-DAA_FILE_INSETS=\"$OUT/aa_insets\"" "-DAA_FILE_DPI=\"$OUT/aa_dpi\"" \
-    "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" \
+    "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" "-DAA_FILE_SHOW_MANEUVER=\"$OUT/aa_maneuver\"" \
     "-DAA_STREAM_PATH=\"$OUT/aa_stream\"" \
     tests/aa_uiconfig_test.c -ldl -o "$OUT/aa_uiconfig"
 "$OUT/aa_uiconfig"
@@ -499,6 +499,15 @@ grep -q "\"root/$aa_f\"" java_patch/com/luka/carplay/connectivity/CarPlaySetting
     && [ -n "$aa_f" ] && [ "$cp_f" = "/mnt/app/root/$aa_f" ] \
     || { echo "FAIL: frame rate file CarPlay '$cp_f', Android Auto '$aa_f', or not the MMI setting's"; exit 1; }
 echo "frame rate file $cp_f: both hooks and the MMI setting agree"
+
+printf '%-32s ' turn_card_file
+# One file for the MMI "Turn card", the CarPlay hook and the Android Auto hook.
+cp_t=$(sed -n 's/.*g_nav_show_maneuver_path = "\([^"]*\)".*/\1/p' altscreen_hook/libaltscreen111_gen2.c)
+aa_t=$(sed -n 's/^#define AA_FILE_SHOW_MANEUVER *AA_MARKER_DIR "\([^"]*\)".*/\1/p' aa_hook/aa_hook.h)
+grep -q "\"root/$aa_t\"" java_patch/com/luka/carplay/connectivity/CarPlaySettings.java \
+    && [ -n "$aa_t" ] && [ "$cp_t" = "/mnt/app/root/$aa_t" ] \
+    || { echo "FAIL: turn card file CarPlay '$cp_t', Android Auto '$aa_t', or not the MMI setting's"; exit 1; }
+echo "turn card file $cp_t: both hooks and the MMI setting agree"
 
 printf '%-32s ' disconnect_freeze_contract
 # altscreen_render keeps window 99's last picture after a session ends until Java has

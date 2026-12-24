@@ -37,6 +37,23 @@ still need verification.
   backups before enabling 5.1.2 output. Reinstalling the standard 1.8
   package removes the Android Auto driver changes.
 
+## Android Auto cockpit
+
+- **Turn card** in CarPlay settings is now a list and also applies to Android
+  Auto, from the next phone connection:
+  - **Off** never shows the phone's turn card. Until now Android Auto ignored
+    this and showed the card whenever route guidance was off.
+  - **Automatic** (default) hides the Android Auto card while the car shows its
+    own arrows, and in the Sport small window, where the centre dial covers
+    part of it. It comes back when you switch to another view.
+  - **Always** shows the phone's card in every view, next to the car's arrow.
+    It replaces the file `aa_cluster.turncard_off`, which still works.
+- **Android Auto Sport view: wide safe area** in GEM (**Android_Auto_map**, OFF
+  by default) hides the Google Maps logo, which the centre dial cuts in half,
+  behind the dial. The car arrow and the ETA pill stay where they are.
+- **View switches:** the phone gets the new layout within about 80 ms of a
+  view switch instead of up to 300 ms or more, so the old layout hardly shows.
+
 ## Green Engineering Menu
 
 - **Save logs to SD (+ verbose on)** now sits directly below status on the

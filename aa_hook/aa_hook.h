@@ -36,8 +36,16 @@
 #define AA_MARKER_UICONFIG_LEGACY AA_MARKER_DIR "aa_cluster.uiconfig_legacy"
 #endif
 #ifndef AA_MARKER_TURNCARD_OFF
-/* no menu: the phone keeps its own turn card during route guidance too (issue #56) */
+/* older file-only form of "Turn card" = "always" (issue #56); the MMI setting removes it */
 #define AA_MARKER_TURNCARD_OFF AA_MARKER_DIR "aa_cluster.turncard_off"
+#endif
+#ifndef AA_MARKER_SPORT_WIDE
+/* opt-in (GEM): wider Sport safe area, so the Google Maps logo sits behind the centre dial */
+#define AA_MARKER_SPORT_WIDE AA_MARKER_DIR "aa_cluster.sport_wide"
+#endif
+#ifndef AA_FILE_SHOW_MANEUVER
+/* MMI "Turn card", shared with CarPlay: "no" / "0" = never, "always" = every view, else automatic */
+#define AA_FILE_SHOW_MANEUVER AA_MARKER_DIR "mibr-carplay111-nav.showManeuver"
 #endif
 /* Route guidance off (GEM / MMI "Route guidance"): the car then draws no turn card. */
 #ifndef AA_MARKER_RGD_OFF

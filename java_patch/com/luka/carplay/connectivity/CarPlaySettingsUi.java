@@ -216,7 +216,9 @@ public final class CarPlaySettingsUi {
         "trim_more",
         "seat_all",
         "seat_left",
-        "seat_right"
+        "seat_right",
+        "turn_auto",
+        "turn_always"
     };
     private static final int[][] CHOICES = {
         null,
@@ -224,7 +226,7 @@ public final class CarPlaySettingsUi {
         null,
         {35, 36},
         {37, 38, 35},
-        null,
+        {39, textOffset("turn_auto"), textOffset("turn_always")},
         null,
         {39, 40, 41},
         {39, 40, 41},

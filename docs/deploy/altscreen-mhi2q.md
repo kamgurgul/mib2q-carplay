@@ -199,7 +199,7 @@ features on wide view ON / OFF*). Each is a value file in `/mnt/app/root/`; abse
 
 | file `mibr-carplay111-nav.…` | default | values |
 | --- | --- | --- |
-| `showManeuver` | `yes` | `yes` = root URL `maps:/car/instrumentcluster` with the app's turn card; `no` = bare `…/map` surface (the root URL is "anyContent" and keeps the card even with `showETA=no`) |
+| `showManeuver` | `yes` | `yes` = root URL `maps:/car/instrumentcluster` with the app's turn card; `no` = bare `…/map` surface (the root URL is "anyContent" and keeps the card even with `showETA=no`). MMI *Turn card* = Always writes `always`, which CarPlay treats as `yes` |
 | `showETA` | `no` | `yes` / `no` |
 | `showSpeedLimit` | `no` | `yes` / `no` / `user` (follows the iPhone's Maps setting; file only) |
 | `showCompass` | `no` | `yes` / `no` / `user` (follows the iPhone's Maps setting; file only) |

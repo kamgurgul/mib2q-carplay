@@ -53,11 +53,14 @@
  * which aa_hook.c asks for. NuiQuant's on-car tests (A4 B9, Google Maps and Yandex, large,
  * Classic and Sport): card gone with the flag, back without it, ETA line clear with the 1.5
  * insets. Sent whenever route guidance is on (no carplay_rgd.disabled), because the car then
- * shows its own card; without route guidance the phone keeps its card. 1.5 had this as an
- * opt-in switch (aa_cluster.turncard, no longer read); from 1.6 it is always on, with the
- * file-only aa_cluster.turncard_off as the way back. Decided at phone connect and kept for the
- * session, like the theme: every 0x8009 repeats the connect-time value, so a UiConfig field
- * other than the insets never changes in a running session (issue #19). What this cannot
+ * shows its own card; without route guidance the phone keeps its card. That is the MMI "Turn
+ * card" (mibr-carplay111-nav.showManeuver, shared with CarPlay) on automatic; OFF never shows
+ * the phone's card and "always" shows it in every view, as does the older file-only
+ * aa_cluster.turncard_off. The session's value is decided at phone connect and kept, like the
+ * theme (a theme change in a running session dropped it, issue #19). On automatic the Sport
+ * small window does not get the phone's card, because the centre dial covers part of it.
+ * Switching into or out of Sport can therefore change field 5 in a running session, which the
+ * phone accepts (car test: 53 switches, no drop). What this cannot
  * follow: the cockpit hiding the arrow tile during a route, or an app that sends no turn
  * events; the phone's card stays hidden then.
  *
@@ -173,6 +176,12 @@ static uint32_t px(uint32_t panel) {
         {97, 176, 510, 510},   /* classic: between the dials */                        \
         {78, 176, 484, 394},   /* sport: the B9Sport small-stage window */             \
     }
+/* Opt-in aa_cluster.sport_wide (GEM "Android Auto Sport view: wide safe area"): Google Maps draws
+ * its logo in the safe area's bottom-right corner, which the centre dial cuts in half in Sport.
+ * Both sides this much wider keep the centre (car arrow, ETA pill) and put the logo behind the
+ * dial; the extra left part is off the panel. Car-tested on a B9 at 125, 160 and 200 DPI. The
+ * phone's own turn card sits at the right edge, so it moves behind the dial as well. */
+#define SPORT_WIDEN 150
 static const uint32_t preset_default[3][4] = PRESET_DEFAULT;
 static uint32_t preset[3][4] = PRESET_DEFAULT;   /* aa_cluster.insets replaces it at connect */
 static int preset_file;      /* preset[] is the insets file: sent as written */
@@ -181,6 +190,8 @@ static int conn_view;        /* layout sent at connect */
 static unsigned conn_theme = UI_THEME_DARK;   /* theme sent at connect */
 static int conn_legacy;      /* 1.4 encoding for this session (aa_cluster.uiconfig_legacy) */
 static int conn_turncard;    /* this session tells the phone the car draws the turn card */
+static int conn_card_always; /* "Turn card" is "always": the phone's card in Sport too */
+static int conn_sport_wide;  /* aa_cluster.sport_wide: Sport is SPORT_WIDEN wider on both sides */
 
 static uint32_t rd(const void *p, unsigned off) {
     uint32_t v;
@@ -282,8 +293,9 @@ int aa_view_state(void) {
 
 /* Insets for a view on a layout, in viewport pixels. A built-in preset is a panel window
  * measured on the B9: the same window sits (26 - map origin) rows lower in the viewport, and
- * in Sport (small-stage shift + 476) px further left. Each axis moves only if it stays on the
- * viewport, so the area can never invert. */
+ * in Sport (small-stage shift + 476) px further left and, with aa_cluster.sport_wide, SPORT_WIDEN
+ * wider on both sides. Each axis moves only if it stays on the viewport, so the area can never
+ * invert. */
 static void view_insets(int view, int dx, int y, uint32_t in[4]) {
     int t = (int)preset[view][0], b = (int)preset[view][1];
     int l = (int)preset[view][2], r = (int)preset[view][3];
@@ -297,6 +309,10 @@ static void view_insets(int view, int dx, int y, uint32_t in[4]) {
         if (l - left >= 0 && r + left >= 0) {
             l -= left;
             r += left;
+        }
+        if (view == VIEW_SPORT && conn_sport_wide && l >= SPORT_WIDEN && r >= SPORT_WIDEN) {
+            l -= SPORT_WIDEN;
+            r -= SPORT_WIDEN;
         }
     }
     in[0] = (uint32_t)t;
@@ -322,10 +338,30 @@ static const char *theme_name(unsigned theme) {
     return theme == UI_THEME_LIGHT ? "light" : "dark";
 }
 
-/* 1 = tell the phone the car draws the turn card: route guidance not switched off (either of
- * the two files RgdModule reads) and no opt-out marker. */
+/* MMI "Turn card", shared with CarPlay: "no" or "0" = never the phone's card, "always" = the
+ * phone's card in every view, next to the car's arrow too. Absent or anything else = automatic.
+ * The older file-only aa_cluster.turncard_off means "always", unless the setting is OFF. */
+enum { TURN_CARD_OFF, TURN_CARD_AUTO, TURN_CARD_ALWAYS };
+static int turn_card_setting(void) {
+    char v[16] = {0};
+    FILE *f = fopen(AA_FILE_SHOW_MANEUVER, "r");
+    if (f) {
+        if (!fgets(v, sizeof(v), f)) v[0] = 0;
+        fclose(f);
+        v[strcspn(v, " \t\r\n")] = 0;
+    }
+    if (!strcmp(v, "no") || !strcmp(v, "0")) return TURN_CARD_OFF;
+    if (!strcmp(v, "always") || aa_marker(AA_MARKER_TURNCARD_OFF)) return TURN_CARD_ALWAYS;
+    return TURN_CARD_AUTO;
+}
+
+/* 1 = tell the phone the car draws the turn card, so the phone draws none: the MMI "Turn card"
+ * is OFF, or it is automatic and route guidance is not switched off (either of the two files
+ * RgdModule reads). */
 int aa_turncard_state(void) {
-    return !aa_marker(AA_MARKER_TURNCARD_OFF) && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
+    int setting = turn_card_setting();
+    if (setting != TURN_CARD_AUTO) return setting == TURN_CARD_OFF;
+    return !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
 }
 
 /* One Insets field: tag, len, {0x08 top, 0x10 bottom, 0x18 left, 0x20 right}. Each uint32_t
@@ -353,12 +389,22 @@ static unsigned insets_field(unsigned char *out, unsigned max, unsigned char tag
 
 #define UICONFIG_MAX (3u * 14u + 2u + 2u)
 
+/* The turn-card flag a UiConfig for this view carries, at connect and in every layout update:
+ * the session's, and "car" in the Sport small window, where the centre dial covers part of the
+ * phone's card, unless the setting is "always". Switching into or out of Sport can therefore
+ * change field 5 in a running session; on the car that kept the session (53 switches), unlike
+ * the theme (#19). */
+static int view_turncard(int view) {
+    return conn_turncard || (view == VIEW_SPORT && !conn_card_always);
+}
+
 /* UiConfig body: 0x0a margins, 0x12 content insets, 0x1a stable insets (viewport-relative),
  * then 0x20 theme. Legacy (1.4): only 0x12, in frame coordinates, and the theme. Either way
- * 0x28 5 follows when the session hides the phone's turn card (field 5, one list element). */
+ * 0x28 5 follows when the message hides the phone's turn card (field 5, one list element). */
 static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigned theme) {
     unsigned nu = 0, k;
     uint32_t vi[4];
+    int card = view_turncard(view);
     if (max < UICONFIG_MAX) return 0;
     view_insets(view, geo_dx, geo_y, vi);
     if (conn_legacy) {
@@ -377,10 +423,10 @@ static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigne
         if (!k) return 0;
         nu += k;
     }
-    if (max - nu < 2u + (conn_turncard ? 2u : 0u)) return 0;
+    if (max - nu < 2u + (card ? 2u : 0u)) return 0;
     ui[nu++] = 0x20;
     ui[nu++] = (unsigned char)theme;
-    if (conn_turncard) {
+    if (card) {
         ui[nu++] = 0x28;
         ui[nu++] = UI_ELEMENT_TURN_CARD;
     }
@@ -467,6 +513,8 @@ static void apply(void *vconf, const char *where) {
     conn_theme = aa_theme_state();
     conn_legacy = aa_marker(AA_MARKER_UICONFIG_LEGACY);
     conn_turncard = aa_turncard_state();
+    conn_card_always = turn_card_setting() == TURN_CARD_ALWAYS;
+    conn_sport_wide = aa_marker(AA_MARKER_SPORT_WIDE);
     nu = uiconfig_body(ui, sizeof(ui), view, conn_theme);
     if (!nu) return;
     p[n++] = 0x5a;                      /* VideoConfiguration field 11 = UiConfig */
@@ -485,7 +533,7 @@ static void apply(void *vconf, const char *where) {
     aa_debug("uiconfig.set where=%s view=%d top=%u bottom=%u left=%u right=%u %s stage_dx=%d map_y=%d"
              " theme=%s encoding=%s turncard=%s bytes=%u",
              where, view, vi[0], vi[1], vi[2], vi[3], preset_file ? "file" : "preset", geo_dx, geo_y,
-             theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
+             theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", view_turncard(view) ? "car" : "phone", n);
 }
 
 void aa_uiconfig_sink(void *sink) {
@@ -531,9 +579,9 @@ static int relayout_send(void *sink, int view, unsigned theme) {
         uint32_t vi[4];
         view_insets(view, geo_dx, geo_y, vi);
         aa_debug("relayout.sent view=%d top=%u bottom=%u left=%u right=%u stage_dx=%d map_y=%d"
-                 " theme=%s channel=%u bytes=%u",
-                 view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme), ((const unsigned char *)sink)[5],
-                 n);
+                 " theme=%s turncard=%s channel=%u bytes=%u",
+                 view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme),
+                 view_turncard(view) ? "car" : "phone", ((const unsigned char *)sink)[5], n);
     }
     return 1;
 }
@@ -546,11 +594,13 @@ static uint64_t mono_ms(void) {
 
 /* Receiver thread only (the thread the receiver itself sends from): the cluster sink's frame
  * callback and every routed message. The phone sends almost no pictures while its map is
- * still, so messages drive it too. The view file is read at most every 300 ms; a change picked
- * up on one call is sent on the next one. A change is another view, or the same view with other
+ * still, so messages drive it too. The view file is read at most every 50 ms and a change is
+ * sent in the same call, so the cockpit shows the old layout for as short a time as the calls
+ * allow. A change is another view, or the same view with other
  * insets: the stock layout arriving after a connect that still had the fallback one. The theme
  * never changes mid-session (issue #19): every 0x8009 carries conn_theme, and a new day/night
- * state is only logged, once. The same goes for the turn-card flag. */
+ * state is only logged, once. The same goes for the session's turn-card value; only the Sport
+ * window's flag follows the view. */
 void aa_relayout_tick(void *sink) {
     static void *cur_sink;
     static uint64_t next_check;
@@ -575,6 +625,34 @@ void aa_relayout_tick(void *sink) {
         if (!cur_sink) return;
     }
     if (off) return;
+    now = mono_ms();
+    if (now >= next_check) {
+        next_check = now + 50u;
+        view = view_read(&dx, &y);
+        if (view < 0) {
+            view = sent_view;
+            dx = geo_dx;
+            y = geo_y;
+        }   /* mid-write / no record: keep */
+        view_insets(view, dx, y, in);
+        if (view != sent_view || memcmp(in, sent_in, sizeof(in))) {
+            pending_view = view;
+            pending_dx = dx;
+            pending_y = y;
+        }
+        theme = aa_theme_state();
+        if (theme != deferred_theme) {
+            deferred_theme = theme;
+            aa_debug("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
+                     theme_name(conn_theme));
+        }
+        turncard = aa_turncard_state();
+        if (turncard != deferred_turncard) {
+            deferred_turncard = turncard;
+            aa_debug("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
+                     turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
+        }
+    }
     if (pending_view >= 0) {
         int v = pending_view;
         pending_view = -1;
@@ -584,33 +662,5 @@ void aa_relayout_tick(void *sink) {
             sent_view = v;
             view_insets(v, geo_dx, geo_y, sent_in);
         }
-        return;
-    }
-    now = mono_ms();
-    if (now < next_check) return;
-    next_check = now + 300u;
-    view = view_read(&dx, &y);
-    if (view < 0) {
-        view = sent_view;
-        dx = geo_dx;
-        y = geo_y;
-    }   /* mid-write / no record: keep */
-    view_insets(view, dx, y, in);
-    if (view != sent_view || memcmp(in, sent_in, sizeof(in))) {
-        pending_view = view;
-        pending_dx = dx;
-        pending_y = y;
-    }
-    theme = aa_theme_state();
-    if (theme != deferred_theme) {
-        deferred_theme = theme;
-        aa_debug("theme.deferred theme=%s session=%s (applies at the next phone connect)", theme_name(theme),
-                 theme_name(conn_theme));
-    }
-    turncard = aa_turncard_state();
-    if (turncard != deferred_turncard) {
-        deferred_turncard = turncard;
-        aa_debug("turncard.deferred turncard=%s session=%s (applies at the next phone connect)",
-                 turncard ? "car" : "phone", conn_turncard ? "car" : "phone");
     }
 }

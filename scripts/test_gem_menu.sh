@@ -25,7 +25,7 @@ awk '
         rows++
         total++
     }
-    END { if (pages != 10 || main_buttons != 2 || total != 39 || !rows) exit 1 }
+    END { if (pages != 10 || main_buttons != 2 || total != 40 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -78,6 +78,16 @@ for sh in $shells; do
         CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
         grep -q "MMI DPI for next connection: $dpi$" "$T/out" || fail "$sh" "MMI DPI status"
     done
+    grep -q '/aa_sport_wide.sh"' "$G/mib2q-carplay.esd" || fail "$sh" "Sport safe area button"
+    wide=$T/st/root/aa_cluster.sport_wide
+    "$sh" "$T/toggle.sh" aa_sport_wide > "$T/out" && [ -e "$wide" ] && grep -q 'WIDE' "$T/out" \
+        && "$sh" "$T/toggle.sh" aa_sport_wide > "$T/out" && [ ! -e "$wide" ] && grep -q 'normal' "$T/out" \
+        || fail "$sh" "Sport safe area switch"
+    # Turn card: the MMI's "always" counts as ON, so the switch turns it off, then back to the default
+    card=$T/st/root/mibr-carplay111-nav.showManeuver
+    echo always > "$card"
+    "$sh" "$T/toggle.sh" cluster_maneuver > "$T/out" && [ "$(cat "$card")" = no ] && grep -q 'Turn card OFF' "$T/out" \
+        && "$sh" "$T/toggle.sh" cluster_maneuver > "$T/out" && [ ! -e "$card" ] || fail "$sh" "turn card switch from always"
     grep -q '/aa_audio_probe.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_audio_probe$' "$G/scripts/carplay/aa_audio_probe.sh" \
         || fail "$sh" "missing audio probe button or dispatcher action"
