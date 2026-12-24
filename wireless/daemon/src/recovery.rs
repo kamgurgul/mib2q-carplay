@@ -1051,6 +1051,7 @@ pub struct Recovery {
     busy_retries: u8,
     last_start_failed: bool,
     awaiting_media_since: u64,
+    probe_missed: bool,
     presence_retries: u8,
     last_presence_retry: Option<u64>,
     presence_exhausted_noted: bool,
@@ -1069,6 +1070,7 @@ impl Default for Recovery {
             busy_retries: 0,
             last_start_failed: false,
             awaiting_media_since: 0,
+            probe_missed: false,
             presence_retries: 0,
             last_presence_retry: None,
             presence_exhausted_noted: false,
@@ -1227,7 +1229,7 @@ impl Recovery {
         self.probing = false;
         Some(reply)
     }
-    /// Watchdog for `Stage::AwaitingMedia`: retries up to 3x15s if the phone
+    /// Watchdog for `Stage::AwaitingMedia`: retries up to 3x25s if the phone
     /// does not establish AirPlay media after receiving 0x4301 / connect.
     /// Attempt 2 re-sends bound 0x4301 + connect; attempt 3 bounces the idle
     /// receiver; after attempt 3 fails while RFCOMM is alive, reports Exhausted
@@ -1356,6 +1358,18 @@ impl Recovery {
         }
         self.probing = false;
         self.due = now.saturating_add(RFCOMM_PROBE_RETRY_MS);
+        self.probe_missed = true;
+    }
+    /// The phone may have joined before the AP watcher took its idle baseline.
+    /// After an admitted start that never streamed, let one failed same-peer
+    /// probe stand in for that missing edge. The loop checks ownership again
+    /// and charges the retry to the normal presence budget.
+    pub fn take_startup_probe_miss(&mut self, generation: u32) -> bool {
+        std::mem::take(&mut self.probe_missed)
+            && self.is_parked(generation)
+            && !self.last_start_failed
+            && self.connect_attempts > 0
+            && self.presence_retries == 0
     }
     /// SI released the wired session while this authenticated RFCOMM link was
     /// waiting (either its START was refused as busy -> AwaitPeer, or its live
@@ -1405,7 +1419,7 @@ impl Recovery {
     pub fn is_parked(&self, generation: u32) -> bool {
         self.generation == Some(generation) && self.stage == Stage::AwaitPeer
     }
-    /// uap0 client activity while this link is parked. The phone may be back
+    /// Re-offer after uap0 activity or the first failed startup probe. The phone may be back
     /// on the AP without publishing `_carplay-ctrl._tcp`, which it does only
     /// after a fresh 0x4301, so re-offer as a manual tap would. The first one
     /// goes right away, the next after 90 s, then 180 s; at most
@@ -1635,6 +1649,7 @@ mod tests {
         r.probe_failed(3, 20_000); // Stale generation: ignored.
         assert_eq!(r.probe_due(900_000, true), None);
         r.probe_failed(4, 20_000);
+        assert!(!r.take_startup_probe_miss(4)); // SI never admitted a start.
         assert_eq!(r.probe_due(24_999, true), None);
         assert_eq!(r.probe_due(25_000, true), Some(4));
         assert_eq!(r.reachable(4, true), Some(vec![9]));
@@ -1884,6 +1899,35 @@ mod tests {
             r.awaiting_media_tick(5, 108_000, true),
             ConnectRetryAction::RetryConnect(_)
         ));
+    }
+
+    #[test]
+    fn only_a_failed_start_gets_one_reoffer_without_new_wifi_activity() {
+        let mut r = Recovery::default();
+        r.reset(Some(5));
+        assert!(r.offer(5, vec![1]));
+        r.started(5, true, 0);
+        assert!(r.observe(5, ReceiverPhase::Ended, 100));
+        assert_eq!(r.probe_due(1_100, true), Some(5));
+        r.probe_failed(4, 2_000);
+        assert!(!r.take_startup_probe_miss(5)); // Stale result.
+        r.probe_failed(5, 3_000);
+        assert!(r.take_startup_probe_miss(5));
+        assert!(!r.take_startup_probe_miss(5));
+        assert_eq!(r.presence_retry(5, 3_000, true), Some(vec![1]));
+        r.started(5, true, 3_100);
+        assert!(r.observe(5, ReceiverPhase::Ended, 4_000));
+        // Even after the cooldown, another miss needs real activity.
+        assert_eq!(r.probe_due(100_000, true), Some(5));
+        r.probe_failed(5, 101_000);
+        assert!(!r.take_startup_probe_miss(5));
+        assert_eq!(r.presence_retry(5, 102_000, true), Some(vec![1]));
+        r.started(5, true, 103_000);
+        assert!(r.observe(5, ReceiverPhase::Streaming, 104_000));
+        assert!(r.observe(5, ReceiverPhase::Ended, 105_000));
+        assert_eq!(r.probe_due(106_000, true), Some(5));
+        r.probe_failed(5, 107_000);
+        assert!(!r.take_startup_probe_miss(5)); // Normal session end.
     }
 
     #[test]

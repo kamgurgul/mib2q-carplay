@@ -22,6 +22,16 @@ Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
 the M.I.B. card root. Run **M.I.B. → Advanced Settings → Run Custom Script**
 and reboot the MMI. The GEM update action alone leaves the old menu in place.
 
+## Check wireless CarPlay reconnect
+
+With the car parked and USB unplugged, let a saved iPhone connect to the
+MMI hotspot. If CarPlay does not appear, leave Wi-Fi and Bluetooth on.
+The MMI can retry once over the existing Bluetooth link after a failed
+start, even if the iPhone stays on Wi-Fi. If it still stalls, use **GEM →
+CarPlay-RGI → Save logs to SD (+ verbose on)** before reconnecting manually.
+The retry appears in `tmp/carplay_wireless.log` as
+`failed probe after stalled start`.
+
 ## Check wireless Android Auto cover art
 
 For [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115), leave USB

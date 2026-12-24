@@ -2594,18 +2594,29 @@ fn serve_stream_files<
                     "[wireless-recovery] generation {gen_id}: uap0 presence re-offers exhausted; waiting for tap or Bluetooth reconnect"
                 );
             }
+            let missed_join = recovery.take_startup_probe_miss(gen_id)
+                && parked
+                && available
+                && current_peer.as_ref().is_some_and(|peer| {
+                    recovery::read_eligible_peers(&policy_path)
+                        .iter()
+                        .any(|known| known.key == peer.key)
+                });
             if !parked {
                 /* Continuously advance uap0 baseline while RFCOMM is open so accumulated
                  * CarPlay Wi-Fi packets never trigger a false uap0 probe on BT drop. */
                 uap_watcher.refresh_baseline(now_ms);
-            } else if uap_watcher.poll(now_ms)
+            } else if (uap_watcher.poll(now_ms) || missed_join)
                 && let Some(reply) = recovery.presence_retry(gen_id, now_ms, available)
             {
                 /* A parked iPhone back on uap0 publishes _carplay-ctrl._tcp only after
                  * a fresh 0x4301, so the same-peer DNS-SD probe alone never finds it. */
-                eprintln!(
-                    "[wireless-recovery] uap0 client activity with parked RFCOMM generation {gen_id}; re-offering CarPlay"
-                );
+                let reason = if missed_join {
+                    "failed probe after stalled start"
+                } else {
+                    "uap0 client activity"
+                };
+                eprintln!("[wireless-recovery] {reason} with parked RFCOMM generation {gen_id}; re-offering CarPlay");
                 recovery.probe_cancelled();
                 lost_link.cancel_probe();
                 #[cfg(any(test, target_os = "nto"))]
@@ -6491,6 +6502,69 @@ mod tests {
             dir.join("wireless_policy.conf"),
             files,
             carplay_control::ConnectorSlot::new(UnreachableOps::default()),
+        )
+        .unwrap();
+        driver.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stalled_start_reoffers_once_when_wifi_join_precedes_parking() {
+        use receiver_control::ReceiverPhase;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _aa = aa_wireless::AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let policy = format!("wireless=1\nauto=1\nknown={YIELD_IPHONE_KEY}\n");
+        let (dir, files) = yield_fixture("early-wifi", &policy, false);
+        let phase = Arc::new(Mutex::new(ReceiverPhase::Unknown));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let receiver = receiver_control::ReceiverWorker::new(ScriptedReceiver {
+            phase: phase.clone(),
+            starts: starts.clone(),
+            manual: Arc::new(AtomicBool::new(false)),
+        });
+        let ops = UnreachableOps::default();
+        let probes = ops.probes.clone();
+        let graft = GraftDouble::default();
+        graft.push(TYPE_CONNECTED, 3, &YIELD_IPHONE_SDK);
+        let driver = {
+            let graft = graft.clone();
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let _stop = StopLoop(graft.stop.clone());
+                let mut phone = IPhoneDouble::new();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    phone.pump(&graft);
+                    phone.start_requests == 1
+                }));
+                // The only DHCP change happens before the receiver gives up.
+                std::fs::write(dir.join("leases"), "lease 0\nlease 1\n").unwrap();
+                *phase.lock().unwrap() = ReceiverPhase::Ended;
+                assert!(
+                    wait_until(Duration::from_secs(6), || {
+                        phone.pump(&graft);
+                        phone.start_requests == 2
+                    }),
+                    "silent Wi-Fi join never got a fresh 0x4301"
+                );
+                assert_eq!(probes.load(Ordering::Acquire), 1);
+                assert_eq!(starts.load(Ordering::Acquire), 2);
+                assert!(!graft.sent(is_gen3_disconnect));
+            })
+        };
+        let t0 = Instant::now();
+        serve_stream_files(
+            &mut graft.clone(),
+            || t0.elapsed().as_millis() as u64,
+            &carplay_control::testing::config(),
+            || control::UnavailableAuth,
+            &receiver,
+            None,
+            &mut iap_tunnel::TunnelServer::default(),
+            None,
+            dir.join("wireless_policy.conf"),
+            files,
+            carplay_control::ConnectorSlot::new(ops),
         )
         .unwrap();
         driver.join().unwrap();

@@ -3,6 +3,13 @@
 **Unreleased.** Changes since [1.7](CHANGELOG-1.7.md).
 See the [release notes](RELEASE_NOTES-1.8.md) for installation, testing and recovery.
 
+## Wireless CarPlay
+
+- **An iPhone could join the MMI hotspot without CarPlay appearing.** If
+  startup fails and the MMI cannot find the same saved iPhone over Wi-Fi,
+  it now retries once over the existing Bluetooth link. The phone can stay
+  on Wi-Fi. In-car confirmation is pending.
+
 ## Wireless Android Auto
 
 - **Virtual Cockpit cover art** could be missing after a cold start until
