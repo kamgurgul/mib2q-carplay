@@ -70,7 +70,7 @@ cluster_switch() {
     F=/mnt/app/root/mibr-carplay111-nav.$1
     cur=$2
     [ -f "$F" ] && cur=$(cat "$F" 2>/dev/null)
-    case $cur in yes|1|user) cur=yes ;; *) cur=no ;; esac
+    case $cur in yes|1|user|always) cur=yes ;; *) cur=no ;; esac
     if [ "$cur" = yes ]; then new=no; else new=yes; fi
     mount -uw /mnt/app 2>/dev/null
     if [ "$new" = "$2" ]; then
@@ -173,7 +173,7 @@ status_page() {
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
     echo "cluster map choice (long roller press): $map"
-    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
+    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.sport_wide aa_cluster.turncard_off aa_cluster.off \
              aa_cluster.uiconfig_legacy aa_cluster.insets aa_cluster.wireless_1080p aa_cluster.720p \
              mibr-carplay111-view.animation mibr-carplay111-viewareas.single; do
         [ -e "$RD/$m" ] && echo "set: $RD/$m"
@@ -347,6 +347,13 @@ case $ACT in
         echo "Android Auto MMI DPI: $next. Reconnect the phone to apply."
         echo "Lower DPI fits more on the main screen. The cockpit stays unchanged."
         ;;
+    aa_sport_wide)
+        # Opt-in: 150 px more safe area on both sides of the Sport window (aa_uiconfig.c).
+        marker_toggle /mnt/app/root/aa_cluster.sport_wide \
+            "Sport view safe area WIDE: the Google Maps logo sits behind the dial. Reconnect the phone to apply." \
+            "Sport view safe area normal (default). Reconnect the phone to apply."
+        [ ! -e /mnt/app/root/aa_cluster.sport_wide ] || echo "With Turn card on Always, more of the phone's card is behind the dial too."
+        ;;
     aa_daynight)
         # Opt-in: the Android Auto cluster map follows the MMI day/night design (Light by
         # day, Dark by night) instead of always Dark. Experimental. The theme is picked when
@@ -477,7 +484,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_sport_wide|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

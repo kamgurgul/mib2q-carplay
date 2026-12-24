@@ -32,15 +32,18 @@ still need verification.
 
 ## Android Auto cockpit
 
-- **Turn card:** with route guidance off, the cluster map showed the phone's
-  turn card even with **Turn card** OFF in CarPlay settings. Android Auto now
-  follows that setting too.
-- **Sport layout:** the phone's turn card no longer appears in the Sport small
-  window, where the centre dial cut it off. It goes away as soon as you switch
-  to Sport and comes back in the other views.
-- **Sport layout:** the safe area is 150 px wider on both sides. The Google
-  Maps logo, which the centre dial cut in half, now sits fully behind the dial.
-  The car arrow and the ETA pill stay where they were.
+- **Turn card** in CarPlay settings is now a list and also applies to Android
+  Auto, from the next phone connection:
+  - **Off** never shows the phone's turn card. Until now Android Auto ignored
+    this and showed the card whenever route guidance was off.
+  - **Automatic** (default) hides the Android Auto card while the car shows its
+    own arrows, and in the Sport small window, where the centre dial covers
+    part of it. It comes back when you switch to another view.
+  - **Always** shows the phone's card in every view, next to the car's arrow.
+    It replaces the file `aa_cluster.turncard_off`, which still works.
+- **Android Auto Sport view: wide safe area** in GEM (**Android_Auto_map**, OFF
+  by default) hides the Google Maps logo, which the centre dial cuts in half,
+  behind the dial. The car arrow and the ETA pill stay where they are.
 - **View switches:** the phone gets the new layout within about 80 ms of a
   view switch instead of up to 300 ms or more, so the old layout hardly shows.
 

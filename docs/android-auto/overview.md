@@ -196,7 +196,8 @@ the same files.
 | `/mnt/app/root/aa_cluster.abi_trial` | run the hook on a receiver without a profile (testing only; `gal` may crash) |
 | `/mnt/app/root/aa_cluster.navxlate_off` / `.relayout_off` | leave new nav messages alone / no layout updates |
 | `/mnt/app/root/aa_cluster.daynight` | opt-in: cluster map Light by day, Dark by night from the MMI day/night design (GEM: *Android Auto cluster day/night*; picked at phone connect) |
-| `/mnt/app/root/aa_cluster.turncard_off` | no menu (1.6, issue #56): the navigation app keeps its own turn card on the cluster map during route guidance too, next to the car's arrow. Without it, while route guidance is on (no `carplay_rgd.disabled`), the UiConfig lists the turn card as drawn by the car (field 5 = `[5]`, `UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE`) and the app leaves its card out. Read at phone connect and kept for the session; `uiconfig.set ... turncard=car|phone` in `aa_cluster_hook.log`. The 1.5 opt-in marker `aa_cluster.turncard` is no longer read |
+| `/mnt/app/root/aa_cluster.sport_wide` | opt-in (GEM *Android Auto Sport view: wide safe area*): the Sport safe area is 150 px wider on both sides (B9 `78 176 334 244`), so the Google Maps logo, which the centre dial cuts in half, sits behind the dial. The car arrow and the ETA pill stay. With *Turn card* on Always more of the phone's card is behind the dial too. Read at phone connect; an `aa_cluster.insets` file wins |
+| `/mnt/app/root/aa_cluster.turncard_off` | older file-only form of MMI *Turn card* = Always (1.6, issue #56): the navigation app keeps its own turn card on the cluster map in every view, next to the car's arrow. The menu shows it as Always, and any choice there removes it; Off wins over it. On Automatic, while route guidance is on (no `carplay_rgd.disabled`), the UiConfig lists the turn card as drawn by the car (field 5 = `[5]`, `UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE`) and the app leaves its card out. Read at phone connect and kept for the session; `uiconfig.set ... turncard=car|phone` in `aa_cluster_hook.log`. The 1.5 opt-in marker `aa_cluster.turncard` is no longer read |
 | `/mnt/app/root/aa_cluster.keyframe_refocus_off` | key frame on demand OFF (GEM *Android Auto cluster key frame on demand*, default ON from 1.6, issue #79). By default, when the renderer needs a key frame the tee no longer holds (or one after a picture the tee had to drop), the cluster sink reports NATIVE and 200 ms later PROJECTED video focus, so the phone restarts the stream with a key frame; at most every 10 s, and again only while the renderer still has none. #79 log 001: map back ~4 s after a switch to the MMI instead of ~1 min, session kept. The 1.5 opt-in file `aa_cluster.keyframe_refocus` is no longer read; the 1.6 installer removes it |
 | `/mnt/app/root/cluster_video.pause_hidden` | opt-in, experimental (1.5), shared with CarPlay: NATIVE video focus while the cockpit shows no phone map (Java writes `/tmp/aa_cluster_hidden`), PROJECTED when it is back (GEM *Pause cluster map while hidden*, MMI *Pause Hidden Cluster Map*) |
 | `/mnt/app/root/aa_cluster.wireless_1080p` | no menu: keep the 1920x1080 cluster stream over wireless Android Auto (default there is 1280x720, see *Wireless: 720p cluster stream*). Read when `gal` starts for a phone |
@@ -204,7 +205,7 @@ the same files.
 | `/mnt/app/root/aa_main.dpi` | MMI main display density, one integer from 80 to 400. A missing or invalid file keeps the stock density. |
 | `/mnt/app/root/aa_cluster.dpi` | cockpit density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
 | `/mnt/app/root/mibr-carplay111-fps` | `60` = the cluster display is registered at 60 fps, anything else or no file = 30 (1.5; the CarPlay hook's file, MMI *Cluster Map Frame Rate*). The cockpit captures 30 fps either way; 60 doubles the 1080p decoder's work and is untested on the car |
-| `/mnt/app/root/aa_cluster.insets` | 12 numbers: top bottom left right for full, classic, sport, in viewport pixels. Sent as written: unlike the built-in values (`97 176 350 370  97 176 510 510  78 176 334 244` on a B9; Sport is the measured window `78 176 484 394` widened 150 px on both sides, so the Google Maps logo sits behind the centre dial) they are not moved with the car's layout or widened. `aa_cluster_hook.log` shows what was sent (`uiconfig.set`, `relayout.sent`) |
+| `/mnt/app/root/aa_cluster.insets` | 12 numbers: top bottom left right for full, classic, sport, in viewport pixels. Sent as written: unlike the built-in values (`97 176 350 370  97 176 510 510  78 176 484 394` on a B9) they are not moved with the car's layout or widened. `aa_cluster_hook.log` shows what was sent (`uiconfig.set`, `relayout.sent`) |
 | `/mnt/app/root/aa_cluster.uiconfig_legacy` | fallback (1.5): send the safe area the 1.4 way. Since 1.5 the UiConfig carries margins 270/270/240/240 around the viewport (field 1) and the safe area relative to the viewport as content and stable insets (fields 2, 3); 1.4 sent only field 2, measured from the full 1920x1080 frame, which Google Maps followed but Yandex did not (map off-centre in every view, issue #53). Read at phone connect; `uiconfig.set ... encoding=viewport|legacy` in `aa_cluster_hook.log` |
 | `/mnt/app/root/altscreen_render.aa.hwdecode.off` | Android Auto software decode (GEM *HW decoder ON / OFF* switches it with CarPlay's; a hardware failure writes only `/tmp/altscreen_render.aa.hwdecode.off`, issue #44) |
 | `/mnt/app/root/altscreen_render.hwdecode.delayed` | software decode for the first 2 minutes after an MMI start, then hardware, CarPlay and Android Auto (GEM *HW decoder 2-min delayed start*; default off) |
@@ -277,18 +278,19 @@ phone's own log (`adb logcat` during a wireless session) is the next thing to re
   it as an opt-in switch; from 1.6 it is always on, and without route guidance the phone keeps
   its card. The flag is decided **at connect only**, like the theme: it does not follow the
   cockpit hiding the arrow tile during a route, and an app that sends no turn events then
-  shows no turn card at all. Following the tile live needs a `0x8009` that changes this field
-  in a running session, which is what dropped Android Auto for the theme (issue #19) and has
-  not been tried for this field (`turncard.deferred` in `aa_cluster_hook.log` when route
-  guidance or `aa_cluster.turncard_off` changes while connected).
-  Without route guidance the phone draws its card, unless the MMI *Turn card* is OFF (the
-  `mibr-carplay111-nav.showManeuver` file CarPlay reads, `no` or `0`), also decided at
-  connect. The Sport small window never gets the phone's card, because the centre dial would
-  clip it: every UiConfig for Sport, at connect or in the layout update for a view switch,
-  lists the card as drawn by the car, and the other views carry the session's value. So
-  this one field does change in a running session, on each switch into or out of Sport. On
-  the car (B9, wireless adapter) 53 switches in two sessions kept Android Auto connected,
-  unlike the theme (issue #19).
+  shows no turn card at all (`turncard.deferred` in `aa_cluster_hook.log` when a setting
+  changes while connected).
+  That is the MMI *Turn card* (*Display and maps*) on **Automatic**. **Off** never shows the
+  phone's card and **Always** shows it in every view, next to the car's arrow too, for example
+  when an app's roundabout arrows are better than the car's. The setting is the
+  `mibr-carplay111-nav.showManeuver` file CarPlay reads (`no`, `always`; no file = automatic);
+  CarPlay shows its card on both Automatic and Always.
+  On Automatic the Sport small window does not get the phone's card, because the centre dial
+  covers part of it: every UiConfig for Sport, at connect or in the layout update for a view
+  switch, lists the card as drawn by the car, and the other views carry the session's value.
+  So this one field can change in a running session, on a switch into or out of Sport. On the
+  car (B9, wireless adapter) 53 switches in two sessions kept Android Auto connected, unlike
+  the theme (issue #19).
 - Size and density apply on the next phone connection; layouts switch live.
 - A route started while parked shows Google's "depart" step at 0 m until the car moves; it
   is shown as soon as Android Auto reports navigation focus (car log 021).

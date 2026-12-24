@@ -57,6 +57,22 @@ public final class CarPlaySettingsTest {
         check(s.get(CarPlaySettings.LAYOUT) == 0, "app default");
         write(new File(root, "root/mibr-carplay111-nav.showSpeedLimit"), "user\n");
         check(s.get(CarPlaySettings.SPEED) == 2, "retain phone-setting override");
+        /* Turn card: off / automatic / always. The older Android Auto file shows as always, and any
+         * choice in the menu replaces it. */
+        File card = new File(root, "root/mibr-carplay111-nav.showManeuver");
+        File oldAlways = new File(root, "root/aa_cluster.turncard_off");
+        s.set(CarPlaySettings.TURN, 2);
+        check(
+                new String(java.nio.file.Files.readAllBytes(card.toPath()), "UTF-8").equals("always\n"),
+                "always written for the hooks");
+        s.set(CarPlaySettings.TURN, 1);
+        check(!card.exists(), "automatic = default, no file");
+        write(oldAlways, "");
+        check(s.get(CarPlaySettings.TURN) == 2, "older file shows as always");
+        write(card, "no\n");
+        check(s.get(CarPlaySettings.TURN) == 0, "off wins over the older file");
+        s.set(CarPlaySettings.TURN, 1);
+        check(!oldAlways.exists() && s.get(CarPlaySettings.TURN) == 1, "a choice replaces the older file");
         write(new File(root, "carplay_rgd.disabled"), "");
         check(s.get(CarPlaySettings.GUIDANCE) == 0, "GEM guidance off");
         write(new File(tmp, "carplay_rgd.disabled"), "");
@@ -119,7 +135,7 @@ public final class CarPlaySettingsTest {
             "ru", "sl", "sv", "tr", "uk", "zh", "zh_HK"
         };
         Properties english = load("en");
-        check(english.size() == 122, "all UI text keys present");
+        check(english.size() == 124, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1

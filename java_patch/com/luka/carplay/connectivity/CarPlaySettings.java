@@ -76,6 +76,10 @@ public final class CarPlaySettings {
         "root/carplay_match",
         "root/carplay_peak"
     };
+
+    /** Turn card "always" before it was a setting (Android Auto only); a new choice replaces it. */
+    private static final String TURN_ALWAYS_OLD = "root/aa_cluster.turncard_off";
+
     private static final int[] DEFAULTS = {
         1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4, 1, UPMIX_NATURAL, 0, 1, 1, 0, 0, 0
     };
@@ -99,7 +103,9 @@ public final class CarPlaySettings {
         if (key >= MENU && key <= RADIO) return 6;
         if (key == UPMIX) return 4;
         if (key == PREVIEW || key == PREVIEW_TIMING || (key >= CENTER && key <= SEAT)) return 3;
-        return key == LAYOUT ? 4 : key == FPS ? FPS_VALUES.length : (key == SPEED || key == COMPASS ? 3 : 2);
+        return key == LAYOUT
+                ? 4
+                : key == FPS ? FPS_VALUES.length : (key == TURN || key == SPEED || key == COMPASS ? 3 : 2);
     }
 
     /** Frame rate of an FPS choice, for labels and tests. */
@@ -179,6 +185,11 @@ public final class CarPlaySettings {
         }
         if (onMarker(key)) return f.exists() ? 1 : 0;
         String text = read(f);
+        if (key == TURN) {
+            /* Off / automatic / always, as the Android Auto hook reads it (turn_card_setting). */
+            if ("no".equals(text) || "0".equals(text)) return 0;
+            return "always".equals(text) || new File(root, TURN_ALWAYS_OLD).exists() ? 2 : 1;
+        }
         if (key == LAYOUT) {
             for (int i = 1; i < LAYOUTS.length; i++)
                 if (LAYOUTS[i].equals(text) || (LAYOUTS[i] + "Aligned").equals(text)) return i;
@@ -221,11 +232,13 @@ public final class CarPlaySettings {
             else if (offMarker(key) || onMarker(key)) text = "";
             else if (key == LAYOUT) text = LAYOUTS[value];
             else if (key == CARDS) text = "yes";
+            else if (key == TURN) text = value == 2 ? "always" : "no";
             else text = value == 2 ? "user" : (value == 1 ? "yes" : "no");
         }
         if (text == null) remove(f);
         else write(f, text + "\n");
         if (key == GUIDANCE) remove(new File(temporary, "carplay_rgd.disabled"));
+        if (key == TURN) remove(new File(root, TURN_ALWAYS_OLD));
     }
 
     public void requestMapRefresh() throws IOException {

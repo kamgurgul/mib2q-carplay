@@ -26,7 +26,7 @@ logs|logs|Save logs to SD (+ verbose on)
 screen|Cluster_map
 altscreen_on|altscreen_on|Cluster video (AltScreen) ON
 altscreen_off|altscreen_off|Cluster video (AltScreen) OFF
-cluster_maneuver|cluster_maneuver|Cluster map turn card ON / OFF (toggle, CarPlay, default ON)
+cluster_maneuver|cluster_maneuver|Cluster map turn card ON / OFF (toggle, default ON)
 cluster_eta|cluster_eta|Cluster map ETA ON / OFF (toggle, CarPlay, default OFF)
 cluster_speed|cluster_speed|Cluster map speed limit ON / OFF (toggle, CarPlay, default OFF)
 cluster_compass|cluster_compass|Cluster map compass ON / OFF (toggle, CarPlay, default OFF)
@@ -43,6 +43,7 @@ screen|Android_Auto_map
 aa_main_dpi|aa_main_dpi|Android Auto MMI DPI (stock / 100 / 120 / 140 / 160 / 180 / 200, next connect)
 aa_cluster_on|aa_cluster_on|Android Auto cluster map ON
 aa_cluster_off|aa_cluster_off|Android Auto cluster map OFF
+aa_sport_wide|aa_sport_wide|Android Auto Sport view: wide safe area ON / OFF (toggle, hides the Google Maps logo, default OFF)
 aa_daynight|aa_daynight|Android Auto cluster day/night ON / OFF (toggle, opt-in, test)
 aa_refocus|aa_refocus|Android Auto cluster key frame on demand ON / OFF (toggle, default ON)
 screen|Android_Auto_audio

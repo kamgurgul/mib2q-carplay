@@ -24,12 +24,14 @@ void aa_log(const char *fmt, ...) {
 static int daynight;          /* aa_cluster.daynight present */
 static int legacy;            /* aa_cluster.uiconfig_legacy present */
 static int turncard_off;      /* aa_cluster.turncard_off present */
+static int sport_wide;        /* aa_cluster.sport_wide present */
 static int rgd_off, rgd_off_tmp;   /* /mnt/app/carplay_rgd.disabled, /tmp/carplay_rgd.disabled */
 static int force_720p, wireless_1080p;   /* aa_cluster.720p, aa_cluster.wireless_1080p */
 int aa_marker(const char *path) {
     return (force_720p && !strcmp(path, AA_MARKER_720P)) ||
            (wireless_1080p && !strcmp(path, AA_MARKER_WIRELESS_1080P)) ||
            (daynight && !strcmp(path, AA_MARKER_DAYNIGHT)) || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
+           (sport_wide && !strcmp(path, AA_MARKER_SPORT_WIDE)) ||
            (turncard_off && !strcmp(path, AA_MARKER_TURNCARD_OFF)) || (rgd_off && !strcmp(path, AA_MARKER_RGD_OFF)) ||
            (rgd_off_tmp && !strcmp(path, AA_MARKER_RGD_OFF_TMP));
 }
@@ -114,7 +116,8 @@ static void put(const char *path, const char *text) {
  * encoding the session connected with (conn_legacy). */
 static void check_view(int view, unsigned t, unsigned b, unsigned l, unsigned r) {
     unsigned char p[96], want[64];
-    unsigned wn = want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK, conn_turncard || view == 2);
+    unsigned wn =
+        want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK, conn_turncard || (view == 2 && !conn_card_always));
     unsigned n = aa_relayout_message(p, sizeof(p), view, UI_THEME_DARK);
     assert(n == 4 + wn);
     assert(p[0] == 0x80 && p[1] == 0x09 && p[2] == 0x0a && p[3] == wn);   /* 0x8009, field 1 = UiConfig */
@@ -122,7 +125,8 @@ static void check_view(int view, unsigned t, unsigned b, unsigned l, unsigned r)
 }
 static int queued_is(int view, unsigned t, unsigned b, unsigned l, unsigned r) {
     unsigned char want[64];
-    unsigned wn = want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK, conn_turncard || view == 2);
+    unsigned wn =
+        want_body(want, conn_legacy, t, b, l, r, UI_THEME_DARK, conn_turncard || (view == 2 && !conn_card_always));
     return queued_len == 4 + wn && !memcmp(queued_msg + 4, want, wn);
 }
 
@@ -141,7 +145,7 @@ int main(void) {
            !memcmp(p, full_wire, sizeof(full_wire)));
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
-    check_view(2, 78, 176, 334, 244);
+    check_view(2, 78, 176, 484, 394);
     assert(aa_relayout_message(p, sizeof(p), 3, UI_THEME_DARK) == 0 &&
            aa_relayout_message(p, sizeof(p), -1, UI_THEME_DARK) == 0);
     assert(aa_relayout_message(p, 10, 0, UI_THEME_DARK) == 0);      /* no room: nothing */
@@ -161,7 +165,7 @@ int main(void) {
         conn_legacy = 1;
         assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(legacy_full) &&
                !memcmp(p, legacy_full, sizeof(legacy_full)));
-        check_view(2, 78, 176, 334, 244);
+        check_view(2, 78, 176, 484, 394);
         conn_legacy = 0;
     }
 
@@ -213,17 +217,17 @@ int main(void) {
     geo_dx = -460;
     geo_y = 18;
     check_view(0, 105, 168, 350, 370);
-    check_view(2, 86, 168, 318, 260);
+    check_view(2, 86, 168, 468, 410);
     geo_dx = 0;
     geo_y = 26;                    /* B9 classic skin: no Sport shift to apply */
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
     geo_dx = -476;
     geo_y = 300;                /* would push an inset below 0: that axis stays */
-    check_view(2, 78, 176, 334, 244);
+    check_view(2, 78, 176, 484, 394);
     geo_dx = 1000;
     geo_y = 26;
-    check_view(2, 78, 176, 334, 244);
+    check_view(2, 78, 176, 484, 394);
     geo_dx = -476;
     geo_y = 26;
 
@@ -309,7 +313,7 @@ int main(void) {
         assert(!conn_turncard && !conn_legacy);
         assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire) &&
                !memcmp(p, full_wire, sizeof(full_wire)));
-        check_view(2, 78, 176, 334, 244);                   /* the phone's card: Sport widened too */
+        check_view(2, 78, 176, 484, 394);                   /* the phone's card in Sport too */
         turncard_off = 0;
         rgd_off = 1;                      /* no opt-out, route guidance off */
         memset(vconf, 0, sizeof(vconf));
@@ -338,7 +342,29 @@ int main(void) {
         unlink(AA_FILE_SHOW_MANEUVER);
         assert(!aa_turncard_state());
 
-        /* The Sport window never gets the phone's card: a session that connects there sends the
+        /* "always": the phone's card with route guidance on too, and in Sport. The older
+         * turncard_off file means the same, and OFF wins over it. */
+        rgd_off = 0;
+        assert(aa_turncard_state());
+        put(AA_FILE_SHOW_MANEUVER, "always\n");
+        assert(!aa_turncard_state());
+        put(AA_VIEW_PATH, "sport     -476     26\n");
+        memset(vconf, 0, sizeof(vconf));
+        wr(vconf, 0x28, AA_CODEC_RES_1080P);
+        apply(vconf, "test");
+        assert(conn_view == 2 && !conn_turncard && conn_card_always);
+        assert(new_buf[new_len - 3] == 0x20);                                /* connect UiConfig: none */
+        check_view(2, 78, 176, 484, 394);
+        check_view(0, 97, 176, 350, 370);
+        turncard_off = 1;
+        put(AA_FILE_SHOW_MANEUVER, "no\n");
+        assert(aa_turncard_state());
+        unlink(AA_FILE_SHOW_MANEUVER);
+        assert(!aa_turncard_state() && turn_card_setting() == TURN_CARD_ALWAYS);
+        turncard_off = 0;
+        rgd_off = 1;
+
+        /* On automatic the Sport window never gets the phone's card: a session that connects there sends the
          * flag at connect, and its layout update for full drops it again; a session that connects
          * in full sends it only in its Sport update. */
         put(AA_VIEW_PATH, "sport     -476     26\n");
@@ -347,7 +373,7 @@ int main(void) {
         apply(vconf, "test");
         assert(conn_view == 2 && !conn_turncard);
         assert(new_buf[new_len - 3] == 0x28 && new_buf[new_len - 2] == 5);   /* connect UiConfig: flag */
-        check_view(2, 78, 176, 334, 244);
+        check_view(2, 78, 176, 484, 394);
         check_view(0, 97, 176, 350, 370);
         put(AA_VIEW_PATH, "full      -476     26\n");
         memset(vconf, 0, sizeof(vconf));
@@ -356,8 +382,32 @@ int main(void) {
         assert(conn_view == 0 && !conn_turncard);
         assert(new_buf[new_len - 3] == 0x20);                                /* connect UiConfig: none */
         check_view(0, 97, 176, 350, 370);
-        check_view(2, 78, 176, 334, 244);
+        check_view(2, 78, 176, 484, 394);
         unlink(AA_VIEW_PATH);
+    }
+
+    /* aa_cluster.sport_wide, read at connect: Sport is 150 px wider on both sides (same centre) on
+     * both layouts, whatever the turn card does; full and classic stay. */
+    {
+        unsigned char vconf[0x40] = {0};
+        sport_wide = 1;
+        check_view(2, 78, 176, 484, 394);                   /* not before the next connect */
+        wr(vconf, 0x28, AA_CODEC_RES_1080P);
+        apply(vconf, "test");
+        check_view(0, 97, 176, 350, 370);
+        check_view(1, 97, 176, 510, 510);
+        check_view(2, 78, 176, 334, 244);
+        conn_card_always = 1;
+        check_view(2, 78, 176, 334, 244);
+        conn_card_always = 0;
+        geo_dx = -460;
+        geo_y = 18;
+        check_view(2, 86, 168, 318, 260);
+        sport_wide = 0;
+        memset(vconf, 0, sizeof(vconf));
+        wr(vconf, 0x28, AA_CODEC_RES_1080P);
+        apply(vconf, "test");
+        check_view(2, 78, 176, 484, 394);
     }
 
     /* Density: default 125 (1:1 physical size on the 125 PPI panel); file 80..400. */
@@ -477,12 +527,12 @@ int main(void) {
         put(AA_VIEW_PATH, "sport     -476     26\n");
         aa_relayout_tick(sink);
         aa_relayout_tick(sink);
-        assert(queued == 2 && queued_is(2, 78, 176, 334, 244));
+        assert(queued == 2 && queued_is(2, 78, 176, 484, 394));
         usleep(350000);
         put(AA_VIEW_PATH, "sport     -460     18\n");
         aa_relayout_tick(sink);
         aa_relayout_tick(sink);
-        assert(queued == 3 && queued_is(2, 86, 168, 318, 260));
+        assert(queued == 3 && queued_is(2, 86, 168, 468, 410));
         usleep(350000);
         aa_relayout_tick(sink);               /* unchanged record: nothing more */
         aa_relayout_tick(sink);

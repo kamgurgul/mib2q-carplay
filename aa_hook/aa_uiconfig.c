@@ -53,14 +53,14 @@
  * which aa_hook.c asks for. NuiQuant's on-car tests (A4 B9, Google Maps and Yandex, large,
  * Classic and Sport): card gone with the flag, back without it, ETA line clear with the 1.5
  * insets. Sent whenever route guidance is on (no carplay_rgd.disabled), because the car then
- * shows its own card; without route guidance the phone keeps its card, unless the MMI "Turn
- * card" (mibr-carplay111-nav.showManeuver, shared with CarPlay) is OFF. 1.5 had this as an
- * opt-in switch (aa_cluster.turncard, no longer read); from 1.6 it is always on, with the
- * file-only aa_cluster.turncard_off as the way back. The session's value is decided at phone
- * connect and kept, like the theme (a theme change in a running session dropped it, issue
- * #19). The Sport small window never gets the phone's card, whatever the session decided: the
- * centre dial would clip it. Switching into or out of Sport therefore changes field 5 in a
- * running session, which the phone accepts (car test: 53 switches, no drop). What this cannot
+ * shows its own card; without route guidance the phone keeps its card. That is the MMI "Turn
+ * card" (mibr-carplay111-nav.showManeuver, shared with CarPlay) on automatic; OFF never shows
+ * the phone's card and "always" shows it in every view, as does the older file-only
+ * aa_cluster.turncard_off. The session's value is decided at phone connect and kept, like the
+ * theme (a theme change in a running session dropped it, issue #19). On automatic the Sport
+ * small window does not get the phone's card, because the centre dial covers part of it.
+ * Switching into or out of Sport can therefore change field 5 in a running session, which the
+ * phone accepts (car test: 53 switches, no drop). What this cannot
  * follow: the cockpit hiding the arrow tile during a route, or an app that sends no turn
  * events; the phone's card stays hidden then.
  *
@@ -176,11 +176,11 @@ static uint32_t px(uint32_t panel) {
         {97, 176, 510, 510},   /* classic: between the dials */                        \
         {78, 176, 484, 394},   /* sport: the B9Sport small-stage window */             \
     }
-/* Sport: the phone places nothing at the window's sides but the Google Maps logo in the
- * bottom-right corner, which the centre dial cut in half. (Its own turn card, with route guidance
- * off, has no room in this window either way: the dial clips it.) Both sides this much wider keep
- * the centre (car arrow, ETA pill) and put the logo behind the dial; the extra left part is off
- * the panel. Car-tested on a B9 at 125, 160 and 200 DPI. */
+/* Opt-in aa_cluster.sport_wide (GEM "Android Auto Sport view: wide safe area"): Google Maps draws
+ * its logo in the safe area's bottom-right corner, which the centre dial cuts in half in Sport.
+ * Both sides this much wider keep the centre (car arrow, ETA pill) and put the logo behind the
+ * dial; the extra left part is off the panel. Car-tested on a B9 at 125, 160 and 200 DPI. The
+ * phone's own turn card sits at the right edge, so it moves behind the dial as well. */
 #define SPORT_WIDEN 150
 static const uint32_t preset_default[3][4] = PRESET_DEFAULT;
 static uint32_t preset[3][4] = PRESET_DEFAULT;   /* aa_cluster.insets replaces it at connect */
@@ -190,6 +190,8 @@ static int conn_view;        /* layout sent at connect */
 static unsigned conn_theme = UI_THEME_DARK;   /* theme sent at connect */
 static int conn_legacy;      /* 1.4 encoding for this session (aa_cluster.uiconfig_legacy) */
 static int conn_turncard;    /* this session tells the phone the car draws the turn card */
+static int conn_card_always; /* "Turn card" is "always": the phone's card in Sport too */
+static int conn_sport_wide;  /* aa_cluster.sport_wide: Sport is SPORT_WIDEN wider on both sides */
 
 static uint32_t rd(const void *p, unsigned off) {
     uint32_t v;
@@ -291,8 +293,9 @@ int aa_view_state(void) {
 
 /* Insets for a view on a layout, in viewport pixels. A built-in preset is a panel window
  * measured on the B9: the same window sits (26 - map origin) rows lower in the viewport, and
- * in Sport (small-stage shift + 476) px further left and SPORT_WIDEN wider on both sides. Each
- * axis moves only if it stays on the viewport, so the area can never invert. */
+ * in Sport (small-stage shift + 476) px further left and, with aa_cluster.sport_wide, SPORT_WIDEN
+ * wider on both sides. Each axis moves only if it stays on the viewport, so the area can never
+ * invert. */
 static void view_insets(int view, int dx, int y, uint32_t in[4]) {
     int t = (int)preset[view][0], b = (int)preset[view][1];
     int l = (int)preset[view][2], r = (int)preset[view][3];
@@ -307,7 +310,7 @@ static void view_insets(int view, int dx, int y, uint32_t in[4]) {
             l -= left;
             r += left;
         }
-        if (view == VIEW_SPORT && l >= SPORT_WIDEN && r >= SPORT_WIDEN) {
+        if (view == VIEW_SPORT && conn_sport_wide && l >= SPORT_WIDEN && r >= SPORT_WIDEN) {
             l -= SPORT_WIDEN;
             r -= SPORT_WIDEN;
         }
@@ -335,24 +338,30 @@ static const char *theme_name(unsigned theme) {
     return theme == UI_THEME_LIGHT ? "light" : "dark";
 }
 
-/* MMI "Turn card" OFF: the file says "no" or "0". Absent or anything else = shown, as the
- * CarPlay hook reads the same file. */
-static int turn_card_setting_off(void) {
-    char v[8] = {0};
+/* MMI "Turn card", shared with CarPlay: "no" or "0" = never the phone's card, "always" = the
+ * phone's card in every view, next to the car's arrow too. Absent or anything else = automatic.
+ * The older file-only aa_cluster.turncard_off means "always", unless the setting is OFF. */
+enum { TURN_CARD_OFF, TURN_CARD_AUTO, TURN_CARD_ALWAYS };
+static int turn_card_setting(void) {
+    char v[16] = {0};
     FILE *f = fopen(AA_FILE_SHOW_MANEUVER, "r");
-    if (!f) return 0;
-    if (!fgets(v, sizeof(v), f)) v[0] = 0;
-    fclose(f);
-    v[strcspn(v, " \t\r\n")] = 0;
-    return !strcmp(v, "no") || !strcmp(v, "0");
+    if (f) {
+        if (!fgets(v, sizeof(v), f)) v[0] = 0;
+        fclose(f);
+        v[strcspn(v, " \t\r\n")] = 0;
+    }
+    if (!strcmp(v, "no") || !strcmp(v, "0")) return TURN_CARD_OFF;
+    if (!strcmp(v, "always") || aa_marker(AA_MARKER_TURNCARD_OFF)) return TURN_CARD_ALWAYS;
+    return TURN_CARD_AUTO;
 }
 
 /* 1 = tell the phone the car draws the turn card, so the phone draws none: the MMI "Turn card"
- * is OFF, or route guidance is not switched off (either of the two files RgdModule reads) and
- * there is no opt-out marker. */
+ * is OFF, or it is automatic and route guidance is not switched off (either of the two files
+ * RgdModule reads). */
 int aa_turncard_state(void) {
-    if (turn_card_setting_off()) return 1;
-    return !aa_marker(AA_MARKER_TURNCARD_OFF) && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
+    int setting = turn_card_setting();
+    if (setting != TURN_CARD_AUTO) return setting == TURN_CARD_OFF;
+    return !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
 }
 
 /* One Insets field: tag, len, {0x08 top, 0x10 bottom, 0x18 left, 0x20 right}. Each uint32_t
@@ -381,11 +390,12 @@ static unsigned insets_field(unsigned char *out, unsigned max, unsigned char tag
 #define UICONFIG_MAX (3u * 14u + 2u + 2u)
 
 /* The turn-card flag a UiConfig for this view carries, at connect and in every layout update:
- * the session's, and always "car" in the Sport small window, which has no room for the phone's
- * card (the centre dial clips it). Switching into or out of Sport therefore changes field 5 in
- * a running session; on the car that kept the session (53 switches), unlike the theme (#19). */
+ * the session's, and "car" in the Sport small window, where the centre dial covers part of the
+ * phone's card, unless the setting is "always". Switching into or out of Sport can therefore
+ * change field 5 in a running session; on the car that kept the session (53 switches), unlike
+ * the theme (#19). */
 static int view_turncard(int view) {
-    return conn_turncard || view == VIEW_SPORT;
+    return conn_turncard || (view == VIEW_SPORT && !conn_card_always);
 }
 
 /* UiConfig body: 0x0a margins, 0x12 content insets, 0x1a stable insets (viewport-relative),
@@ -503,6 +513,8 @@ static void apply(void *vconf, const char *where) {
     conn_theme = aa_theme_state();
     conn_legacy = aa_marker(AA_MARKER_UICONFIG_LEGACY);
     conn_turncard = aa_turncard_state();
+    conn_card_always = turn_card_setting() == TURN_CARD_ALWAYS;
+    conn_sport_wide = aa_marker(AA_MARKER_SPORT_WIDE);
     nu = uiconfig_body(ui, sizeof(ui), view, conn_theme);
     if (!nu) return;
     p[n++] = 0x5a;                      /* VideoConfiguration field 11 = UiConfig */
