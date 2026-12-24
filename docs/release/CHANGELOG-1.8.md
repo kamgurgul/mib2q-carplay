@@ -45,3 +45,9 @@ still need verification.
   while playback stays stereo. The simulation uses four periods of buffering
   to accommodate larger writes on P5152 and reports delay, missed deadlines
   and discarded results.
+
+## Android Auto cockpit
+
+- **Sport layout:** the Sport safe area is 150 px wider on both sides. The
+  Google Maps logo, which the centre dial cut in half, now sits fully behind
+  the dial. The car arrow and the ETA pill stay where they were.

@@ -173,6 +173,12 @@ static uint32_t px(uint32_t panel) {
         {97, 176, 510, 510},   /* classic: between the dials */                        \
         {78, 176, 484, 394},   /* sport: the B9Sport small-stage window */             \
     }
+/* Sport: the phone places nothing at the window's sides but the Google Maps logo in the
+ * bottom-right corner, which the centre dial cut in half. (Its own turn card, with route guidance
+ * off, has no room in this window either way: the dial clips it.) Both sides this much wider keep
+ * the centre (car arrow, ETA pill) and put the logo behind the dial; the extra left part is off
+ * the panel. Car-tested on a B9 at 125, 160 and 200 DPI. */
+#define SPORT_WIDEN 150
 static const uint32_t preset_default[3][4] = PRESET_DEFAULT;
 static uint32_t preset[3][4] = PRESET_DEFAULT;   /* aa_cluster.insets replaces it at connect */
 static int preset_file;      /* preset[] is the insets file: sent as written */
@@ -282,8 +288,8 @@ int aa_view_state(void) {
 
 /* Insets for a view on a layout, in viewport pixels. A built-in preset is a panel window
  * measured on the B9: the same window sits (26 - map origin) rows lower in the viewport, and
- * in Sport (small-stage shift + 476) px further left. Each axis moves only if it stays on the
- * viewport, so the area can never invert. */
+ * in Sport (small-stage shift + 476) px further left and SPORT_WIDEN wider on both sides. Each
+ * axis moves only if it stays on the viewport, so the area can never invert. */
 static void view_insets(int view, int dx, int y, uint32_t in[4]) {
     int t = (int)preset[view][0], b = (int)preset[view][1];
     int l = (int)preset[view][2], r = (int)preset[view][3];
@@ -297,6 +303,10 @@ static void view_insets(int view, int dx, int y, uint32_t in[4]) {
         if (l - left >= 0 && r + left >= 0) {
             l -= left;
             r += left;
+        }
+        if (view == VIEW_SPORT && l >= SPORT_WIDEN && r >= SPORT_WIDEN) {
+            l -= SPORT_WIDEN;
+            r -= SPORT_WIDEN;
         }
     }
     in[0] = (uint32_t)t;

@@ -140,7 +140,7 @@ int main(void) {
            !memcmp(p, full_wire, sizeof(full_wire)));
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
-    check_view(2, 78, 176, 484, 394);
+    check_view(2, 78, 176, 334, 244);
     assert(aa_relayout_message(p, sizeof(p), 3, UI_THEME_DARK) == 0 &&
            aa_relayout_message(p, sizeof(p), -1, UI_THEME_DARK) == 0);
     assert(aa_relayout_message(p, 10, 0, UI_THEME_DARK) == 0);      /* no room: nothing */
@@ -160,7 +160,7 @@ int main(void) {
         conn_legacy = 1;
         assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(legacy_full) &&
                !memcmp(p, legacy_full, sizeof(legacy_full)));
-        check_view(2, 78, 176, 484, 394);
+        check_view(2, 78, 176, 334, 244);
         conn_legacy = 0;
     }
 
@@ -212,17 +212,17 @@ int main(void) {
     geo_dx = -460;
     geo_y = 18;
     check_view(0, 105, 168, 350, 370);
-    check_view(2, 86, 168, 468, 410);
+    check_view(2, 86, 168, 318, 260);
     geo_dx = 0;
     geo_y = 26;                    /* B9 classic skin: no Sport shift to apply */
     check_view(0, 97, 176, 350, 370);
     check_view(1, 97, 176, 510, 510);
     geo_dx = -476;
     geo_y = 300;                /* would push an inset below 0: that axis stays */
-    check_view(2, 78, 176, 484, 394);
+    check_view(2, 78, 176, 334, 244);
     geo_dx = 1000;
     geo_y = 26;
-    check_view(2, 78, 176, 484, 394);
+    check_view(2, 78, 176, 334, 244);
     geo_dx = -476;
     geo_y = 26;
 
@@ -308,6 +308,7 @@ int main(void) {
         assert(!conn_turncard && !conn_legacy);
         assert(aa_relayout_message(p, sizeof(p), 0, UI_THEME_DARK) == sizeof(full_wire) &&
                !memcmp(p, full_wire, sizeof(full_wire)));
+        check_view(2, 78, 176, 334, 244);                   /* the phone's card: Sport widened too */
         turncard_off = 0;
         rgd_off = 1;                      /* no opt-out, route guidance off */
         memset(vconf, 0, sizeof(vconf));
@@ -433,12 +434,12 @@ int main(void) {
         put(AA_VIEW_PATH, "sport     -476     26\n");
         aa_relayout_tick(sink);
         aa_relayout_tick(sink);
-        assert(queued == 2 && queued_is(78, 176, 484, 394));
+        assert(queued == 2 && queued_is(78, 176, 334, 244));
         usleep(350000);
         put(AA_VIEW_PATH, "sport     -460     18\n");
         aa_relayout_tick(sink);
         aa_relayout_tick(sink);
-        assert(queued == 3 && queued_is(86, 168, 468, 410));
+        assert(queued == 3 && queued_is(86, 168, 318, 260));
         usleep(350000);
         aa_relayout_tick(sink);               /* unchanged record: nothing more */
         aa_relayout_tick(sink);
