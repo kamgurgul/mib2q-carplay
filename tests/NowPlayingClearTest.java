@@ -1,14 +1,26 @@
 import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.core.CarPlayApp;
+import com.luka.carplay.coverart.CoverArt;
 
+import de.audi.app.terminalmode.IContext;
+import de.audi.app.terminalmode.ITerminalLogger;
+import de.audi.app.terminalmode.SmartphoneManager;
+import de.audi.app.terminalmode.audio.IAudioManager;
+import de.audi.app.terminalmode.audio.IAudioStateListener;
 import de.audi.app.terminalmode.combi.TerminalModeBapCombi;
+import de.audi.app.terminalmode.device.IActiveDeviceStateListener;
+import de.audi.app.terminalmode.device.TMDevice;
+import de.audi.app.terminalmode.device.TMDeviceID;
 import de.audi.app.terminalmode.dsi.IDSIResource;
 import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController;
 import de.audi.app.terminalmode.dsi.carplay.CarplayDSILifecycleController.DSICarplayListenerImpl;
 import de.audi.app.terminalmode.dsi.carplay.ICarplayDSIControllerListener;
 import de.audi.app.terminalmode.events.IEventBus;
+import de.audi.app.terminalmode.events.IEventListener;
 import de.audi.app.terminalmode.events.TrackDataChangedEvent;
 import de.audi.app.terminalmode.events.TrackPlayPositionEvent;
+import de.audi.app.terminalmode.osgi.IServiceManager;
+import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.interapp.combi.bap.audio.CombiBAPServiceTerminalMode;
 import de.audi.atip.interapp.combi.bap.audio.data.CombiBAPCurrentStationInfo;
 import de.audi.atip.log.LogChannel;
@@ -16,11 +28,13 @@ import de.esolutions.fw.util.commons.job.DispatcherBase;
 import de.esolutions.fw.util.commons.job.Job;
 
 import org.dsi.ifc.carplay.TrackData;
+import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 import sun.misc.Unsafe;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -82,7 +96,142 @@ public final class NowPlayingClearTest {
         if (!ok) throw new AssertionError(message);
     }
 
+    static <T> T proxy(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class[] {type}, handler));
+    }
+
+    static Field field(Class<?> type, String name) throws Exception {
+        Field f = type.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    /* #115: exercise the real device, focus and service callbacks without starting the transport. */
+    static void androidAutoSource() throws Exception {
+        List<String> calls = new ArrayList<>();
+        CombiBAPServiceTerminalMode bap =
+                proxy(
+                        CombiBAPServiceTerminalMode.class,
+                        (p, m, a) -> {
+                            if ("updateActiveSource".equals(m.getName())) calls.add("source " + a[0]);
+                            if ("updateActiveInfoState".equals(m.getName())) calls.add("info " + a[0]);
+                            if ("updateCurrentStation".equals(m.getName())) {
+                                CombiBAPCurrentStationInfo s = (CombiBAPCurrentStationInfo) a[0];
+                                calls.add("track " + s.getPrimaryInformation() + " " + s.getPictureURL());
+                            }
+                            return null;
+                        });
+        ServiceTrackerCustomizer[] tracker = new ServiceTrackerCustomizer[1];
+        IServiceManager services =
+                proxy(
+                        IServiceManager.class,
+                        (p, m, a) -> {
+                            if ("createServiceTracker".equals(m.getName()))
+                                tracker[0] = (ServiceTrackerCustomizer) a[1];
+                            return "getService".equals(m.getName()) ? bap : null;
+                        });
+        IFrameworkAccess framework = proxy(IFrameworkAccess.class, (p, m, a) -> null);
+        ITerminalLogger logger = proxy(ITerminalLogger.class, (p, m, a) -> LOG);
+        IEventBus events = proxy(IEventBus.class, (p, m, a) -> true);
+        boolean[] focused = {false};
+        IAudioManager audio = proxy(IAudioManager.class, (p, m, a) -> focused[0]);
+        List<Runnable> jobs = new ArrayList<>();
+        DispatcherBase dispatcher =
+                new DispatcherBase(null, null, null, null) {
+                    public Job execute(Object job) {
+                        jobs.add((Runnable) job);
+                        return null;
+                    }
+                };
+        IContext context =
+                proxy(
+                        IContext.class,
+                        (p, m, a) -> {
+                            switch (m.getName()) {
+                                case "getDispatcher":
+                                    return dispatcher;
+                                case "getFramework":
+                                    return framework;
+                                case "getLogger":
+                                    return logger;
+                                case "getServiceManager":
+                                    return services;
+                                case "getEventBus":
+                                    return events;
+                                case "getAudioManager":
+                                    return audio;
+                                default:
+                                    return null;
+                            }
+                        });
+        TerminalModeBapCombi combi = new TerminalModeBapCombi(context);
+        IActiveDeviceStateListener devices =
+                (IActiveDeviceStateListener) field(TerminalModeBapCombi.class, "activeDeviceListener").get(combi);
+        IAudioStateListener focus =
+                (IAudioStateListener) field(TerminalModeBapCombi.class, "audioStateListener").get(combi);
+        IEventListener cache = (IEventListener) field(TerminalModeBapCombi.class, "cachingEventListener").get(combi);
+        TMDevice aa = new TMDevice(new TMDeviceID("aa", SmartphoneManager.SmartphoneType.ANDROIDAUTO2));
+        Field state = field(TMDevice.class, "connectionState");
+        Field owner = field(CarPlayApp.class, "owner");
+        CoverArt art = CoverArt.getInstance();
+        Field running = field(CoverArt.class, "running");
+        try {
+            state.set(aa, TMDevice.ConnectionState.ACTIVE);
+            devices.updateActiveDeviceState(aa);
+            owner.setInt(null, CarPlayApp.OWNER_ANDROID_AUTO);
+            setCarPlayActive(true);
+            running.setBoolean(art, true);
+            art.publishLocal("/tmp/aa.png", 13);
+            cache.updateNowPlayingData(new TrackDataChangedEvent.Builder().setTitle("Song").build());
+            focused[0] = true;
+            focus.audioFocusChanged(true);
+            tracker[0].addingService(null);
+            check(calls.toString().equals("[source 39]") && jobs.size() == 1, "late AA source: " + calls);
+            jobs.remove(0).run();
+            check(calls.toString().equals("[source 39, track Song /tmp/aa.png, info 0]"), "late AA service: " + calls);
+
+            calls.clear();
+            devices.updateActiveDeviceState(aa);
+            check(calls.isEmpty(), "repeat ACTIVE reset now playing: " + calls);
+            tracker[0].addingService(null);
+            focused[0] = false;
+            focus.audioFocusChanged(false);
+            jobs.remove(0).run();
+            check(calls.isEmpty(), "AA replay after focus loss: " + calls);
+            state.set(aa, TMDevice.ConnectionState.INVALID);
+            devices.updateActiveDeviceState(aa);
+            setCarPlayActive(false);
+            focused[0] = true;
+            focus.audioFocusChanged(true);
+            check(calls.isEmpty(), "disconnected AA source or track replayed");
+            state.set(aa, TMDevice.ConnectionState.ACTIVE);
+            devices.updateActiveDeviceState(aa);
+            check(calls.toString().equals("[source 39]"), "direct ACTIVE should send only the AA source: " + calls);
+
+            calls.clear();
+            state.set(aa, TMDevice.ConnectionState.INVALID);
+            devices.updateActiveDeviceState(aa);
+            state.set(aa, TMDevice.ConnectionState.ACTIVATING);
+            devices.updateActiveDeviceState(aa);
+            check(
+                    calls.indexOf("source 39") >= 0 && calls.indexOf("source 39") == calls.lastIndexOf("source 39"),
+                    "wired AA source: " + calls);
+            calls.clear();
+            state.set(aa, TMDevice.ConnectionState.ACTIVE);
+            devices.updateActiveDeviceState(aa);
+            focus.audioFocusChanged(true);
+            check(calls.isEmpty(), "wired AA source sent twice: " + calls);
+            System.out.println("NowPlayingClearTest: Android Auto cold start, late service and wired source PASS");
+        } finally {
+            running.setBoolean(art, false);
+            art.resetSession();
+            setCarPlayActive(false);
+            owner.setInt(null, CarPlayApp.OWNER_NONE);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        androidAutoSource();
         /* 1. DSICarplayListenerImpl stays stock: events pass immediately and duplicate
          *    (0, 0) play positions on upcomingPlayback -> clearNowPlayingInfo are
          *    deduplicated so MMI's ModelGroup is never flushed during the empty state. */

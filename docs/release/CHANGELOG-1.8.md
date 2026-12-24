@@ -3,6 +3,15 @@
 **Unreleased.** Changes since [1.7](CHANGELOG-1.7.md).
 See the [release notes](RELEASE_NOTES-1.8.md) for installation, testing and recovery.
 
+## Wireless Android Auto
+
+- **Virtual Cockpit cover art** could be missing after a cold start until
+  the phone connected over USB. The MMI now announces Android Auto as the
+  media source even when startup skips the activation step. If the cluster
+  service starts late, the MMI resends the current track and artwork while
+  Android Auto has audio focus. Host tests pass. In-car confirmation is
+  pending for [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115).
+
 ## Android Auto audio
 
 The standard package keeps stereo playback. The experimental `-aa-output8`

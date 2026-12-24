@@ -22,6 +22,14 @@ Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
 the M.I.B. card root. Run **M.I.B. → Advanced Settings → Run Custom Script**
 and reboot the MMI. The GEM update action alone leaves the old menu in place.
 
+## Check wireless Android Auto cover art
+
+For [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115), leave USB
+unplugged from a cold start. With the car parked, connect wirelessly, open
+the Virtual Cockpit media tab and play two tracks with different covers.
+Check that the first cover appears and changes with the track. If either
+cover is missing, save logs before plugging in USB or rebooting.
+
 ## Experimental output
 
 **Speaker validation is pending.** The output package changes the GAL media

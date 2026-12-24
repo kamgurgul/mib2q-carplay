@@ -100,6 +100,12 @@ flowchart LR
   reports it (DSI coverArtUrl), which stock ignores. The file is normalised to a 256x256 RGB
   PNG (the fork's car-tested J9 decoder/encoder), written to `/var/app/icab/tmp/37/` beside the
   CarPlay cover, and handed to `CoverArt`, whose CarPlay merge then runs for Android Auto too.
+- `TerminalModeBapCombi` sends BAP media source 39 on `ACTIVATING` or, if that step was
+  skipped, on `ACTIVE`. A late BAP service receives the source and, while Android Auto has
+  audio focus, the cached track with its current artwork. For [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115),
+  check verbose `carplay_java.log` for `[AaCover] restored BAP source 39` when recovery runs.
+  The separate `[AaCover]` file conversion and `[CoverArt] New cover art` lines show whether
+  the phone supplied a usable image.
 - `CarPlayApp`: one session owner. `isActive()` still means "CarPlay session", so the CarPlay-only
   callers (PDC guard, CarPlay cover art) are unchanged. `SteeringWheelInputModule` runs for
   CarPlay only. `RgdModule` takes over route guidance per phone route for Android Auto

@@ -80,6 +80,10 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
     private final class ActiveDeviceStateListener implements IActiveDeviceStateListener {
         private final TerminalModeBapCombi this$0;
+        private static final int CARPLAY_SOURCE = 37;
+        private static final int ANDROID_AUTO_SOURCE = 39;
+        private volatile int phoneSource;
+        private volatile CombiBAPServiceTerminalMode sourceRecipient;
         private boolean androidAutoSeen;
 
         private ActiveDeviceStateListener(TerminalModeBapCombi terminalmodebapcombi) {
@@ -90,7 +94,10 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (tmdevice.connectionState().is(TMDevice.ConnectionState.ACTIVATING)) {
                 this.this$0.bapService.updateActiveInfoState(9);
                 int i = this.getBapSourceType(tmdevice);
-                this.this$0.bapService.updateActiveSource(i, 0, 0, false, false, 0);
+                CombiBAPServiceTerminalMode svc = this.this$0.bapService;
+                svc.updateActiveSource(i, 0, 0, false, false, 0);
+                this.phoneSource = (i == CARPLAY_SOURCE || i == ANDROID_AUTO_SOURCE) ? i : 0;
+                this.sourceRecipient = svc;
                 this.this$0.bapService.updateCurrentStation(new CombiBAPCurrentStationInfo());
                 this.this$0
                     .bapService
@@ -104,7 +111,6 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
                 /* ===== CarPlay hook: device activating ===== */
                 if (tmdevice.isCarplayDevice()) {
-                    this.carplaySourceSent = !(this.this$0.bapService instanceof NullCombiBAPService);
                     this.activeCarplayDeviceId = safeDeviceId(tmdevice);
                     this.androidAutoSeen = false;
                     try {
@@ -137,7 +143,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                     && tmdevice.isCarplayDevice()) {
                 this.androidAutoSeen = false;
                 try {
-                    this.ensureActiveSourceSent();
+                    this.activateSource(CARPLAY_SOURCE);
                     Object devId = safeDeviceId(tmdevice);
                     boolean peerChanged =
                             devId != null && this.activeCarplayDeviceId != null && !devId.equals(this.activeCarplayDeviceId);
@@ -160,7 +166,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
              * is idempotent (no-op unless active), so it is safe.  It also hands terminal 1 back to
              * stock (ScreenModule.ownsClusterTerminal()), so the stock map and the View button work again. */
             if (!tmdevice.isCarplayDevice()) {
-                this.carplaySourceSent = false;
+                if (this.phoneSource == CARPLAY_SOURCE) this.phoneSource = 0;
                 this.activeCarplayDeviceId = null;
             }
             if (!tmdevice.isCarplayDevice() && com.luka.carplay.core.CarPlayApp.isActive()) {
@@ -180,8 +186,14 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
                 && !state.is(TMDevice.ConnectionState.INVALID)
                 && !state.is(TMDevice.ConnectionState.NOT_ATTACHED)
                 && !state.is(TMDevice.ConnectionState.ATTACHED);
+            if (!aaConnected && this.phoneSource == ANDROID_AUTO_SOURCE) this.phoneSource = 0;
             if (aaConnected) {
                 this.androidAutoSeen = true;
+                /* Wireless AA can also skip ACTIVATING (#115). Announce only the source:
+                 * AaBridge may already have published the running track's artwork. */
+                if (state.is(TMDevice.ConnectionState.ACTIVE)) {
+                    try { this.activateSource(ANDROID_AUTO_SOURCE); } catch (Throwable t) { }
+                }
             } else if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive() || this.androidAutoSeen) {
                 this.androidAutoSeen = false;
                 try {
@@ -192,24 +204,45 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             }
         }
 
-        /* ActiveSource 37 went to a real CombiBAPServiceTerminalMode for the current CarPlay device. */
-        private volatile boolean carplaySourceSent;
         private volatile Object activeCarplayDeviceId;
 
         private Object safeDeviceId(TMDevice tmdevice) {
             try { return tmdevice.getUniqueID(); } catch (Throwable t) { return null; }
         }
 
-        private void ensureActiveSourceSent() {
-            if (this.carplaySourceSent) return;
-            CombiBAPServiceTerminalMode svc = this.this$0.bapService;
-            if (svc == null || (svc instanceof NullCombiBAPService)) return;
-            this.carplaySourceSent = true;
-            svc.updateActiveSource(37, 0, 0, false, false, 0);
+        private void activateSource(int source) {
+            if (this.phoneSource != source) {
+                this.sourceRecipient = null;
+                this.phoneSource = source;
+            }
+            this.ensureActiveSourceSent();
         }
 
-        private void onBapServiceReset() {
-            this.carplaySourceSent = false;
+        /* Service registration, device activation and audio focus can arrive in any order.
+         * Only the device listener selects the source. Focus and service callbacks retry it. */
+        private void ensureActiveSourceSent() {
+            int source = this.phoneSource;
+            CombiBAPServiceTerminalMode svc = this.this$0.bapService;
+            if (source == 0 || svc == null || svc instanceof NullCombiBAPService || svc == this.sourceRecipient) return;
+            svc.updateActiveSource(source, 0, 0, false, false, 0);
+            this.sourceRecipient = svc;
+            if (source == ANDROID_AUTO_SOURCE) com.luka.carplay.framework.Log.i("AaCover", "restored BAP source 39");
+        }
+
+        private void onBapServiceAdded(final CombiBAPServiceTerminalMode svc) {
+            this.ensureActiveSourceSent();
+            if (this.phoneSource != ANDROID_AUTO_SOURCE) return;
+            /* Focus may have arrived while the null service was still installed. Read the
+             * cache on the same dispatcher as track events and re-check focus after handoff. */
+            this.this$0.context.getDispatcher().execute(new Runnable() {
+                public void run() {
+                    if (svc == bapService && phoneSource == ANDROID_AUTO_SOURCE
+                            && com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()
+                            && context.getAudioManager().hasAudioFocus()) {
+                        cachingEventListener.sendCachedEvents();
+                    }
+                }
+            });
         }
 
         /* CarPlay session with its transport: a Wi-Fi phone is an SI device whose address
@@ -231,9 +264,9 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
         private int getBapSourceType(TMDevice tmdevice) {
             if (tmdevice.isCarplayDevice()) {
-                return 37;
+                return CARPLAY_SOURCE;
             } else {
-                return tmdevice.isAndroidAutoDevice() ? 39 : 40;
+                return tmdevice.isAndroidAutoDevice() ? ANDROID_AUTO_SOURCE : 40;
             }
         }
     }
@@ -251,9 +284,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         public void audioFocusChanged(boolean flag) {
             this.this$0.lc.log(10000000, "[%1.audioFocusChanged] %2", "TerminalModeBapCombi", new Boolean(flag));
             if (flag) {
-                if (com.luka.carplay.core.CarPlayApp.isActive()) {
-                    try { this.this$0.activeDeviceListener.ensureActiveSourceSent(); } catch (Throwable t) { }
-                }
+                try { this.this$0.activeDeviceListener.ensureActiveSourceSent(); } catch (Throwable t) { }
                 this.this$0.context.getEventBus().registerListener(this.this$0.eventListener);
                 this.this$0.cachingEventListener.sendCachedEvents();
             } else {
@@ -316,9 +347,8 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (combibapserviceterminalmode != null) {
                 this.this$0.lc.log(1000000, "[TerminalModeCombi.addingService] %1", combibapserviceterminalmode);
                 this.this$0.bapService = combibapserviceterminalmode;
-                if (com.luka.carplay.core.CarPlayApp.isActive()) {
-                    try { this.this$0.activeDeviceListener.ensureActiveSourceSent(); } catch (Throwable t) { }
-                }
+                try { this.this$0.activeDeviceListener.onBapServiceAdded(combibapserviceterminalmode); }
+                catch (Throwable t) { }
             }
 
             return combibapserviceterminalmode;
@@ -327,7 +357,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         public void removedService(ServiceReference servicereference, Object object) {
             this.this$0.lc.log(1000000, "[TerminalModeCombi.removedService] %1", object);
             this.this$0.bapService = new NullCombiBAPService(this.this$0.lc);
-            try { this.this$0.activeDeviceListener.onBapServiceReset(); } catch (Throwable t) { }
+            this.this$0.activeDeviceListener.sourceRecipient = null;
             this.this$0.bundleContext.ungetService(servicereference);
         }
     }
