@@ -281,6 +281,14 @@ phone's own log (`adb logcat` during a wireless session) is the next thing to re
   in a running session, which is what dropped Android Auto for the theme (issue #19) and has
   not been tried for this field (`turncard.deferred` in `aa_cluster_hook.log` when route
   guidance or `aa_cluster.turncard_off` changes while connected).
+  Without route guidance the phone draws its card, unless the MMI *Turn card* is OFF (the
+  `mibr-carplay111-nav.showManeuver` file CarPlay reads, `no` or `0`), also decided at
+  connect. The Sport small window never gets the phone's card, because the centre dial would
+  clip it: every UiConfig for Sport, at connect or in the layout update for a view switch,
+  lists the card as drawn by the car, and the other views carry the session's value. So
+  this one field does change in a running session, on each switch into or out of Sport. On
+  the car (B9, wireless adapter) 53 switches in two sessions kept Android Auto connected,
+  unlike the theme (issue #19).
 - Size and density apply on the next phone connection; layouts switch live.
 - A route started while parked shows Google's "depart" step at 0 m until the car moves; it
   is shown as soon as Android Auto reports navigation focus (car log 021).

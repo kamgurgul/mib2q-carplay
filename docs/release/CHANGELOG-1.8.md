@@ -30,6 +30,18 @@ still need verification.
   backups before enabling 5.1.2 output. Reinstalling the standard 1.8
   package removes the Android Auto driver changes.
 
+## Android Auto cockpit
+
+- **Turn card:** with route guidance off, the cluster map showed the phone's
+  turn card even with **Turn card** OFF in CarPlay settings. Android Auto now
+  follows that setting too.
+- **Sport layout:** the phone's turn card no longer appears in the Sport small
+  window, where the centre dial cut it off. It goes away as soon as you switch
+  to Sport and comes back in the other views.
+- **Sport layout:** the safe area is 150 px wider on both sides. The Google
+  Maps logo, which the centre dial cut in half, now sits fully behind the dial.
+  The car arrow and the ETA pill stay where they were.
+
 ## Green Engineering Menu
 
 - **Save logs to SD (+ verbose on)** now sits directly below status on the
@@ -45,9 +57,3 @@ still need verification.
   while playback stays stereo. The simulation uses four periods of buffering
   to accommodate larger writes on P5152 and reports delay, missed deadlines
   and discarded results.
-
-## Android Auto cockpit
-
-- **Sport layout:** the Sport safe area is 150 px wider on both sides. The
-  Google Maps logo, which the centre dial cut in half, now sits fully behind
-  the dial. The car arrow and the ETA pill stay where they were.

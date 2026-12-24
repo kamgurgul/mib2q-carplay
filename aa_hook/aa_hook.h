@@ -39,6 +39,10 @@
 /* no menu: the phone keeps its own turn card during route guidance too (issue #56) */
 #define AA_MARKER_TURNCARD_OFF AA_MARKER_DIR "aa_cluster.turncard_off"
 #endif
+#ifndef AA_FILE_SHOW_MANEUVER
+/* MMI / GEM "Turn card", shared with CarPlay: "no" or "0" = no phone turn card on the cluster */
+#define AA_FILE_SHOW_MANEUVER AA_MARKER_DIR "mibr-carplay111-nav.showManeuver"
+#endif
 /* Route guidance off (GEM / MMI "Route guidance"): the car then draws no turn card. */
 #ifndef AA_MARKER_RGD_OFF
 #define AA_MARKER_RGD_OFF "/mnt/app/carplay_rgd.disabled"

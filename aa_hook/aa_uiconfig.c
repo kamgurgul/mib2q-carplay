@@ -53,11 +53,14 @@
  * which aa_hook.c asks for. NuiQuant's on-car tests (A4 B9, Google Maps and Yandex, large,
  * Classic and Sport): card gone with the flag, back without it, ETA line clear with the 1.5
  * insets. Sent whenever route guidance is on (no carplay_rgd.disabled), because the car then
- * shows its own card; without route guidance the phone keeps its card. 1.5 had this as an
+ * shows its own card; without route guidance the phone keeps its card, unless the MMI "Turn
+ * card" (mibr-carplay111-nav.showManeuver, shared with CarPlay) is OFF. 1.5 had this as an
  * opt-in switch (aa_cluster.turncard, no longer read); from 1.6 it is always on, with the
- * file-only aa_cluster.turncard_off as the way back. Decided at phone connect and kept for the
- * session, like the theme: every 0x8009 repeats the connect-time value, so a UiConfig field
- * other than the insets never changes in a running session (issue #19). What this cannot
+ * file-only aa_cluster.turncard_off as the way back. The session's value is decided at phone
+ * connect and kept, like the theme (a theme change in a running session dropped it, issue
+ * #19). The Sport small window never gets the phone's card, whatever the session decided: the
+ * centre dial would clip it. Switching into or out of Sport therefore changes field 5 in a
+ * running session, which the phone accepts (car test: 53 switches, no drop). What this cannot
  * follow: the cockpit hiding the arrow tile during a route, or an app that sends no turn
  * events; the phone's card stays hidden then.
  *
@@ -332,9 +335,23 @@ static const char *theme_name(unsigned theme) {
     return theme == UI_THEME_LIGHT ? "light" : "dark";
 }
 
-/* 1 = tell the phone the car draws the turn card: route guidance not switched off (either of
- * the two files RgdModule reads) and no opt-out marker. */
+/* MMI "Turn card" OFF: the file says "no" or "0". Absent or anything else = shown, as the
+ * CarPlay hook reads the same file. */
+static int turn_card_setting_off(void) {
+    char v[8] = {0};
+    FILE *f = fopen(AA_FILE_SHOW_MANEUVER, "r");
+    if (!f) return 0;
+    if (!fgets(v, sizeof(v), f)) v[0] = 0;
+    fclose(f);
+    v[strcspn(v, " \t\r\n")] = 0;
+    return !strcmp(v, "no") || !strcmp(v, "0");
+}
+
+/* 1 = tell the phone the car draws the turn card, so the phone draws none: the MMI "Turn card"
+ * is OFF, or route guidance is not switched off (either of the two files RgdModule reads) and
+ * there is no opt-out marker. */
 int aa_turncard_state(void) {
+    if (turn_card_setting_off()) return 1;
     return !aa_marker(AA_MARKER_TURNCARD_OFF) && !aa_marker(AA_MARKER_RGD_OFF) && !aa_marker(AA_MARKER_RGD_OFF_TMP);
 }
 
@@ -363,12 +380,21 @@ static unsigned insets_field(unsigned char *out, unsigned max, unsigned char tag
 
 #define UICONFIG_MAX (3u * 14u + 2u + 2u)
 
+/* The turn-card flag a UiConfig for this view carries, at connect and in every layout update:
+ * the session's, and always "car" in the Sport small window, which has no room for the phone's
+ * card (the centre dial clips it). Switching into or out of Sport therefore changes field 5 in
+ * a running session; on the car that kept the session (53 switches), unlike the theme (#19). */
+static int view_turncard(int view) {
+    return conn_turncard || view == VIEW_SPORT;
+}
+
 /* UiConfig body: 0x0a margins, 0x12 content insets, 0x1a stable insets (viewport-relative),
  * then 0x20 theme. Legacy (1.4): only 0x12, in frame coordinates, and the theme. Either way
- * 0x28 5 follows when the session hides the phone's turn card (field 5, one list element). */
+ * 0x28 5 follows when the message hides the phone's turn card (field 5, one list element). */
 static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigned theme) {
     unsigned nu = 0, k;
     uint32_t vi[4];
+    int card = view_turncard(view);
     if (max < UICONFIG_MAX) return 0;
     view_insets(view, geo_dx, geo_y, vi);
     if (conn_legacy) {
@@ -387,10 +413,10 @@ static unsigned uiconfig_body(unsigned char *ui, unsigned max, int view, unsigne
         if (!k) return 0;
         nu += k;
     }
-    if (max - nu < 2u + (conn_turncard ? 2u : 0u)) return 0;
+    if (max - nu < 2u + (card ? 2u : 0u)) return 0;
     ui[nu++] = 0x20;
     ui[nu++] = (unsigned char)theme;
-    if (conn_turncard) {
+    if (card) {
         ui[nu++] = 0x28;
         ui[nu++] = UI_ELEMENT_TURN_CARD;
     }
@@ -495,7 +521,7 @@ static void apply(void *vconf, const char *where) {
     aa_debug("uiconfig.set where=%s view=%d top=%u bottom=%u left=%u right=%u %s stage_dx=%d map_y=%d"
              " theme=%s encoding=%s turncard=%s bytes=%u",
              where, view, vi[0], vi[1], vi[2], vi[3], preset_file ? "file" : "preset", geo_dx, geo_y,
-             theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", conn_turncard ? "car" : "phone", n);
+             theme_name(conn_theme), conn_legacy ? "legacy" : "viewport", view_turncard(view) ? "car" : "phone", n);
 }
 
 void aa_uiconfig_sink(void *sink) {
@@ -541,9 +567,9 @@ static int relayout_send(void *sink, int view, unsigned theme) {
         uint32_t vi[4];
         view_insets(view, geo_dx, geo_y, vi);
         aa_debug("relayout.sent view=%d top=%u bottom=%u left=%u right=%u stage_dx=%d map_y=%d"
-                 " theme=%s channel=%u bytes=%u",
-                 view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme), ((const unsigned char *)sink)[5],
-                 n);
+                 " theme=%s turncard=%s channel=%u bytes=%u",
+                 view, vi[0], vi[1], vi[2], vi[3], geo_dx, geo_y, theme_name(theme),
+                 view_turncard(view) ? "car" : "phone", ((const unsigned char *)sink)[5], n);
     }
     return 1;
 }
@@ -560,7 +586,8 @@ static uint64_t mono_ms(void) {
  * up on one call is sent on the next one. A change is another view, or the same view with other
  * insets: the stock layout arriving after a connect that still had the fallback one. The theme
  * never changes mid-session (issue #19): every 0x8009 carries conn_theme, and a new day/night
- * state is only logged, once. The same goes for the turn-card flag. */
+ * state is only logged, once. The same goes for the session's turn-card value; only the Sport
+ * window's flag follows the view. */
 void aa_relayout_tick(void *sink) {
     static void *cur_sink;
     static uint64_t next_check;
