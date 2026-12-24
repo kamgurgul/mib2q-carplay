@@ -176,6 +176,15 @@ to stock. Reconnect Android Auto to apply it. Lower values make text and control
 smaller and can fit more of the map on screen. The video resolution and cockpit
 density stay unchanged. This works with the cluster map turned off too.
 
+### Cockpit DPI
+
+**CarPlay-RGI → Android Auto map → Android Auto cockpit DPI** raises the cockpit map
+density one step per press, from stock (125, 1:1 on the cockpit panel) to 140, 160, 180,
+200 and back to stock. Higher values make text, turn cards and controls larger, so less
+of the map fits. Reconnect Android Auto to apply it. The main screen keeps its own
+density. The setting needs the Android Auto cluster map ON. It writes `aa_cluster.dpi`,
+and the hook scales the value for the active cockpit view, as before.
+
 ### Marker files
 
 They apply on the next phone connection, except the first row, which needs a reboot, and the
@@ -196,7 +205,7 @@ the same files.
 | `/mnt/app/root/aa_cluster.wireless_1080p` | no menu: keep the 1920x1080 cluster stream over wireless Android Auto (default there is 1280x720, see *Wireless: 720p cluster stream*). Read when `gal` starts for a phone |
 | `/mnt/app/root/aa_cluster.720p` | no menu: the 1280x720 cluster stream over USB too (to compare the two on one transport). Read when `gal` starts for a phone |
 | `/mnt/app/root/aa_main.dpi` | MMI main display density, one integer from 80 to 400. A missing or invalid file keeps the stock density. |
-| `/mnt/app/root/aa_cluster.dpi` | cockpit density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel) |
+| `/mnt/app/root/aa_cluster.dpi` | cockpit density, one number 80..400 (default 125 = 1:1 on the 125 PPI panel; GEM *Android Auto cockpit DPI*) |
 | `/mnt/app/root/mibr-carplay111-fps` | `60` = the cluster display is registered at 60 fps, anything else or no file = 30 (1.5; the CarPlay hook's file, MMI *Cluster Map Frame Rate*). The cockpit captures 30 fps either way; 60 doubles the 1080p decoder's work and is untested on the car |
 | `/mnt/app/root/aa_cluster.insets` | 12 numbers: top bottom left right for full, classic, sport, in viewport pixels. Sent as written: unlike the built-in values (`97 176 350 370  97 176 510 510  78 176 484 394` on a B9) they are not moved with the car's layout. `aa_cluster_hook.log` shows what was sent (`uiconfig.set`, `relayout.sent`) |
 | `/mnt/app/root/aa_cluster.uiconfig_legacy` | fallback (1.5): send the safe area the 1.4 way. Since 1.5 the UiConfig carries margins 270/270/240/240 around the viewport (field 1) and the safe area relative to the viewport as content and stable insets (fields 2, 3); 1.4 sent only field 2, measured from the full 1920x1080 frame, which Google Maps followed but Yandex did not (map off-centre in every view, issue #53). Read at phone connect; `uiconfig.set ... encoding=viewport|legacy` in `aa_cluster_hook.log` |

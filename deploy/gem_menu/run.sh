@@ -63,6 +63,26 @@ remove_marker() {
     done
 }
 
+# Android Auto density switches: cycle_dpi FILE STEP... goes stock (no file) -> each STEP -> stock.
+# A value that is not a step (written by hand) goes back to stock. Sets $next.
+cycle_dpi() {
+    dpi_file=$1
+    shift
+    current=$(cat "$dpi_file" 2>/dev/null) || current=stock
+    next=stock prev=stock
+    for step in "$@"; do
+        [ "$prev" = "$current" ] && { next=$step; break; }
+        prev=$step
+    done
+    mount -uw /mnt/app 2>/dev/null
+    if [ "$next" = stock ]; then
+        remove_marker "$dpi_file"
+    else
+        echo "$next" > "$dpi_file" || { echo "FAILED: cannot write $dpi_file"; exit 1; }
+    fi
+    sync
+}
+
 # CarPlay cluster map content switch: $1 = file suffix, $2 = default (yes|no), $3 = label.
 # Absent file = default; the toggle writes the other value or removes the file again.
 # With a CarPlay cluster session up, the hook re-sends showUI with the new URL.
@@ -154,6 +174,8 @@ status_page() {
     echo "== Options"
     dpi=$(cat "$RD/aa_main.dpi" 2>/dev/null) || dpi=stock
     echo "Android Auto MMI DPI for next connection: $dpi"
+    dpi=$(cat "$RD/aa_cluster.dpi" 2>/dev/null) || dpi=stock
+    echo "Android Auto cockpit DPI for next connection: $dpi"
     if aa_output_installed "$RD"; then
         mix=ON; measure=OFF
         [ ! -e "$RD/aa_upmix.off" ] || mix=OFF
@@ -326,26 +348,16 @@ case $ACT in
         fi
         ;;
     aa_main_dpi)
-        M=/mnt/app/root/aa_main.dpi
-        current=$(cat "$M" 2>/dev/null) || current=stock
-        case "$current" in
-            stock) next=100 ;;
-            100) next=120 ;;
-            120) next=140 ;;
-            140) next=160 ;;
-            160) next=180 ;;
-            180) next=200 ;;
-            *) next=stock ;;
-        esac
-        mount -uw /mnt/app 2>/dev/null
-        if [ "$next" = stock ]; then
-            remove_marker "$M"
-        else
-            echo "$next" > "$M" || { echo "FAILED: cannot write $M"; exit 1; }
-        fi
-        sync
+        cycle_dpi /mnt/app/root/aa_main.dpi 100 120 140 160 180 200
         echo "Android Auto MMI DPI: $next. Reconnect the phone to apply."
         echo "Lower DPI fits more on the main screen. The cockpit stays unchanged."
+        ;;
+    aa_cluster_dpi)
+        # Stock is 125 (1:1 on the cockpit panel) and the smallest step: only larger text.
+        cycle_dpi /mnt/app/root/aa_cluster.dpi 140 160 180 200
+        echo "Android Auto cockpit DPI: $next. Reconnect the phone to apply."
+        echo "Stock is 125. Higher DPI makes cockpit text and controls larger."
+        echo "The main screen stays unchanged. Needs the Android Auto cluster map ON."
         ;;
     aa_daynight)
         # Opt-in: the Android Auto cluster map follows the MMI day/night design (Light by
@@ -477,7 +489,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

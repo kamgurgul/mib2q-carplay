@@ -29,6 +29,9 @@ still need verification.
   and measurement switches. The two new switches work independently in
   `-aa-output8`. The status page shows which settings will apply on the next
   USB connection.
+- **Android Auto cockpit DPI** under **Android_Auto_map** raises the cockpit
+  map density from stock (125) to 140, 160, 180 and 200 for larger text.
+  **Android Auto MMI DPI** still sets the main screen. The status page shows both.
 
 ## Timing diagnostics
 
