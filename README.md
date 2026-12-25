@@ -50,12 +50,14 @@ CarPlay or Android Auto automatically.
   plus turn arrows, lanes, HUD and cover art. Pairing is this project's own open-source
   implementation. See
   [`docs/wireless/README.md`](docs/wireless/README.md).
-- **[Console button shortcuts](docs/release/CHANGELOG-1.7.md#console-button-shortcuts) (configurable in 1.7).** By default NAV/MAP opens Maps, TEL opens
-  Phone, MEDIA and RADIO open Now Playing, and MENU keeps its Audi function (original
-  support from luka-dev PR #109 by @hxsseeb). Set each key in *CarPlay settings → Console keys*.
-  MENU only remaps while CarPlay is on screen. *Media App* opens the current player's
-  app or falls back to Now Playing if the player is unknown.
+- **Console button shortcuts** for [CarPlay](docs/release/CHANGELOG-1.7.md#console-button-shortcuts)
+  (original support from luka-dev PR #109 by @hxsseeb) and [Android Auto](docs/android-auto/overview.md#console-keys)
+  (from 1.8, in-car testing pending). Set both in *CarPlay settings → Console keys*.
+  NAV/MAP opens navigation, TEL opens Phone and MEDIA opens the player. RADIO defaults to
+  Now Playing in CarPlay and requests Radio in Android Auto. MENU keeps its Audi function
+  unless you assign a shortcut, which only works while the phone is on screen.
   With *Hold Key for Car Function* enabled, hold a mapped key for 600 ms to use its Audi function.
+  On CarPlay, *Media App* opens the current player's app or falls back to Now Playing.
 - **Spatial Audio, Dolby Atmos and UpMix (1.7, from luka-dev).** With an external
   amplifier (Bang & Olufsen or Bose), Apple Music Spatial Audio plays as discrete 5.1, stereo
   apps can use UpMix (Natural by default, plus Off, Normal and Intense) and **Sound → Sound effects →

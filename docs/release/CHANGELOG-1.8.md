@@ -10,7 +10,13 @@ See the [release notes](RELEASE_NOTES-1.8.md) for installation, testing and reco
   it now retries once over the existing Bluetooth link. The phone can stay
   on Wi-Fi. In-car confirmation is pending.
 
-## Wireless Android Auto
+## Android Auto
+
+- **Console shortcuts** now apply to wired and wireless Android Auto. Tap NAV/MAP
+  to return to Android Auto and request navigation. MEDIA, TEL, RADIO and MENU
+  share the [console key settings](../android-auto/overview.md#console-keys)
+  with CarPlay. Host tests pass. In-car confirmation is pending for
+  [#114](https://github.com/kamgurgul/mib2q-carplay/issues/114).
 
 - **Virtual Cockpit cover art** could be missing after a cold start until
   the phone connected over USB. The MMI now announces Android Auto as the

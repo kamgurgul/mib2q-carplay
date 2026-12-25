@@ -32,6 +32,16 @@ CarPlay-RGI → Save logs to SD (+ verbose on)** before reconnecting manually.
 The retry appears in `tmp/carplay_wireless.log` as
 `failed probe after stalled start`.
 
+## Check Android Auto console keys
+
+For [#114](https://github.com/kamgurgul/mib2q-carplay/issues/114), park the car,
+connect Android Auto and open an Audi screen. Tap NAV/MAP. Check that Android Auto
+returns to the MMI and opens navigation. Check MEDIA, TEL and RADIO separately.
+With the default settings, holding NAV/MAP for 600 ms opens Audi navigation.
+Adjust shortcuts in **CarPlay settings → Console keys**. If the wrong app opens,
+save verbose logs and note which key you pressed and whether Android Auto was
+already on screen.
+
 ## Check wireless Android Auto cover art
 
 For [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115), leave USB

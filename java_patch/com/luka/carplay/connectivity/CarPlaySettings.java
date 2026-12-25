@@ -20,7 +20,7 @@ public final class CarPlaySettings {
     /* Wireless CarPlay without a dongle (luka-dev MHI2Q-2026-12-06): the wireless-daemon gets
      * both over 127.0.0.1:19811 (WirelessSettings). */
     public static final int WIRELESS = 15, WIFI_INTERNET = 16;
-    /* NAV/MEDIA/TEL/RADIO open CarPlay (luka-dev PR #109), on by default. */
+    /* Console shortcuts for CarPlay (luka-dev PR #109) and Android Auto, on by default. */
     public static final int CONSOLE_KEYS = 17;
     /* Wireless Android Auto without a dongle (BT RFCOMM + Wi-Fi AP + TCP 5277), on by default. */
     public static final int WIRELESS_AA = 18;

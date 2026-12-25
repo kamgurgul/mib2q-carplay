@@ -41,6 +41,30 @@ Without the hook, or with it switched off, Android Auto is stock on the centre s
 first three rows still work. Those Java features come from the stock Android Auto DSI, not the
 cluster display.
 
+## Console keys
+
+From 1.8, *CarPlay settings → Console keys* applies to both phone types. With Android Auto
+connected, a short press of NAV/MAP, MEDIA, TEL or RADIO brings it back to the MMI from an
+Audi screen. You can change each assignment. Choose *Off* for the original Audi action or
+turn off *Enable shortcuts* for all keys. With *Hold Key for Car Function* enabled, a
+600 ms hold still opens the Audi function. MENU defaults to *Off* and only remaps while
+Android Auto is on screen.
+
+| Assignment | Android Auto request |
+|---|---|
+| Maps (NAV/MAP default) | Navigation app |
+| Phone (TEL default) | Phone |
+| Media App or Now Playing (MEDIA default) | Media app |
+| Now Playing / AA RADIO (RADIO default) | Radio. Select Media App for the player instead. |
+| Home | Android Auto home |
+
+For [#114](https://github.com/kamgurgul/mib2q-carplay/issues/114), the Java bridge uses
+the stock terminal-mode switch (model 4095) and waits up to 1.5 s for screen ownership
+before posting a button press and release via `DSIAndroidAuto2`. This works independently
+of the cluster map. With verbose logging, check `carplay_java.log` for `[AaConsole]`.
+If Android Auto comes forward but stays on the previous app, a `posted button` line
+confirms the Java request only. Acceptance by the receiver and phone needs in-car testing.
+
 ## 🗂️ Process topology
 
 ```text

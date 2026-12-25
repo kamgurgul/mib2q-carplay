@@ -2,7 +2,7 @@
  * Stock AndroidAuto2NavHandler, rebuilt for the Android Auto cluster bridge.
  * Source: wasimlhr/mib2q-android-auto-cluster generated-mu0918 (GPL-3.0-or-later). The P5152
  * stock class was decompiled and has the same members and bodies as the MU0918 one.
- * Change from stock: the constructor also subscribes the Android Auto navigation attributes
+ * Change from stock: the constructor also binds console keys and subscribes navigation attributes
  * through com.luka.carplay.aa.AaBridge.subscribeNavigation (guarded, never throws).
  */
 package de.audi.app.terminalmode.smartphone.androidauto2.nav;
@@ -27,7 +27,7 @@ implements IAndroidAuto2NavHandler {
     public AndroidAuto2NavHandler(LogChannel logChannel, DSIAndroidAuto2 dSIAndroidAuto2, IStateHandler iStateHandler, IContext iContext) {
         super(logChannel, dSIAndroidAuto2, iStateHandler, iContext);
         try {
-            com.luka.carplay.aa.AaBridge.subscribeNavigation(dSIAndroidAuto2);
+            com.luka.carplay.aa.AaBridge.subscribeNavigation(dSIAndroidAuto2, iStateHandler, iContext);
         }
         catch (Throwable t) {
             /* the bridge must never stop Android Auto from starting */

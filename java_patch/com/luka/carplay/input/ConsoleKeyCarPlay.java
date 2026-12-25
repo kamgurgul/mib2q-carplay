@@ -1,5 +1,5 @@
 /*
- * ConsoleKeyCarPlay - per-key mapping of the console hard keys to CarPlay screens.
+ * ConsoleKeyCarPlay - shared console hard keys. AaConsoleKeys handles Android Auto destinations.
  *
  * While CarPlay is connected, a short press of MENU, NAV/MAP, MEDIA, TEL or RADIO does
  * the action chosen for that key in CarPlay settings:
@@ -21,8 +21,8 @@
  * Keys.  MENU 115, NAV 116, MEDIA 114, TEL 118 and RADIO 119 are system button models: the
  * keyboard stack (VirtualButtonHandler) calls keyPressed and keyTyped on the physical press and
  * keyReleased on the release, never keyLongTyped, and the stock listener (AbstractAppManagerCore)
- * acts in keyTyped.  The stock listener is wrapped on CarPlay connect and restored on
- * disconnect. MENU only remaps while CarPlay owns the screen. BACK keeps its normal behavior.
+ * acts in keyTyped. Wrappers pass through when no phone owns the session. MENU only
+ * remaps while the phone owns the screen. BACK keeps its normal behavior.
  *
  * "Hold Key for Car Function" (default on): the action waits for the release; a key held for
  * HOLD_MS or longer does its standard function instead.  With it off the action fires on the
@@ -31,6 +31,7 @@
  */
 package com.luka.carplay.input;
 
+import com.luka.carplay.aa.AaConsoleKeys;
 import com.luka.carplay.connectivity.CarPlaySettingsUi;
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
@@ -267,6 +268,7 @@ public final class ConsoleKeyCarPlay {
         private boolean waiting;
         private long pressMs;
         private int holdSeq, waitId, waitCode, waitTerminal;
+        private AaConsoleKeys waitingAa;
         private TimerTask holdTask;
 
         Wrapper(ButtonListener stock, int key, IFrameworkAccess fw) {
@@ -277,6 +279,7 @@ public final class ConsoleKeyCarPlay {
 
         void cancelWait() {
             waiting = false;
+            waitingAa = null;
             holdSeq++;
             if (holdTask != null) {
                 holdTask.cancel();
@@ -303,18 +306,19 @@ public final class ConsoleKeyCarPlay {
 
         public void keyTyped(int id, int code, int terminal) {
             try {
+                AaConsoleKeys aa = AaConsoleKeys.current();
                 ScreenOwnerCheck sc = screenChecker;
-                boolean screenOwned = sc == null || sc.isScreenOwnedByDevice();
+                boolean active =
+                        aa != null
+                                ? aa.accepts(key)
+                                : isKeyActive(key, CarPlayApp.isActive(), sc == null || sc.isScreenOwnedByDevice());
                 int action = CarPlaySettingsUi.keyAction(key);
-                int what =
-                        onPress(
-                                action,
-                                terminal == 0 && isKeyActive(key, CarPlayApp.isActive(), screenOwned),
-                                CarPlaySettingsUi.isKeyHoldStock());
+                int what = onPress(action, terminal == 0 && active, CarPlaySettingsUi.isKeyHoldStock());
                 if (what == DO_WAIT) {
                     synchronized (LOCK) {
                         cancelWait();
                         waiting = true;
+                        waitingAa = aa;
                         waitId = id;
                         waitCode = code;
                         waitTerminal = terminal;
@@ -325,6 +329,7 @@ public final class ConsoleKeyCarPlay {
                                         synchronized (LOCK) {
                                             if (!waiting || holdSeq != seq) return;
                                             waiting = false;
+                                            waitingAa = null;
                                             holdTask = null;
                                         }
                                         if (stock != null) stock.keyTyped(waitId, waitCode, waitTerminal);
@@ -334,10 +339,7 @@ public final class ConsoleKeyCarPlay {
                     }
                     return;
                 }
-                if (what == DO_ACTION) {
-                    open(action);
-                    return;
-                }
+                if (what == DO_ACTION && open(action, aa)) return;
             } catch (Throwable t) {
                 Log.w(TAG, "key divert failed: " + t);
             }
@@ -347,6 +349,7 @@ public final class ConsoleKeyCarPlay {
         public void keyReleased(int id, int code, int terminal) {
             boolean stockTyped = false;
             boolean doAction = false;
+            AaConsoleKeys aa = null;
             try {
                 synchronized (LOCK) {
                     if (holdTask != null) {
@@ -355,6 +358,8 @@ public final class ConsoleKeyCarPlay {
                     }
                     if (waiting) {
                         waiting = false;
+                        aa = waitingAa;
+                        waitingAa = null;
                         holdSeq++;
                         if (onRelease(System.currentTimeMillis() - pressMs) == DO_STOCK) {
                             stockTyped = true;
@@ -363,19 +368,22 @@ public final class ConsoleKeyCarPlay {
                         }
                     }
                 }
-                if (doAction) open(CarPlaySettingsUi.keyAction(key));
+                if (doAction) stockTyped = !open(CarPlaySettingsUi.keyAction(key), aa);
             } catch (Throwable t) {
+                stockTyped = doAction;
                 Log.w(TAG, "key release failed: " + t);
             }
             if (stock != null) {
-                if (stockTyped) stock.keyTyped(id, code, terminal);
+                if (stockTyped) stock.keyTyped(waitId, waitCode, waitTerminal);
                 stock.keyReleased(id, code, terminal);
             }
         }
 
-        private void open(int action) {
-            if (!perform(action)) return;
+        private boolean open(int action, AaConsoleKeys aa) {
+            if (aa != null) return aa.open(key, action);
+            if (!CarPlayApp.isActive() || !perform(action)) return false;
             CarPlayDisclaimerSkip.press(fw, "console key");
+            return true;
         }
     }
 }

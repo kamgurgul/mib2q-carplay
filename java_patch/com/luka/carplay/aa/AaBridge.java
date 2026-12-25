@@ -40,6 +40,7 @@ import de.audi.app.terminalmode.device.IDeviceManager;
 import de.audi.app.terminalmode.device.TMDevice;
 import de.audi.app.terminalmode.dsi.androidauto2.DSIAndroidAuto2DefaultListener;
 import de.audi.app.terminalmode.smartphone.androidauto2.AndroidAuto2ListenerDistributor;
+import de.audi.app.terminalmode.statemachine.IStateHandler;
 
 import org.dsi.ifc.androidauto2.DSIAndroidAuto2;
 
@@ -113,7 +114,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
      * attributes, and gal forwards next-turn data only when subscribed. The constants are read from the unit's own
      * DSIAndroidAuto2 at runtime (getstatic). Never throws.
      */
-    public static void subscribeNavigation(DSIAndroidAuto2 dsi) {
+    public static void subscribeNavigation(DSIAndroidAuto2 dsi, IStateHandler states, IContext context) {
         try {
             if (dsi == null) {
                 Log.w(TAG, "subscribeNavigation: no DSI");
@@ -123,6 +124,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                 Log.w(TAG, "disabled by marker; navigation subscription skipped");
                 return;
             }
+            AaConsoleKeys.bind(context, states, dsi);
             int[] attrs =
                     new int[] {
                         DSIAndroidAuto2.ATTR_CALLSTATE,
@@ -183,6 +185,9 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                     AaCoverArt.sessionEnd();
                     CarPlayApp.onDeactivateAndroidAuto();
                 }
+                // Only a fully connected phone can receive shortcuts. Drop queued presses on deactivation.
+                AaConsoleKeys.setActive(
+                        sessionActive && sessionState(d) && d.connectionState().is(TMDevice.ConnectionState.ACTIVE));
             }
         } catch (Throwable t) {
             Log.w(TAG, "device state handler failed: " + t);

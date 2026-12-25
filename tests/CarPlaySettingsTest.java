@@ -119,7 +119,7 @@ public final class CarPlaySettingsTest {
             "ru", "sl", "sv", "tr", "uk", "zh", "zh_HK"
         };
         Properties english = load("en");
-        check(english.size() == 122, "all UI text keys present");
+        check(english.size() == 123, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1
@@ -149,6 +149,8 @@ public final class CarPlaySettingsTest {
                     "30".equals(p.getProperty("fps30")) && "60".equals(p.getProperty("fps60")),
                     "frame rates " + langs[i]);
             check(p.getProperty("key_menu.hint").contains("MENU"), "MENU shortcut " + langs[i]);
+            check(p.getProperty("console_keys.hint").contains("Android Auto"), "shared shortcuts " + langs[i]);
+            check(p.getProperty("key_playing_radio").contains("RADIO"), "Android Auto radio " + langs[i]);
             check(p.getProperty("aa_map").contains("Android Auto"), "Android Auto map " + langs[i]);
             for (Iterator it = english.keySet().iterator(); it.hasNext(); ) {
                 String key = (String) it.next();

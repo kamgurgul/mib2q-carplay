@@ -216,7 +216,8 @@ public final class CarPlaySettingsUi {
         "trim_more",
         "seat_all",
         "seat_left",
-        "seat_right"
+        "seat_right",
+        "key_playing_radio"
     };
     private static final int[][] CHOICES = {
         null,
@@ -244,7 +245,7 @@ public final class CarPlaySettingsUi {
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
         {39, 69, 70, 71, 72, 73},
-        {39, 69, 70, 71, 72, 73},
+        {39, 69, 70, 71, textOffset("key_playing_radio"), 73},
         null,
         {39, 92, 93, textOffset("upmix_natural")},
         null,
