@@ -39,6 +39,8 @@ screen|CarPlay_controls
 touchpad_dpad_on|touchpad_dpad_on|Touchpad as D-pad ON (CarPlay, default)
 touchpad_dpad_off|touchpad_dpad_off|Touchpad as D-pad OFF (stock touchpad)
 siri_short|siri_short|Siri on short voice-key press ON / OFF (toggle, CarPlay, default OFF)
+screen|Android_Auto_controls
+aa_voice_short|aa_voice_short|Assistant on short voice-key press ON / OFF (toggle, Android Auto, default OFF)
 screen|Android_Auto_map
 aa_main_dpi|aa_main_dpi|Android Auto MMI DPI (stock / 100 / 120 / 140 / 160 / 180 / 200, next connect)
 aa_cluster_dpi|aa_cluster_dpi|Android Auto cockpit DPI (stock 125 / 140 / 160 / 180 / 200, next connect)

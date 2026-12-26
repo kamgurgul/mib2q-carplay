@@ -139,11 +139,51 @@ public final class SmartphonePatch implements Opcodes {
         write(out, listener);
     }
 
+    // Keep Audi's active-session abort, busy case and command completion intact.
+    private static void patchVoiceShortcut(JarFile jar, Path out) throws Exception {
+        String tm = "de/audi/app/terminalmode/";
+        String handler = tm + "SDSAppHandler";
+        String speech = tm + "smartphone/ISpeechRequestHandler";
+        String context = "L" + tm + "IContext;";
+        ClassNode task = read(jar, handler + "$PTTReleasedAfterShortPress");
+        if (task.fields.stream().noneMatch(f -> f.name.equals("this$0") && f.desc.equals("L" + handler + ";"))
+                || read(jar, task.superName).fields.stream()
+                        .noneMatch(f -> f.name.equals("context") && f.desc.equals(context)))
+            throw new IllegalStateException("Missing short-press command owner or context");
+
+        InsnList run = method(task, "execute", "()V").instructions;
+        MethodInsnNode cancel = null;
+        for (AbstractInsnNode insn : run.toArray()) {
+            if (insn.getOpcode() != INVOKEINTERFACE) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (!speech.equals(call.owner) || !"cancelPrewarm".equals(call.name) || !"()V".equals(call.desc)) continue;
+            if (cancel != null) throw new IllegalStateException("Ambiguous short-press dispatch");
+            cancel = call;
+        }
+        if (cancel == null) throw new IllegalStateException("Missing short-press dispatch");
+        InsnList args = new InsnList();
+        args.add(new VarInsnNode(ALOAD, 0));
+        args.add(new FieldInsnNode(GETFIELD, task.name, "this$0", "L" + handler + ";"));
+        args.add(new VarInsnNode(ALOAD, 0));
+        args.add(new FieldInsnNode(GETFIELD, task.superName, "context", context));
+        run.insertBefore(cancel, args);
+        run.set(
+                cancel,
+                new MethodInsnNode(
+                        INVOKESTATIC,
+                        "com/luka/carplay/aa/AaVoiceShortcut",
+                        "onIdleRelease",
+                        "(L" + speech + ";Lde/audi/atip/interapp/ISDSKeyInterceptor;" + context + ")V",
+                        false));
+        write(out, task);
+    }
+
     public static void main(String[] args) throws Exception {
         try (JarFile jar = new JarFile(args[0])) {
             patchDelete(jar, Paths.get(args[1]));
             patchMenu(jar, Paths.get(args[1]));
             patchReminder(jar, Paths.get(args[1]));
+            patchVoiceShortcut(jar, Paths.get(args[1]));
         }
     }
 }

@@ -12,6 +12,12 @@ See the [release notes](RELEASE_NOTES-1.8.md) for installation, testing and reco
 
 ## Android Auto
 
+- **Assistant on a short press** is available under **GEM → CarPlay-RGI →
+  Android_Auto_controls**. Enable it to start the phone assistant with a tap
+  of the steering-wheel voice key. It defaults to OFF and leaves long presses
+  and the Siri setting unchanged. In-car confirmation is pending for
+  [#113](https://github.com/kamgurgul/mib2q-carplay/issues/113).
+
 - **Console shortcuts** now apply to wired and wireless Android Auto. Tap NAV/MAP
   to return to Android Auto and request navigation. MEDIA, TEL, RADIO and MENU
   share the [console key settings](../android-auto/overview.md#console-keys)

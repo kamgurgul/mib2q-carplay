@@ -176,6 +176,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                     publish(gen, true);
                 } else if (sessionActive && sessionGone(d)) {
                     sessionActive = false;
+                    AaVoiceShortcut.setEnabled(false);
                     int gen = ++sessionGen;
                     String state = d == null ? "null" : String.valueOf(d.connectionState());
                     Log.i(TAG, "device " + state + " -> session end");
@@ -333,6 +334,7 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
         Thread t =
                 new Thread("carplay-aa-metadata") {
                     public void run() {
+                        File voiceMarker = new File(AaVoiceShortcut.MARKER);
                         while (true) {
                             try {
                                 Thread.sleep(LANE_POLL_MS);
@@ -340,6 +342,16 @@ public final class AaBridge extends DSIAndroidAuto2DefaultListener implements IA
                                 synchronized (AaBridge.this) {
                                     if (!sessionActive) continue;
                                     gen = sessionGen;
+                                }
+                                boolean voiceEnabled = false;
+                                try {
+                                    voiceEnabled = voiceMarker.isFile();
+                                } catch (SecurityException unavailable) {
+                                    /* Keep Audi voice control. */
+                                }
+                                synchronized (AaBridge.this) {
+                                    if (!sessionActive || gen != sessionGen) continue;
+                                    AaVoiceShortcut.setEnabled(voiceEnabled);
                                 }
                                 if (!rg.isRouteActive()) continue; /* route end already cleared the lanes */
                                 AaLaneFeed.Lanes lanesSample = AaLaneFeed.read(AaLaneFeed.PATH);

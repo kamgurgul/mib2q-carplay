@@ -1,6 +1,7 @@
 import com.luka.carplay.core.SiriShortPress;
 
 import de.audi.app.sdsmanager.apps.terminalmode.TerminalModeSDSHandler;
+import de.audi.atip.interapp.terminalmode.TerminalModeDevice;
 
 import sun.misc.Unsafe;
 
@@ -15,10 +16,10 @@ public final class SiriShortPressTest {
         if (!b) throw new AssertionError(m);
     }
 
-    static void set(Object o, String n, boolean v) throws Exception {
+    static void set(Object o, String n, Object v) throws Exception {
         Field f = TerminalModeSDSHandler.class.getDeclaredField(n);
         f.setAccessible(true);
-        f.setBoolean(o, v);
+        f.set(o, v);
     }
 
     public static void main(String[] args) throws Exception {
@@ -28,7 +29,7 @@ public final class SiriShortPressTest {
         TerminalModeSDSHandler h =
                 (TerminalModeSDSHandler) ((Unsafe) uf.get(null)).allocateInstance(TerminalModeSDSHandler.class);
         set(h, "terminalModeDeviceActive", true);
-        set(h, "carPlayActive", true);
+        set(h, "connectionMethod", TerminalModeDevice.CONN_METHOD_CARPLAY);
         set(h, "terminalModeSpeechActive", false);
         check(!h.isTerminalModeSpeechActive(), "short press taken from the car voice control without opt-in");
         set(h, "terminalModeSpeechActive", true);

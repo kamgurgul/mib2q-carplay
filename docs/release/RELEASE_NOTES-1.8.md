@@ -32,6 +32,16 @@ CarPlay-RGI → Save logs to SD (+ verbose on)** before reconnecting manually.
 The retry appears in `tmp/carplay_wireless.log` as
 `failed probe after stalled start`.
 
+## Check the Android Auto voice key
+
+For [#113](https://github.com/kamgurgul/mib2q-carplay/issues/113), park the car
+and connect Android Auto. With the default setting, tap the steering-wheel
+voice key to check Audi voice control. End the session, then enable **GEM →
+CarPlay-RGI → Android_Auto_controls → Assistant on short voice-key press ON / OFF**.
+Tap once and check that the phone assistant hears and answers a spoken request.
+Check that another tap while listening cancels the session and that holding
+the key still works. Switch it off to restore Audi voice control for taps.
+
 ## Check Android Auto console keys
 
 For [#114](https://github.com/kamgurgul/mib2q-carplay/issues/114), park the car,

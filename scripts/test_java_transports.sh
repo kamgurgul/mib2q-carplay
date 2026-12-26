@@ -161,6 +161,12 @@ mkdir -p "$TEST_DIR/live"
     -d "$TEST_DIR" "$PROJECT_DIR/tests/SiriShortPressTest.java"
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR" SiriShortPressTest
 
+# Issue #113: exercise the patched stock short-release command, including its non-AA branches.
+"$TEST_JDK/bin/javac" -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/AaVoiceShortcutTest.java"
+"$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    com.luka.carplay.aa.AaVoiceShortcutTest
+
 # Android Auto adapter: event sequence -> RouteGuidance text frames, lanes, views, VC gate.
 mkdir -p "$TEST_DIR/aa"
 "$TEST_JDK/bin/javac" -encoding UTF-8 \

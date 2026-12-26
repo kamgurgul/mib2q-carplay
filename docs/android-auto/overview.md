@@ -41,6 +41,22 @@ Without the hook, or with it switched off, Android Auto is stock on the centre s
 first three rows still work. Those Java features come from the stock Android Auto DSI, not the
 cluster display.
 
+## Steering-wheel voice key
+
+From 1.8, enable **GEM → CarPlay-RGI → Android_Auto_controls → Assistant on short
+voice-key press ON / OFF** to start the phone's assistant with a tap during wired
+or wireless Android Auto. The default is OFF, which keeps Audi voice control.
+Holding the key still starts the phone assistant. You can change this setting
+without reconnecting. The CarPlay Siri switch is independent.
+
+For [#113](https://github.com/kamgurgul/mib2q-carplay/issues/113), the Java bridge
+checks `/mnt/app/root/aa_voice_short.on` every 500 ms during an Android Auto
+session, even without a route. With the switch on, `TerminalModeSDSHandler`
+routes the tap to the phone. When speech is free, the patched short-release
+command invokes Audi's long-press and release handlers so Audi assigns the
+microphone to the phone. An active voice session keeps its usual cancellation
+behavior. Host tests cover dispatch. Microphone and phone response need in-car testing.
+
 ## Console keys
 
 From 1.8, *CarPlay settings → Console keys* applies to both phone types. With Android Auto

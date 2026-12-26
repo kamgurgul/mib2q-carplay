@@ -195,7 +195,7 @@ status_page() {
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
     echo "cluster map choice (long roller press): $map"
-    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
+    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_voice_short.on aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
              aa_cluster.uiconfig_legacy aa_cluster.insets aa_cluster.wireless_1080p aa_cluster.720p \
              mibr-carplay111-view.animation mibr-carplay111-viewareas.single; do
         [ -e "$RD/$m" ] && echo "set: $RD/$m"
@@ -332,19 +332,24 @@ case $ACT in
             echo "DONE. Verbose logging ON, also after a reboot. Press again to turn it off."
         fi
         ;;
-    siri_short)
-        # Opt-in: with CarPlay connected, a short press of the steering-wheel voice key opens
-        # Siri instead of the car's own voice control (the long press always opens Siri).
-        # Read on every key press, so it applies at once.
-        M=/mnt/app/carplay_siri_short.on
+    siri_short|aa_voice_short)
+        if [ "$ACT" = aa_voice_short ]; then
+            M=/mnt/app/root/aa_voice_short.on
+            assistant="Assistant"
+            projection="Android Auto"
+        else
+            M=/mnt/app/carplay_siri_short.on
+            assistant="Siri"
+            projection="CarPlay"
+        fi
         mount -uw /mnt/app 2>/dev/null
         if [ -e "$M" ]; then
             remove_marker "$M"; sync
-            echo "DONE. Short voice-key press: car voice control (default). Long press: Siri."
+            echo "DONE. Short voice-key press: car voice control (default). Long press: $assistant."
         else
             : > "$M" || { echo "FAILED: cannot create $M"; exit 1; }
             sync
-            echo "DONE. Short voice-key press: Siri while CarPlay is connected."
+            echo "DONE. Short voice-key press: $assistant while $projection is connected."
         fi
         ;;
     aa_main_dpi)
@@ -489,7 +494,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

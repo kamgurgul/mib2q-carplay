@@ -85,8 +85,10 @@ CarPlay or Android Auto automatically.
 - **Car data to the iPhone.** Wheel speed, range, outside temperature and the low-fuel warning,
   for apps that use them. Set the engine type with one word (`gasoline`, `diesel`, `electric`,
   `cng`) in `/mnt/app/root/carplay_vehicle_engine` (default gasoline).
-- **Siri on a short press (opt-in).** The steering-wheel voice key opens Siri on a short press
-  too while CarPlay is connected (menu: *Siri on short voice-key press*); off by default.
+- **Phone assistant on a short press (opt-in).** Tap the steering-wheel voice key to start
+  Siri in CarPlay or the [Android Auto assistant](docs/android-auto/overview.md#steering-wheel-voice-key)
+  (from 1.8, in-car testing pending). Each has a separate GEM switch, off by default.
+  Holding the key keeps its usual function.
 - **Cover art** on the cluster media screen.
 - **Parking popups no longer hide CarPlay** (front PDC view).
 - **MMI touchpad → D-pad** so drags navigate CarPlay menus (can be switched off: then
@@ -439,6 +441,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
 | Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
 | Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |
+| Assistant on short voice-key press ON / OFF | Under **Android_Auto_controls**. Tap the steering-wheel voice key to start the connected Android Auto phone's assistant. Default OFF keeps Audi voice control. No reconnect needed. | no |
 | Touchpad as D-pad ON / OFF | MMI touchpad as CarPlay D-pad, or stock touchpad input (next CarPlay connect) | no |
 | HW decoder probe (OMX) | log the OMX decoder's requirements to `/tmp/altscreen_render.log` (diagnostics only) | no |
 | Copy stock lsd.jxe to SD | extract_lsd mod | yes |

@@ -1,16 +1,13 @@
 /*
  * Replaces the stock TerminalModeSDSHandler (byte-identical on MU1316, MU1329 and MU1003):
- * while a CarPlay phone is the active terminal-mode device, a short press of the wheel voice
- * key goes to Siri instead of the car's own voice control.
+ * optional steering-wheel voice shortcuts for CarPlay and Android Auto.
  *
  * Stock SDSHMIListener.handlePTTShort() starts the native speech dialog unless this handler
  * reports terminal-mode speech as active; only then does it hand the short press to
  * TerminalMode (notifyExternalSDSKeyListeners(1) -> SDSAppHandler).  Reporting speech as
- * active for every CarPlay connection routes the short press there: SDSAppHandler ends an
- * active Siri session or, with speech free, calls CarPlaySpeechRequestHandler.cancelPrewarm(),
- * which the patched handler turns into a Siri start.  The long press already went to Siri.
- * The only callers of isTerminalModeSpeechActive() are the three PTT branches of
- * SDSHMIListener; Android Auto and CarLife keep the stock answer.
+ * active for an opted-in connection routes the short press there. SDSAppHandler ends an
+ * active session or, with speech free, calls cancelPrewarm(). CarPlaySpeechRequestHandler
+ * and AaVoiceShortcut use that branch to start the respective phone assistant.
  *
  * Copyright (c) 2026 LuKa (@LuKa_dev)
  */
@@ -26,7 +23,7 @@ public class TerminalModeSDSHandler extends DefaultTerminalModeUpdateListener im
     private final LogChannel lc = Logger.getHMILog();
     private volatile boolean terminalModeDeviceActive = false;
     private volatile boolean terminalModeSpeechActive = false;
-    private volatile boolean carPlayActive = false;
+    private volatile int connectionMethod = TerminalModeDevice.CONN_METHOD_UNKNOWN;
 
     public void updateActiveDeviceState(TerminalModeDevice terminalmodedevice) {
         boolean flag = terminalmodedevice.isActive();
@@ -35,8 +32,7 @@ public class TerminalModeSDSHandler extends DefaultTerminalModeUpdateListener im
             this.terminalModeSpeechActive = false;
         }
 
-        this.carPlayActive = flag
-            && terminalmodedevice.getConnectionMethod() == TerminalModeDevice.CONN_METHOD_CARPLAY;
+        this.connectionMethod = flag ? terminalmodedevice.getConnectionMethod() : TerminalModeDevice.CONN_METHOD_UNKNOWN;
         this.terminalModeDeviceActive = flag;
     }
 
@@ -61,10 +57,12 @@ public class TerminalModeSDSHandler extends DefaultTerminalModeUpdateListener im
         this.terminalModeSpeechActive = false;
     }
 
-    /** Stock: the phone's speech app is running.  Opt-in (SiriShortPress marker): also any
-     *  CarPlay connection, so the short voice-key press goes to Siri (see the class comment). */
+    /** A running phone speech app always retains stock handling, regardless of either switch. */
     public boolean isTerminalModeSpeechActive() {
         return this.terminalModeDeviceActive && (this.terminalModeSpeechActive
-            || (this.carPlayActive && com.luka.carplay.core.SiriShortPress.isEnabled()));
+            || (this.connectionMethod == TerminalModeDevice.CONN_METHOD_CARPLAY
+                && com.luka.carplay.core.SiriShortPress.isEnabled())
+            || (this.connectionMethod == TerminalModeDevice.CONN_METHOD_ANDROIDAUTO
+                && com.luka.carplay.aa.AaVoiceShortcut.isEnabled()));
     }
 }
