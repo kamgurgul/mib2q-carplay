@@ -25,7 +25,7 @@ awk '
         rows++
         total++
     }
-    END { if (pages != 10 || main_buttons != 2 || total != 39 || !rows) exit 1 }
+    END { if (pages != 10 || main_buttons != 2 || total != 40 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -78,6 +78,19 @@ for sh in $shells; do
         CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
         grep -q "MMI DPI for next connection: $dpi$" "$T/out" || fail "$sh" "MMI DPI status"
     done
+    grep -q '/aa_cluster_dpi.sh"' "$G/mib2q-carplay.esd" \
+        && grep -q 'run.sh aa_cluster_dpi$' "$G/scripts/carplay/aa_cluster_dpi.sh" || fail "$sh" "cockpit DPI button"
+    echo 160 > "$T/st/root/aa_main.dpi"
+    # From the hand-written 133 (not a step) back to stock, then upward from stock only.
+    for dpi in stock 140 160 180 200 stock; do
+        "$sh" "$T/toggle.sh" aa_cluster_dpi > "$T/out" || fail "$sh" "cockpit DPI switch"
+        actual=$(cat "$T/st/root/aa_cluster.dpi" 2>/dev/null) || actual=stock
+        [ "$actual" = "$dpi" ] && [ "$(cat "$T/st/root/aa_main.dpi")" = 160 ] \
+            || fail "$sh" "cockpit DPI expected $dpi, MMI expected 160"
+        CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+        grep -q "cockpit DPI for next connection: $dpi$" "$T/out" || fail "$sh" "cockpit DPI status"
+    done
+    rm -f "$T/st/root/aa_main.dpi"
     grep -q '/aa_audio_probe.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_audio_probe$' "$G/scripts/carplay/aa_audio_probe.sh" \
         || fail "$sh" "missing audio probe button or dispatcher action"
