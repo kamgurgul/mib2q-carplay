@@ -121,8 +121,16 @@ first, then btstack, Wi-Fi driver, pf, autostart) and ends with *wired CarPlay o
 They are marker files (`/mnt/app/root/carplay_wireless.off`, `/mnt/app/root/aa_wireless.off`,
 `/mnt/app/root/carplay_wifi_internet`). Wireless sessions stay idle while the MMI's Wi-Fi hotspot
 is off. Unlike Wireless CarPlay, Wireless Android Auto keeps stock Bluetooth HFP/A2DP connected
-for phone calls, caps the cluster map stream to 30 fps over 2.4 GHz Wi-Fi, and leaves wired /
-USB-adapter Android Auto completely untouched.
+for phone calls and caps the cluster map stream to 30 fps over 2.4 GHz Wi-Fi.
+
+While *Wireless Android Auto* is on, the car's Bluetooth advertises the Android Auto Wireless
+service, and a paired phone tries to start Android Auto with the car directly. With a USB Android
+Auto adapter (AAWireless, Ottocast and similar) the phone can stay on that attempt and never use
+the adapter. Turn *Wireless Android Auto* off for an adapter. The btstack graft checks the
+setting when btstack starts, so restart the MMI after you change it. The phone keeps what it
+learned about the car until you delete the pairing. Remove the car in the phone's Bluetooth
+settings and in Android Auto's previously connected cars, delete the phone in the MMI, then
+pair again. The slog line `[cp-graft] Android Auto service not advertised` confirms the setting.
 
 Both uninstallers restore every `*.carplay-stock` backup (SI, btstack, Wi-Fi driver, pf
 profiles, `boot.sh`), remove `rc.local` if the install created it, and delete

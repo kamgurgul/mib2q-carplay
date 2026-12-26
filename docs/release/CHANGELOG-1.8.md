@@ -67,3 +67,12 @@ still need verification.
   while playback stays stereo. The simulation uses four periods of buffering
   to accommodate larger writes on P5152 and reports delay, missed deadlines
   and discarded results.
+
+## Wireless Android Auto
+
+- With **Wireless Android Auto** OFF in CarPlay settings, the car no longer
+  advertises the Android Auto Wireless service over Bluetooth. Phones that
+  saw it kept trying the car directly instead of a USB Android Auto adapter
+  (AAWireless and similar) and connected only after the car was removed from
+  Android Auto. Restart the MMI after changing the setting, then pair the
+  phone again. See [wireless](../wireless/README.md).

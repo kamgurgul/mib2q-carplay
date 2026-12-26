@@ -19,6 +19,7 @@ typedef unsigned int u32;
 #define FRAME_CONNECT_READY 6u
 #define BRIDGE_SERVICE_CARPLAY 0u
 #define BRIDGE_SERVICE_AA 1u
+#define AA_WIRELESS_OFF_FILE "/mnt/app/root/aa_wireless.off" /* MMI CarPlay settings: Wireless Android Auto OFF */
 #define POLL_FAILURES 0x1060u /* QNX 6.5 POLLNVAL | POLLHUP | POLLERR */
 /* Lifecycle diagnostics: a callback-side ring drained by the worker, and a
  * line budget per time window. Data and transmit-complete events never log. */
@@ -1380,7 +1381,9 @@ void graft_init(void) {
 #endif
     /* Best-effort Android Auto Wireless RFCOMM server + SDP record (UUID 4de17a00-...).
      * Never fails CarPlay init if the Blue SDK server-channel pool (1..6) is full;
-     * outbound AA dialing still works without an inbound server channel. */
+     * outbound AA dialing still works without an inbound server channel.
+     * Not advertised while Wireless Android Auto is OFF (read once per btstack start): a phone
+     * that has seen the record keeps trying the car itself and never uses a USB AA adapter. */
     bytes_zero(s->aa_channel.bytes, 0xB0);
     bytes_zero(s->aa_record.bytes, 0x24);
     bytes_zero((u8 *)s->aa_attributes, 24);
@@ -1391,7 +1394,14 @@ void graft_init(void) {
     *(void **)(s->aa_channel.bytes + 20) = s;
     s->aa_granted_channel = 0;
     s->aa_registered = 0;
-    int aa_status = RF_REGISTER(&s->aa_channel, &s->aa_granted_channel, 0);
+    int aa_status = -1;
+    int aa_off = OPEN64(AA_WIRELESS_OFF_FILE, 0); /* O_RDONLY */
+    if (aa_off >= 0) {
+        (void)CLOSE(aa_off);
+        (void)SLOGF(SLOG_CODE, SLOG_INFO, "[cp-graft] Android Auto service not advertised (" AA_WIRELESS_OFF_FILE ")");
+    } else {
+        aa_status = RF_REGISTER(&s->aa_channel, &s->aa_granted_channel, 0);
+    }
     if (!aa_status) {
         s->aa_protocol[13] = s->aa_granted_channel;
         s->aa_attributes[0].id = 1;
@@ -1471,7 +1481,7 @@ __attribute__((naked, visibility("default"))) void graft_eir_hook(void) {
         ".global graft_eir_resume_lit\n"
         "graft_eir_resume_lit: .word 0\n"
 #else
-        "ldr pc, =0x12a714\n"
+        "ldr pc, =0x12a714\n.ltorg\n"
 #endif
     );
 }
@@ -1487,7 +1497,7 @@ __attribute__((naked, visibility("default"))) void graft_hook(void) {
         ".global graft_hook_resume_lit\n"
         "graft_hook_resume_lit: .word 0\n"
 #else
-        "ldr pc, =0x11ecd4\n"
+        "ldr pc, =0x11ecd4\n.ltorg\n"
 #endif
     );
 }
