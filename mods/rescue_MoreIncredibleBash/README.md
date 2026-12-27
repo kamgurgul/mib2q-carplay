@@ -6,7 +6,12 @@ the unit. If an older installer patched `usblauncher_otg.lua`, it also puts the 
 
 The card comes from [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/rescue_MoreIncredibleBash).
 It was confirmed on a car there on 2026-09-26
-([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)).
+([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)), and on `P4171`
+with this project's release 1.1 ([#73](https://github.com/kamgurgul/mib2q-carplay/issues/73)).
+
+These files aren't in the release zip. On the
+[repository page](https://github.com/kamgurgul/mib2q-carplay) select **Code → Download ZIP** and
+open `mods/rescue_MoreIncredibleBash/`.
 
 ## What is in this folder
 
@@ -42,15 +47,18 @@ After that, M.I.B.'s normal steps run: its backup, then its launcher.
 4. Ignition on, or start the engine.
 5. Wait. On the confirmed car the screen went splash → black → splash → black, and then a hard
    reset with the button combination was needed.
-6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card.
+6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card. On
+   `P4171` the buttons were called **Resume** and **Cancel log update**, and *Device Summary* showed
+   `Launcher` as `[NOK]`. The rescue still worked.
 7. The HMI boots normally, without CarPlay.
 
 ## Afterwards
 
 - The rescue removes only the jar. The rest of the install is still on the unit: the hooks in
   `/mnt/app/root/hooks/`, and the patched `smartphone_integrator.json` and `dio_manager.json`.
-  Either run the uninstaller (`mods/uninstall_MoreIncredibleBash/`, which puts back the
-  `.carplay-stock` backups), or install a fixed release again.
+  [Uninstall](../../README.md#uninstall) to put back the `.carplay-stock` backups.
+- If your firmware isn't under [Supported units](../../README.md#supported-units), update the MMI
+  before you install again. The same release will otherwise get stuck again.
 - Keep this card as a separate rescue card. Every time it runs, it deletes the CarPlay jar
   again. To use the card for anything else, delete `Swdlautorun.txt` and put back M.I.B.'s own
   `Launcher/stuff.sh`.

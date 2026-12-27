@@ -11,6 +11,8 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 > Use it only on a unit you own, back up every file you change, and accept that
 > you do it at your own risk.
 
+**[Download the latest release](https://github.com/kamgurgul/mib2q-carplay/releases/latest) · [Install it](#install)**
+
 [Upcoming 1.8 changelog](docs/release/CHANGELOG-1.8.md) · [Release notes for 1.7](docs/release/RELEASE_NOTES-1.7.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
@@ -18,11 +20,12 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 - [Features](#features)
 - [Supported units](#supported-units)
 - [Tested wireless adapters](#tested-wireless-adapters)
-- [Requirements](#requirements)
-- [Build](#build)
-- [Install](#install)
+- [Install](#install) ([update](#update), [uninstall](#uninstall))
 - [Recovery: head unit stuck on the boot logo](#recovery-head-unit-stuck-on-the-boot-logo)
+- [CarPlay-RGI menu](#carplay-rgi-menu-green-engineering-menu)
+- [M.I.B. helper scripts](#mib-helper-scripts)
 - [Logs and diagnostics](#logs-and-diagnostics)
+- [Build](#build)
 - [Tests](#tests)
 - [Formatting](#formatting)
 - [Repository layout](#repository-layout)
@@ -138,22 +141,30 @@ CarPlay or Android Auto automatically.
   re-enables it.
 
 **Compatibility:** Audi MHI2Q units with a fully digital cluster (Virtual Cockpit).
-Developed and tested on an **Audi A5 (F5) with MU1329** (`MHI2Q_ER_AUG22_P5152`) firmware. Other MHI2Q
-firmware and cluster layouts are untested; the Java patch is always built against
-your own unit's HMI (see [Build](#build)), but cluster geometry may need calibration.
+Developed and tested on an **Audi A5 (F5) with MU1329** (`MHI2Q_ER_AUG22_P5152`) firmware. Check
+[Supported units](#supported-units) before installing on anything else.
 
 ## Supported units
 
 Units the mod has been run on, one row per firmware train with every car reported on it.
-Other MHI2Q firmware may work too; the Java patch is built against your own unit's HMI,
-but cluster geometry may need calibration.
+
+> [!WARNING]
+> Releases contain HMI classes built against `MHI2Q_ER_AUG22_P5152`. On firmware whose classes
+> differ, the MMI can get stuck on the boot logo. This was reported with release 1.1 on `P4171`
+> ([#73]) and `P4246` ([#1]). The car in #1 worked after an update to P5087. If your firmware
+> isn't listed, update the MMI to the latest one for your region first, and have the
+> [rescue card](#recovery-head-unit-stuck-on-the-boot-logo) ready.
+
+Cluster geometry may need calibration on other cluster layouts.
 
 | Firmware train | Main unit | Vehicles (reports) | Tested |
 | --- | --- | --- | --- |
 | `MHI2Q_ER_AUG22_P5152` | MU1329 | Audi A5 (F5), the development unit | all features |
 | `MHI2Q_ER_AUG22_P5092` | MU1329 | Audi A4 (B9) 2017 [#35][#35-a4], 2018 [#44], 2019 [#26]; Audi A5 (F5/B9, 2017) [#35]; Audi Q5 (FY, 2018) [#54]; model not given [#5] | releases 1.1 to 1.4.1; CarPlay wired and wireless (Baseus, Carlinkit, AAWireless TWO+, Ottocast Mini), Android Auto wired and via AAWireless TWO+ or Ottocast Mini, both with the cluster map (Google Maps, Waze); wide and classic layouts, wheel map zoom, Waze ETA. On 1.3.1 the Android Auto cluster map freezes for about 90 s at a time ([#44]) and Waze ETA needs the switch toggled after a reconnect ([#35]); 1.4 fixes both |
 | `MHI2Q_US_AUG22_P5087` | MU1316 | Audi A5 Sportback (B9, US, 2018) [#21], [#39]; Audi Q7 (4M, US) 2018 [#27], [#43], 2019 [#64]; Audi S5 Sportback (B9, US, 2019) [#41]; Audi RS5 Sportback (B9, Canada, 2019) [#34], [#45] | releases 1.1 to 1.3.1; wired CarPlay and Android Auto, both with the cluster map (Apple Maps, Google Maps, Waze; the wide and classic layouts fit the cluster), turn card, VC, Sport layout and HUD arrows, long-press switch to the Audi map, Siri on short press, CarPlay-RGI menu. Waze map zoom does not resize the map, and Waze shows no speed limit on the cluster map with the switch ON (Apple Maps does, [#64]). On 1.3.1 Apple Maps without a route keeps falling back to the Audi map ([#39]); 1.4 fixes it |
+| `MHI2Q_JP_AUG22_P1017` | MU1017 | Audi S4 (B9, 2018) [#74] | release 1.5 plus the Android Auto profile that is built in from 1.6; Android Auto wired and via Ottocast Mini, both with the cluster map (Google Maps). CarPlay not reported |
 
+[#1]: https://github.com/kamgurgul/mib2q-carplay/issues/1
 [#5]: https://github.com/kamgurgul/mib2q-carplay/issues/5
 [#21]: https://github.com/kamgurgul/mib2q-carplay/issues/21
 [#26]: https://github.com/kamgurgul/mib2q-carplay/issues/26
@@ -168,6 +179,8 @@ but cluster geometry may need calibration.
 [#45]: https://github.com/kamgurgul/mib2q-carplay/issues/45
 [#54]: https://github.com/kamgurgul/mib2q-carplay/issues/54
 [#64]: https://github.com/kamgurgul/mib2q-carplay/issues/64
+[#73]: https://github.com/kamgurgul/mib2q-carplay/issues/73
+[#74]: https://github.com/kamgurgul/mib2q-carplay/issues/74
 
 ## Tested wireless adapters
 
@@ -192,7 +205,296 @@ reconnects during a drive starts in the cockpit's current view. v1180 also passe
 battery level and charging state to the cockpit's phone tab (car-tested). Other `smartBox-xxxx` boards are not this image; do not flash
 `hw301_v1180.tar` onto them.
 
-## Requirements
+## Install
+
+The release is ready to copy to an SD card. You don't need to build anything.
+
+### Before you start
+
+1. **Check your firmware.** The Green Engineering Menu (GEM) and M.I.B. show it, for example
+   `MHI2Q_ER_AUG22_P5092`. If it isn't under [Supported units](#supported-units), update the MMI
+   to the latest firmware for your region first. The installer doesn't check the version, and
+   release 1.1 left cars with `P4171` ([#73]) and `P4246` ([#1]) stuck on the boot logo.
+2. **Set up M.I.B.** Follow the
+   [M.I.B. guide](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/wiki/Prepare-M.I.B-SD-card-&-install-M.I.B)
+   until **M.I.B.** opens in the GEM
+   ([key combinations](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/wiki/%22hidden-menus%22---key-combinations)).
+   You need the same SD card, with all its M.I.B. files, for the steps below.
+3. **Remove other CarPlay mods**, such as luka-dev's mib2q-carplay-rgi, Yuedi's AltScreen or
+   *carplay-maps-vc* from M.I.B. 3.8.0. Use that mod's own uninstaller, then reboot. Otherwise
+   the two can conflict, and the other mod's files can end up saved as your stock backup.
+4. **Back up the unit** with M.I.B. and park the car.
+
+### 1. Download the release
+
+Open the [latest release](https://github.com/kamgurgul/mib2q-carplay/releases/latest) and look
+under **Assets**:
+
+| File | Download it? |
+| --- | --- |
+| `mib2q-carplay-<version>.zip` | **Yes.** This is the only file you need |
+| `hw301_v….tar` | Only to flash an [HW301 dongle](docs/deploy/hw301-dongle.md) |
+| `….sha256`, `hw301_SHA256SUMS.txt` | Optional, to check a download |
+| **Source code** (zip, tar.gz) | No. It contains no built files and can't be installed |
+
+### 2. Copy it to the M.I.B. card
+
+Unzip the file on a computer and open its `SD-CARD` folder. Copy the two folders inside,
+`carplay` and `mod`, to the root of the M.I.B. card:
+
+```text
+SD card (root)
+├─ apps/, esd/, Launcher/, …    M.I.B.'s files, leave them in place
+├─ carplay/                     new: the release
+└─ mod/                         M.I.B. already has this folder: merge the two
+   ├─ custom.sh, command.sh     must come from the release
+   ├─ install/, menu/           from the release
+   └─ ambient/, gem/, java/, …  M.I.B.'s files
+```
+
+### 3. Decide about Bluetooth pairings
+
+> [!IMPORTANT]
+> On supported units the **first wireless installation clears the saved CarPlay list and all
+> Bluetooth pairings**. This includes updates from 1.5 or older. Uninstalling doesn't bring
+> them back.
+
+To keep them, put an empty file named `keep_pairings` (or `keep_pairings.txt`) in the card's
+`carplay/` folder. You may then have to pair an iPhone again before it offers wireless CarPlay.
+
+### 4. Run the installer
+
+1. Disconnect the phone and any wireless adapter. Insert the card into slot **SD1**.
+2. Open **GEM → M.I.B. → Advanced Settings** and run the script. The name depends on your
+   M.I.B. version:
+
+   | M.I.B. | Open | Press |
+   | --- | --- | --- |
+   | 3.8.0 | `run_custom_script` | **Run /mod/custom.sh from m.i.b. SD** |
+   | 3.7.1 and older | `run_individual_script` | **Run individual script** |
+
+3. Wait for `DONE. mib2q-carplay <version> installed.` Don't press Back or remove the card
+   before that. The wireless setup pauses for about 20 seconds near the end.
+4. Look for `WARN` or `FAILED` in the lines above `DONE`. An optional part can be skipped even
+   when the installation succeeds. See [Installer messages](#installer-messages).
+
+### 5. Reboot
+
+Wait a few seconds, then use **Reboot unit** in M.I.B. or let the car shut down normally.
+Don't force a reboot with the MMI button combination right after installing. It can leave files
+truncated. The mod only loads after a full restart.
+
+If the MMI stays on the boot logo, see
+[Recovery](#recovery-head-unit-stuck-on-the-boot-logo).
+
+### 6. Connect the phone
+
+1. Open **GEM → CarPlay-RGI → Installed version, audio and cluster video status** and check
+   the version.
+2. **USB:** connect the phone and start a route in Apple Maps or Google Maps. The Virtual
+   Cockpit shows the phone's map and the turn arrow. If you see the Audi map, long-press the
+   left steering-wheel roller.
+3. **Wireless:** switch on the MMI's Wi-Fi hotspot with a visible network name (SSID), pair the
+   phone over Bluetooth and accept the prompt on the phone. If you use a wireless Android Auto
+   adapter, first turn off *Wireless Android Auto* in *Connection Manager → Options → CarPlay
+   settings*. See the [wireless guide](docs/wireless/README.md#install-settings-removal).
+
+Settings are in *Connection Manager → Options → CarPlay settings* and in the
+[CarPlay-RGI menu](#carplay-rgi-menu-green-engineering-menu).
+
+### Installer messages
+
+| Message | What to do |
+| --- | --- |
+| `!!!  all done  !!!` and nothing else | You ran the empty script that comes with M.I.B. 3.8.0. Copy `mod/` again and replace files with the same name |
+| `Nothing to do!` or `custom.sh is not found!` | `mod/` isn't in the card root, or the card isn't in SD1. Copy the folders themselves, not `SD-CARD` |
+| `FAILED: …/carplay/ not found` | `carplay/` isn't in the card root next to `mod/` |
+| `FAILED release incomplete, missing in …` | Some files weren't copied. Copy `carplay/` again |
+| `FAILED (install): nothing was replaced on the unit.` | The unit is unchanged. Fix the problem named above this line and run the script again |
+| `FAILED (install): partly installed.` | **Don't reboot yet.** Run the installer again, or uninstall |
+| `WARN wireless CarPlay skipped (…)` | Your firmware doesn't support built-in wireless. USB and adapters work |
+| `WARN no M.I.B. micropython …` | The card lacks M.I.B.'s `apps/sbin/beta/micropython`. Restore the M.I.B. files and run the script again to add wireless |
+| `DONE (install), wired CarPlay only` | Wireless setup failed. CarPlay over USB is installed |
+| `DONE (install), but no Android Auto cluster map` | CarPlay is installed and Android Auto stays stock |
+| `WARN: menu not installed` | CarPlay is installed without the GEM page. Run the script again |
+
+More messages are explained in the [installation reference](docs/deploy/install.md#installer-output).
+If you're still stuck, open an [issue](https://github.com/kamgurgul/mib2q-carplay/issues) with
+your firmware version, M.I.B. version and a photo of the installer output.
+
+### Update
+
+Follow steps 1 to 5 with the new release. From 1.6 on, updates keep your pairings.
+
+For a quick update, copy only the new `carplay/` folder and select **GEM → CarPlay-RGI →
+CarPlay_installation → Install / update CarPlay**. This leaves the menu itself at the old
+version, so use the full steps when the [release notes](docs/release/) mention menu changes.
+
+**Updating the MMI firmware?** Uninstall the mod first and install it again afterwards. The
+uninstaller puts back files saved from the old firmware, which may not match the new one.
+
+### Uninstall
+
+1. Disconnect the phone.
+2. Select **GEM → CarPlay-RGI → CarPlay_installation → Uninstall CarPlay** and wait for
+   `DONE (uninstall). Reboot the HU.`
+3. To remove the menu too, select **Remove this menu**.
+4. Reboot as in [step 5](#5-reboot).
+
+If the menu is missing, merge `extras/MIB-mods/uninstall/mod/` from the release zip into the
+card's `mod/` and run it as in [step 4](#4-run-the-installer).
+
+Uninstalling restores the stock files and deletes the mod's wireless pairing keys and settings.
+
+## Recovery: head unit stuck on the boot logo
+
+If the HMI stops booting after an install, the splash screen stays or keeps coming back, and GEM
+and M.I.B. can't be opened. The rescue card in
+[`mods/rescue_MoreIncredibleBash/`](mods/rescue_MoreIncredibleBash/README.md) removes the
+CarPlay jar without opening the unit. It comes from
+[luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/rescue_MoreIncredibleBash)
+and was confirmed on a car there
+([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)) and on `P4171`
+([#73]).
+
+The rescue files aren't in the release zip. On the
+[repository page](https://github.com/kamgurgul/mib2q-carplay) select **Code → Download ZIP** and
+open `mods/rescue_MoreIncredibleBash/`.
+
+**Prepare the card:**
+
+1. Put **M.I.B. 3.7.1**
+   ([release](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/releases/tag/V3.7.1)) on a
+   FAT32 SD card, as usual.
+2. Copy the rescue folder's files over it, replacing the existing ones:
+   - `Swdlautorun.txt` (an empty file) into the card root. It turns on SWDL autorun. M.I.B.
+     ships it switched off as `_Swdlautorun.txt`.
+   - `Launcher/stuff.sh` into `Launcher/`. It is M.I.B.'s own script, plus two blocks at the
+     start: one deletes `carplay_hook.jar` from `/mnt/app/eso/hmi/lsd/jars`, the other puts
+     back a stock `usblauncher_otg.lua` if an older installer left a `.carplay-stock` backup.
+
+**Use it:**
+
+1. Battery off.
+2. Insert the SD card.
+3. Battery on.
+4. Ignition on, or start the engine.
+5. Wait. On the confirmed car the screen went splash → black → splash → black, and then a hard
+   reset with the button combination was needed.
+6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card. On
+   `P4171` the buttons were called **Resume** and **Cancel log update**.
+7. The HMI boots normally, without CarPlay.
+
+**Afterwards:**
+
+- The card removes only the jar. The hooks and the patched `smartphone_integrator.json` and
+  `dio_manager.json` are still on the unit. [Uninstall](#uninstall) to restore the stock files.
+- If your firmware isn't under [Supported units](#supported-units), update the MMI before you
+  install again.
+- Keep the rescue card separate from your normal M.I.B. card: every time it runs, it deletes
+  the CarPlay jar again.
+
+## CarPlay-RGI menu (Green Engineering Menu)
+
+The release installer adds a **CarPlay-RGI** page to the Green Engineering Menu.
+Select **Installed version, audio and cluster video status** to see the version without an SD card.
+Release builds show the package version and source builds show the build ID.
+Map, guidance, controls, Android Auto, video and calibration settings have separate submenus.
+Select **Save logs to SD** directly below status on the **CarPlay-RGI** page.
+Verbose logging and probes remain under **CarPlay_diagnostics**. Updates and removal are under **CarPlay_installation**.
+Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
+`/mnt/app/eso/hmi/engdefs/scripts/carplay/`.
+
+| Button | Effect | Needs the card |
+| --- | --- | --- |
+| Install / update CarPlay | install the release (install mod) | yes: release in `<card>/mod/carplay/` or `<card>/carplay/` |
+| Save logs to SD (+ verbose on) | collect all logs, then turn on verbose logging (logging mod) | yes: any writable card or USB stick |
+| Cluster video (AltScreen) ON / OFF | AltScreen advertisement on/off (next phone connect) | no |
+| Route guidance ON / OFF | turn route guidance on/off at runtime | no |
+| CarPlay guidance only during phone routes ON / OFF | With *Route guidance* on, keep Audi guidance on the HUD and cluster until a phone route starts ([#67](https://github.com/kamgurgul/mib2q-carplay/issues/67)). Default OFF. Reconnect after changing this setting. Ending the phone route lets you start Audi guidance again. | no |
+| Calibration grid ON / OFF | toggle the calibration grid over the cluster video | no |
+| Apply SafeArea from SD | apply `carplay_safearea.conf` (wide VC map), `carplay_safearea_small.conf` (classic small map) and/or `carplay_safearea_sport.conf` (Sport skin small map) from the card root | yes |
+| Reset SafeArea to built-in | drop both custom SafeAreas | no |
+| Small-map SafeAreas ON / OFF | toggle between three ViewAreas (wide + classic + sport) and a single wide one (next CarPlay connect) | no |
+| Re-request cluster map | re-send the cluster request in the running session so iOS picks the map app again (test) | no |
+| Installed version, audio and cluster video status | Show the version, audio input and output, peak counters, decoder, frame and key-frame counters, stream-111 counters, recent Android Auto events and enabled options | no |
+| Pause cluster map while hidden ON / OFF | opt-in, experimental, CarPlay and Android Auto: the phone stops the cluster stream while the cockpit shows another tab or the Audi map, and resumes when the phone map is back (applies at the next view change) | no |
+| HW decoder ON / OFF | toggle hardware H.264 decode for the cluster video, CarPlay and Android Auto (default ON; next phone connect) | no |
+| HW decoder 2-min delayed start ON / OFF | CarPlay and Android Auto decode in software for the first 2 minutes after an MMI start, then switch to hardware (default OFF: hardware at once). Turn on if the MMI freezes when the phone connects right after a start | no |
+| Software decoder plain C (no NEON) ON / OFF | the software fallback decoder uses FFmpeg's C code instead of its ARM/NEON assembly (default OFF = NEON; after the next reboot). For a unit where the 1.5 software decoder misbehaves | no |
+| Android Auto cluster map ON / OFF | Android Auto cluster map on/off (next phone connect) | no |
+| Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
+| Audio measurements ON / OFF | Under **Android_Auto_audio** in the output trial. Default OFF. [Measure stereo or UpMix](docs/android-auto/spatial-audio.md#measure-wired-playback) on the next USB connection with the cluster map enabled. | no |
+| Android Auto audio probe ON / OFF | Under **Android_Auto_audio**. [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
+| Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
+| Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
+| Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |
+| Assistant on short voice-key press ON / OFF | Under **Android_Auto_controls**. Tap the steering-wheel voice key to start the connected Android Auto phone's assistant. Default OFF keeps Audi voice control. No reconnect needed. | no |
+| Touchpad as D-pad ON / OFF | MMI touchpad as CarPlay D-pad, or stock touchpad input (next CarPlay connect) | no |
+| HW decoder probe (OMX) | log the OMX decoder's requirements to `/tmp/altscreen_render.log` (diagnostics only) | no |
+| Copy stock lsd.jxe to SD | extract_lsd mod | yes |
+| Uninstall CarPlay | uninstall mod (the menu stays) | no |
+| Remove this menu | delete the menu (gone after the next reboot) | no |
+
+The menu's own *Install / update CarPlay* button doesn't update the menu. If buttons or
+categories from this table are missing, run the [full installer](#update).
+
+## M.I.B. helper scripts
+
+The CarPlay-RGI menu covers these actions. Use the scripts only if the menu is missing or you
+don't want it. In a release zip they are in `extras/MIB-mods/<name>/mod/`, in this repository in
+`mods/<name>_MoreIncredibleBash/mod/`.
+
+To run one, merge its `mod/` into the card's `mod/`, replace files with the same name and run it
+like the [installer](#4-run-the-installer). It replaces the installer on the card, so copy the
+release's `mod/` again before the next install.
+
+| Name | Effect |
+| --- | --- |
+| `uninstall` | remove the mod and restore the stock files |
+| `logging` | save all logs to `<card>/carplay_logs/NNN/`, then turn on verbose logging |
+| `extract_lsd` | copy `lsd.jxe` to the card (read-only on the unit) |
+| `aa_extract` | copy the Android Auto and stock CarPlay files to `<card>/aa_extract/` for analysis. Also removes stuck wireless Android Auto phones from the unit's device list |
+| `rgd_enable` / `rgd_disable` | turn route guidance on/off at runtime |
+| `aa_cluster_on` / `aa_cluster_off` | turn the Android Auto cluster map on/off (applies on the next phone connect) |
+| `touchpad_dpad_on` / `touchpad_dpad_off` | MMI touchpad as CarPlay D-pad on/off; off = stock touchpad input (next CarPlay connect) |
+| `altscreen_on` / `altscreen_off` | turn the AltScreen advertisement on/off (applies on the next phone connect) |
+| `altscreen_grid` | toggle the calibration grid over the cluster video |
+| `altscreen_safearea` | apply a custom AltScreen SafeArea from the card |
+
+Only in this repository: `install` and `menu_install`, which the release installer runs for you,
+and the [`rescue`](#recovery-head-unit-stuck-on-the-boot-logo) card, which doesn't run from the
+M.I.B. menu.
+
+## Logs and diagnostics
+
+Everything logs to `/tmp` on the unit. Logs are cleared on reboot, so collect them
+before restarting.
+
+| File | Source |
+| --- | --- |
+| `/tmp/carplay_hook.log` | native hook in `dio_manager` |
+| `/tmp/carplay_java.log` | Java patch |
+| `/tmp/maneuver_render.log` | maneuver renderer |
+| `/tmp/carplay_wrapper.log` | startup wrapper and supervisor |
+| `/tmp/carplay_crash.log` | one line per fatal signal in `dio_manager` this boot (`t=<uptime> [hook] FATAL SIGSEGV in dio_manager pid=…`); absent = no crash |
+| `/tmp/altscreen111.log`, `/tmp/altscreen_render.log` | AltScreen hook and renderer (both phone types) |
+| `/tmp/aa_cluster_hook.log`, `/tmp/aa_wrapper.log` | Android Auto hook in `gal` and its launcher |
+| `/tmp/altscreen_render.status`, `/tmp/mibr-alt111-gen2.status` | cluster video renderer and CarPlay stream-111 state, shown by GEM *Installed version, audio and cluster video status* |
+
+By default only warnings and errors are logged. `touch /mnt/app/carplay_verbose`
+enables full logging from the next phone connect. Without a shell, run
+`mods/logging_MoreIncredibleBash/` twice instead: once to enable verbose logging, then
+again after a CarPlay drive to collect. For a problem that only happens at power-on with the
+phone connected, switch GEM *Verbose logging ON* (survives a reboot) before restarting the car.
+Saved logs also include the crash dumps kept on the unit (our processes, native navigation, and
+the HMI's `j9` cores and error dumps).
+
+## Build
+
+Only needed for development. To put the mod on a car, use a release and follow [Install](#install).
+
+### Requirements
 
 **On the build machine:**
 
@@ -211,8 +513,6 @@ Desktop since 1.6; the test scripts still expect a Linux host.
 
 **On the car:** an MHI2Q unit with M.I.B. (More Incredible Bash) on an SD card, or a
 root shell over SSH/Telnet.
-
-## Build
 
 ### 1. Toolchain image (once)
 
@@ -272,8 +572,8 @@ WIRELESS=0 ./scripts/build_all.sh       # no wireless CarPlay stage (no Rust ima
 ```
 
 This runs every build below in order, then replaces
-`mods/install_MoreIncredibleBash/mod/carplay/` with exactly one complete release. Copy
-`mods/install_MoreIncredibleBash/` to the SD card and go to [Install](#install).
+`mods/install_MoreIncredibleBash/mod/carplay/` with exactly one complete release.
+See [Install a source build](#4-install-a-source-build).
 
 To package a versioned release (the layout of the GitHub release zips) instead:
 
@@ -284,8 +584,7 @@ AA_ROUTE_LAB=8 ./scripts/build_release.sh  # separate 1.8 Android Auto timing tr
 AA_UPMIX_OUTPUT=8 ./scripts/build_release.sh  # experimental wired AA output on upgraded P5152/J525
 ```
 
-It needs `docs/release/RELEASE_NOTES-<version>.md`. The zip's `SD-CARD/` folder is what goes on
-the card (see [Install](#install)).
+It needs `docs/release/RELEASE_NOTES-<version>.md`.
 
 The [1.8 diagnostic packages](docs/release/RELEASE_NOTES-1.8.md) measure
 UpMix timing on a copy of the Android Auto stream. Playback stays stereo.
@@ -335,187 +634,16 @@ files (`libaa_cluster_hook.so`, `aa_startup.sh`, `aa_child.json`) and
 `carplay_child.json` are picked up when present; with the Android Auto files the `gal`
 child of `smartphone_integrator.json` is replaced too.
 
-## Install
+### 4. Install a source build
 
-> [!IMPORTANT]
-> On supported units the **first wireless installation clears the saved CarPlay list and
-> Bluetooth pairings by default**. Put an empty file named `keep_pairings` in the card’s
-> `carplay/` folder to preserve them. An existing iPhone pairing may need to be renewed for
-> wireless CarPlay. See the [wireless guide](docs/wireless/README.md).
+- **Package from `build_release.sh`:** install it like a [release](#2-copy-it-to-the-mib-card).
+  This includes the CarPlay-RGI menu.
+- **Stage from `build_all.sh`:** merge `mods/install_MoreIncredibleBash/mod/` into the card's
+  `mod/` and [run the installer](#4-run-the-installer). It ends with `DONE (install).` For a
+  changed menu, do the same with `mods/menu_install_MoreIncredibleBash/mod/`.
 
-**From a release zip (recommended):** one M.I.B. run installs CarPlay and the
-[CarPlay-RGI menu](#carplay-rgi-menu-green-engineering-menu).
-
-1. Copy the **contents** of the zip's `SD-CARD/` folder to the root of the M.I.B. SD card:
-
-   ```text
-   SD card root/
-   ├─ mod/custom.sh, command.sh   setup: installs the release, then the menu
-   ├─ mod/install/                installer (reads ../../carplay)
-   ├─ mod/menu/                   Green Engineering Menu installer
-   └─ carplay/                    the release + VERSION
-   ```
-2. Disconnect the phone.
-3. Run **GEM → M.I.B. → Advanced Settings → Run Custom Script** and wait for
-   `DONE. mib2q-carplay <version> installed.`
-4. Reboot (see below).
-
-To update, copy the new `carplay/` **and** `mod/` and run the same script again. The menu's
-*Install / update CarPlay* button updates the program files only, not the menu itself.
-The release notes in [`docs/release/`](docs/release/) list what changed.
-
-**From a source build:**
-
-1. Copy `mods/install_MoreIncredibleBash/` to the M.I.B. SD card (and
-   `mods/menu_install_MoreIncredibleBash/` when the menu changed).
-2. Disconnect CarPlay.
-3. Run **GEM → M.I.B. → Advanced Settings → Run Custom Script**.
-
-The installer:
-- copies the release into `/mnt/app/root/hooks/` and `/mnt/app/eso/hmi/lsd/jars/`;
-- patches `smartphone_integrator.json` and `dio_manager.json` in place, keeping a
-  `.carplay-stock` backup of each;
-- never reboots or stops processes.
-
-`mods/uninstall_MoreIncredibleBash/` reverts everything.
-
-**Reboot:** disconnect CarPlay, run `sync`, wait a few seconds, then reboot normally.
-Don't use the forced MMI button combo right after copying, because it can leave files
-truncated. The jar only loads after a full restart.
-
-The manual SSH install, the exact config edits and the verification steps are in
-[`docs/deploy/install.md`](docs/deploy/install.md).
-
-### M.I.B. helper scripts
-
-| Folder | Effect |
-| --- | --- |
-| `mods/install_MoreIncredibleBash/` | install a staged release |
-| `mods/uninstall_MoreIncredibleBash/` | remove it and restore the stock configs |
-| `mods/logging_MoreIncredibleBash/` | save all logs to `<card>/carplay_logs/NNN/`, then turn on verbose logging |
-| `mods/extract_lsd_MoreIncredibleBash/` | copy `lsd.jxe` to the card (read-only on the unit) |
-| `mods/menu_install_MoreIncredibleBash/` | add the **CarPlay-RGI** page to the Green Engineering Menu ([see below](#carplay-rgi-menu-green-engineering-menu)) |
-| `mods/rescue_MoreIncredibleBash/` | not a menu script: a rescue card for a unit stuck on the boot logo ([see below](#recovery-head-unit-stuck-on-the-boot-logo)) |
-| `rgd_enable_…` / `rgd_disable_…` | turn route guidance on/off at runtime |
-| `aa_cluster_on_…` / `aa_cluster_off_…` | turn the Android Auto cluster map on/off (applies on the next phone connect) |
-| `touchpad_dpad_on_…` / `touchpad_dpad_off_…` | MMI touchpad as CarPlay D-pad on/off; off = stock touchpad input (next CarPlay connect) |
-| `altscreen_on_…` / `altscreen_off_…` | turn the AltScreen advertisement on/off (applies on the next phone connect) |
-| `altscreen_grid_…` | toggle the calibration grid over the cluster video |
-| `altscreen_safearea_…` | apply a custom AltScreen SafeArea from the card |
-
-### CarPlay-RGI menu (Green Engineering Menu)
-
-Instead of swapping the `/mod` folder on the card for every action, install the menu once:
-copy `mods/menu_install_MoreIncredibleBash/mod/` to the card as `/mod/` (generated by
-`scripts/build_all.sh` / `scripts/build_gem_menu.sh`), run **M.I.B. → Advanced Settings →
-Run Custom Script**, then reboot. The Green Engineering Menu now has a **CarPlay-RGI** page.
-Select **Installed version, audio and cluster video status** to see the version without an SD card.
-Release builds show the package version and source builds show the build ID.
-Map, guidance, controls, Android Auto, video and calibration settings have separate submenus.
-Select **Save logs to SD** directly below status on the **CarPlay-RGI** page.
-Verbose logging and probes remain under **CarPlay_diagnostics**. Updates and removal are under **CarPlay_installation**.
-Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
-`/mnt/app/eso/hmi/engdefs/scripts/carplay/`.
-
-| Button | Effect | Needs the card |
-| --- | --- | --- |
-| Install / update CarPlay | install the release (install mod) | yes: release in `<card>/mod/carplay/` or `<card>/carplay/` |
-| Save logs to SD (+ verbose on) | collect all logs, then turn on verbose logging (logging mod) | yes: any writable card or USB stick |
-| Cluster video (AltScreen) ON / OFF | AltScreen advertisement on/off (next phone connect) | no |
-| Route guidance ON / OFF | turn route guidance on/off at runtime | no |
-| CarPlay guidance only during phone routes ON / OFF | With *Route guidance* on, keep Audi guidance on the HUD and cluster until a phone route starts ([#67](https://github.com/kamgurgul/mib2q-carplay/issues/67)). Default OFF. Reconnect after changing this setting. Ending the phone route lets you start Audi guidance again. | no |
-| Calibration grid ON / OFF | toggle the calibration grid over the cluster video | no |
-| Apply SafeArea from SD | apply `carplay_safearea.conf` (wide VC map), `carplay_safearea_small.conf` (classic small map) and/or `carplay_safearea_sport.conf` (Sport skin small map) from the card root | yes |
-| Reset SafeArea to built-in | drop both custom SafeAreas | no |
-| Small-map SafeAreas ON / OFF | toggle between three ViewAreas (wide + classic + sport) and a single wide one (next CarPlay connect) | no |
-| Re-request cluster map | re-send the cluster request in the running session so iOS picks the map app again (test) | no |
-| Installed version, audio and cluster video status | Show the version, audio input and output, peak counters, decoder, frame and key-frame counters, stream-111 counters, recent Android Auto events and enabled options | no |
-| Pause cluster map while hidden ON / OFF | opt-in, experimental, CarPlay and Android Auto: the phone stops the cluster stream while the cockpit shows another tab or the Audi map, and resumes when the phone map is back (applies at the next view change) | no |
-| HW decoder ON / OFF | toggle hardware H.264 decode for the cluster video, CarPlay and Android Auto (default ON; next phone connect) | no |
-| HW decoder 2-min delayed start ON / OFF | CarPlay and Android Auto decode in software for the first 2 minutes after an MMI start, then switch to hardware (default OFF: hardware at once). Turn on if the MMI freezes when the phone connects right after a start | no |
-| Software decoder plain C (no NEON) ON / OFF | the software fallback decoder uses FFmpeg's C code instead of its ARM/NEON assembly (default OFF = NEON; after the next reboot). For a unit where the 1.5 software decoder misbehaves | no |
-| Android Auto cluster map ON / OFF | Android Auto cluster map on/off (next phone connect) | no |
-| Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
-| Audio measurements ON / OFF | Under **Android_Auto_audio** in the output trial. Default OFF. [Measure stereo or UpMix](docs/android-auto/spatial-audio.md#measure-wired-playback) on the next USB connection with the cluster map enabled. | no |
-| Android Auto audio probe ON / OFF | Under **Android_Auto_audio**. [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
-| Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
-| Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
-| Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |
-| Assistant on short voice-key press ON / OFF | Under **Android_Auto_controls**. Tap the steering-wheel voice key to start the connected Android Auto phone's assistant. Default OFF keeps Audi voice control. No reconnect needed. | no |
-| Touchpad as D-pad ON / OFF | MMI touchpad as CarPlay D-pad, or stock touchpad input (next CarPlay connect) | no |
-| HW decoder probe (OMX) | log the OMX decoder's requirements to `/tmp/altscreen_render.log` (diagnostics only) | no |
-| Copy stock lsd.jxe to SD | extract_lsd mod | yes |
-| Uninstall CarPlay | uninstall mod (the menu stays) | no |
-| Remove this menu | delete the menu (gone after the next reboot) | no |
-
-To get the new categories and version display on a unit with an older menu, run the full
-release setup once. Later program updates can use **CarPlay_installation → Install / update CarPlay**
-as long as the menu and its bundled scripts stay the same.
-
-## Recovery: head unit stuck on the boot logo
-
-If the HMI stops booting after an install, the splash screen keeps coming back and GEM and
-M.I.B. can't be opened. The rescue card in
-[`mods/rescue_MoreIncredibleBash/`](mods/rescue_MoreIncredibleBash/README.md) removes the
-CarPlay jar without opening the unit. It comes from
-[luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi/tree/main/rescue_MoreIncredibleBash)
-and was confirmed on a car there
-([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)).
-
-**Prepare the card:**
-
-1. Put **M.I.B. 3.7.1**
-   ([release](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/releases/tag/V3.7.1)) on a
-   FAT32 SD card, as usual.
-2. Copy the rescue folder's files over it, replacing the existing ones:
-   - `Swdlautorun.txt` (an empty file) into the card root. It turns on SWDL autorun. M.I.B.
-     ships it switched off as `_Swdlautorun.txt`.
-   - `Launcher/stuff.sh` into `Launcher/`. It is M.I.B.'s own script, plus two blocks at the
-     start: one deletes `carplay_hook.jar` from `/mnt/app/eso/hmi/lsd/jars`, the other puts
-     back a stock `usblauncher_otg.lua` if an older installer left a `.carplay-stock` backup.
-
-**Use it:**
-
-1. Battery off.
-2. Insert the SD card.
-3. Battery on.
-4. Ignition on, or start the engine.
-5. Wait. On the confirmed car the screen went splash → black → splash → black, and then a hard
-   reset with the button combination was needed.
-6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card.
-7. The HMI boots normally, without CarPlay.
-
-**Afterwards:**
-
-- The card removes only the jar. The hooks and the patched `smartphone_integrator.json` and
-  `dio_manager.json` are still on the unit. Run `mods/uninstall_MoreIncredibleBash/` to restore
-  the stock configs, or install a fixed release again.
-- Keep the rescue card separate from your normal M.I.B. card: every time it runs, it deletes
-  the CarPlay jar again.
-
-## Logs and diagnostics
-
-Everything logs to `/tmp` on the unit. Logs are cleared on reboot, so collect them
-before restarting.
-
-| File | Source |
-| --- | --- |
-| `/tmp/carplay_hook.log` | native hook in `dio_manager` |
-| `/tmp/carplay_java.log` | Java patch |
-| `/tmp/maneuver_render.log` | maneuver renderer |
-| `/tmp/carplay_wrapper.log` | startup wrapper and supervisor |
-| `/tmp/carplay_crash.log` | one line per fatal signal in `dio_manager` this boot (`t=<uptime> [hook] FATAL SIGSEGV in dio_manager pid=…`); absent = no crash |
-| `/tmp/altscreen111.log`, `/tmp/altscreen_render.log` | AltScreen hook and renderer (both phone types) |
-| `/tmp/aa_cluster_hook.log`, `/tmp/aa_wrapper.log` | Android Auto hook in `gal` and its launcher |
-| `/tmp/altscreen_render.status`, `/tmp/mibr-alt111-gen2.status` | cluster video renderer and CarPlay stream-111 state, shown by GEM *Installed version, audio and cluster video status* |
-
-By default only warnings and errors are logged. `touch /mnt/app/carplay_verbose`
-enables full logging from the next phone connect. Without a shell, run
-`mods/logging_MoreIncredibleBash/` twice instead: once to enable verbose logging, then
-again after a CarPlay drive to collect. For a problem that only happens at power-on with the
-phone connected, switch GEM *Verbose logging ON* (survives a reboot) before restarting the car.
-Saved logs also include the crash dumps kept on the unit (our processes, native navigation, and
-the HMI's `j9` cores and error dumps).
+The files on the unit, the manual SSH install and the verification steps are in the
+[installation reference](docs/deploy/install.md).
 
 ## Tests
 

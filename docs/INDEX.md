@@ -55,7 +55,7 @@ final verified fact. `reconciles:` frontmatter records which legacy docs were fo
 - [pdc-small-stage](hmi/pdc-small-stage.md) - CarPlay stays beside the side parking (OPS) popup: small stage, message 108, APS drawer, status line
 
 ## 🚀 Deploy  [x]
-- [install](deploy/install.md) - release contents, M.I.B. installer, manual install (SSH or Telnet), verify, uninstall
+- [install](deploy/install.md) - reference behind the [README install guide](../README.md#install): release contents, what the installer changes, installer output, manual base install (SSH or Telnet), verify, uninstall
 - [supervisor-lifecycle](deploy/supervisor-lifecycle.md) - smartphone_integrator, startup wrapper + renderer monitor, generation ownership
 - [connect](deploy/connect.md) - USB / NCM / Bonjour connect flow + failure root cause
 - [session-lifecycle](deploy/session-lifecycle.md) - session audit: watchdog-hang, USB pre-RTSP class, resilience risks R1-R4

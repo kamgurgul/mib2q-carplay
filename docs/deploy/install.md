@@ -3,6 +3,8 @@ title: Install, verify and uninstall
 tags: [deploy, install, verified]
 status: verified-source
 sources:
+  - code: deploy/release/setup_custom.sh
+  - code: scripts/build_release.sh
   - code: mods/install_MoreIncredibleBash/mod/custom.sh
   - code: mods/uninstall_MoreIncredibleBash/mod/custom.sh
   - code: mods/install_MoreIncredibleBash/mod/command.sh
@@ -19,10 +21,9 @@ reconciles:
 
 # Install, verify and uninstall
 
-*The build scripts only produce loose binaries. A release is staged by hand and installed either with
-the M.I.B. custom script (recommended) or by hand in a root shell on the unit. Both do exactly the same thing: copy eight
-files, replace one SI child and register five iAP2 message IDs. Nothing is started, stopped or
-rebooted for you.*
+**Installing a release? Follow the [README](../../README.md#install).** This page is the reference
+behind it: what a release contains, what the installer changes on the unit, how to do the base
+install by hand, and how to verify or undo it.
 
 > [!IMPORTANT]
 > Back up anything you change by hand. The M.I.B. script keeps a `.carplay-stock` copy of every
@@ -32,9 +33,12 @@ rebooted for you.*
 
 ## 📦 What a release contains
 
-This branch replaces **no stock binary** and edits **no firewall profile**: the cluster keeps the
-head unit's own map, so there is no CarPlay video stream and no extra RTSP port to open. A release is
-eight required files, optional version metadata and two in-place config edits.
+`scripts/build_release.sh` packages everything into one ZIP. Its `SD-CARD/` folder holds
+`carplay/` (the files below) and `mod/` (the setup script and the two installers it runs).
+
+### Base files (required)
+
+The installer stops before changing anything if one of these eight is missing.
 
 | File | Source in the repo | On-unit path | Mode |
 |---|---|---|---|
@@ -45,15 +49,31 @@ eight required files, optional version metadata and two in-place config edits.
 | `carplay_hook.jar` | `build/` (`build_java.sh`) | `/mnt/app/eso/hmi/lsd/jars/` | 644 |
 | `VERSION` (optional) | `build/` or the packaged release | `/mnt/app/root/hooks/carplay.version` | 644 |
 | `carplay_child.json` | `deploy/smartphone_integrator/` | not a file on the unit: spliced into `smartphone_integrator.json` as `children.carplay` | - |
-| `dio_manager.json` | not staged | `/mnt/system/etc/eso/production/`, five route-guidance IDs added in place | - |
+| `dio_manager.json` | not staged | `/mnt/system/etc/eso/production/`, iAP2 message IDs added in place | - |
 
-Build the three compiled outputs first (`build_hook.sh`, `build_renderers.sh`, `build_java.sh`); see
-[README - Build](../../README.md#build). Everything else is copied unchanged.
+### Optional parts
+
+Release ZIPs contain all of them. Each is installed only when its files are present.
+
+| Part | Files in `carplay/` | What changes on the unit |
+|---|---|---|
+| Cluster video ([AltScreen](altscreen-mhi2q.md)) | `libaltscreen111_mhi2q.so`, `altscreen_render` | added to `/mnt/app/root/hooks/` |
+| [Android Auto](../android-auto/overview.md) cluster map | `libaa_cluster_hook.so`, `aa_startup.sh`, `aa_child.json` | added to `hooks/`; the `gal` child of `smartphone_integrator.json` is replaced |
+| Power-on navigation boost | `nav_boost` | added to `hooks/` |
+| Parking view background | `2199999.png` | added to `/mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh/` |
+| [Audio](../audio/README.md#install) | `audio.mode`, `binpatch.py`, `libcarplay_apac.so`, `scene_masknet_c.bin`, three badge images | with a supported external amplifier, `deva-ctrl-qc.so` is patched on the unit, and `Speaker_cal.acdb` too for 5.1.2 |
+| [Wireless](../wireless/README.md) | `wireless/`, `wifi/runtime/`, four `*.py` patchers | `btstack`, `smartphone_integrator`, the Wi-Fi driver and the `pf*.conf` firewall profiles are patched on the unit; the daemon starts from `rc.local`, called by `boot.sh` |
+
+Audio and wireless patch the unit's own binaries. They need M.I.B.'s MicroPython
+(`apps/sbin/beta/micropython` on the card) and skip a binary they don't recognize. The
+installer keeps the stock version of each patched file next to it as `<file>.carplay-stock`.
+
+For the compiled files see [README - Build](../../README.md#build). The diagram shows the base files:
 
 ```mermaid
 flowchart TB
   accTitle: Repo folders to on-unit paths
-  accDescr: The build, renderer resources and deploy folders are staged into mod/carplay on the SD card; custom.sh copies the root tree onto the unit, splices the SI child and registers the hook message IDs in dio_manager.json.
+  accDescr: The build, renderer resources and deploy folders are staged into carplay on the SD card; custom.sh copies the files onto the unit, splices the SI child and registers the hook message IDs in dio_manager.json.
 
   subgraph repo_side [Repo]
     build_dir["build/ hook, renderer, jar"]
@@ -61,13 +81,13 @@ flowchart TB
     deploy_dir["deploy/smartphone_integrator/ scripts and SI child"]
   end
 
-  stage["SD mod/carplay/ root tree + carplay_child.json"]
+  stage["SD carplay/ files + carplay_child.json"]
 
   subgraph unit_side [Unit after install]
     hooks["/mnt/app/root/hooks/"]
     jars["/mnt/app/eso/hmi/lsd/jars/"]
     si_json["smartphone_integrator.json carplay child replaced"]
-    dio_json["dio_manager.json route-guidance IDs added"]
+    dio_json["dio_manager.json message IDs added"]
   end
 
   build_dir --> stage
@@ -86,61 +106,53 @@ flowchart TB
   class hooks,jars,si_json,dio_json neutral
 ```
 
-**Compatibility.** The patch is not limited to US, EU or CN units, nor to one MU train: it is
-meant for any MHI2Q MU firmware (developed on MU1316). What matters is:
+**Compatibility.** Requirements:
 
-- a fully digital instrument cluster (Audi virtual cockpit); cars with an analog cluster are not
-  supported;
-- preferably, the latest firmware available for the unit, flashed before installing the patch.
+- an MHI2Q unit with a fully digital instrument cluster (Audi virtual cockpit). Analog clusters
+  aren't supported;
+- the latest firmware available for the unit, flashed before installing.
 
-With both in place it should almost certainly work, as long as nothing went wrong during the
-install itself.
+**The installer doesn't check the firmware train.** Release jars contain HMI classes built against
+`MHI2Q_ER_AUG22_P5152`. On `P4171` ([#73](https://github.com/kamgurgul/mib2q-carplay/issues/73)) and
+`P4246` ([#1](https://github.com/kamgurgul/mib2q-carplay/issues/1)) release 1.1 installed, and the
+unit then stayed on the boot logo. See the [supported units](../../README.md#supported-units). On other firmware, build the jar against the
+unit's own `lsd.jxe` ([README - Build](../../README.md#build)) and have the
+[rescue card](../../mods/rescue_MoreIncredibleBash/README.md) ready.
 
 ## 💾 Install with M.I.B. (recommended)
 
-**1. Stage the card.** Copy the contents of `mods/install_MoreIncredibleBash/` to the root of the M.I.B.
-SD card, then put the release into `mod/carplay/`. The simplest way: download **all** assets of a
-GitHub release and drop them straight into `mod/carplay/` - no folders:
+**1. Stage the card.** For a release, follow the [README](../../README.md#2-copy-it-to-the-mib-card).
+The card then looks like this:
 
 ```text
 SD1/
-  mod/custom.sh
-  mod/command.sh
-  mod/carplay/carplay_child.json
-  mod/carplay/libcarplay_hook.so
-  mod/carplay/maneuver_render
-  mod/carplay/flag_atlas.rgba
-  mod/carplay/carplay_startup.sh
-  mod/carplay/carplay_monitor.sh
-  mod/carplay/carplay_processes.sh
-  mod/carplay/carplay_cleanup.sh
-  mod/carplay/carplay_hook.jar
-  mod/carplay/VERSION
+  apps/, esd/, ...             M.I.B.'s own files
+  carplay/                     the release files and VERSION
+  mod/custom.sh                setup: runs the two installers below
+  mod/command.sh               the same for M.I.B. 3.7.1 and older
+  mod/install/custom.sh        CarPlay installer, reads ../../carplay/
+  mod/menu/custom.sh           CarPlay-RGI menu installer
+  mod/ambient/, mod/gem/, ...  M.I.B.'s own files
 ```
 
-`custom.sh` knows where each of these names goes (`/mnt/app/root/hooks/`, the jar to
-`/mnt/app/eso/hmi/lsd/jars/`) and ignores any other file in the folder. A self-built release from
-the repo can use the same flat layout (`build/` outputs, `maneuver_render/resources/flag_atlas.rgba`,
-the five files from `deploy/smartphone_integrator/`), or a tree with each file at its on-unit path
-under `root/`:
+M.I.B. ships its own `mod/` folder, so merge the two. M.I.B. 3.8.0 also ships a placeholder
+`mod/custom.sh` that must be overwritten. If it isn't, the script only prints `!!!  all done  !!!`.
+
+The CarPlay installer also runs on its own, without the setup. Merge
+`mods/install_MoreIncredibleBash/mod/` into the card's `mod/`. It then reads the release from
+`mod/carplay/`, where `scripts/build_all.sh` stages it:
 
 ```text
 SD1/
-  mod/custom.sh
+  mod/custom.sh                the CarPlay installer itself
   mod/command.sh
-  mod/carplay/carplay_child.json                   from deploy/smartphone_integrator/
-  mod/carplay/root/mnt/app/root/hooks/libcarplay_hook.so
-  mod/carplay/root/mnt/app/root/hooks/maneuver_render
-  mod/carplay/root/mnt/app/root/hooks/flag_atlas.rgba
-  mod/carplay/root/mnt/app/root/hooks/carplay_startup.sh
-  mod/carplay/root/mnt/app/root/hooks/carplay_monitor.sh
-  mod/carplay/root/mnt/app/root/hooks/carplay_processes.sh
-  mod/carplay/root/mnt/app/root/hooks/carplay_cleanup.sh
-  mod/carplay/root/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
+  mod/carplay/                 the release files, flat
 ```
 
-`.gitignore` keeps the staged payload out of git, so the card can be staged in place inside the repo.
-Both layouts can be mixed; the flat files are installed first.
+`custom.sh` knows where each file name goes and ignores any other file in the folder. For testing
+it also accepts a `root/` tree next to `carplay_child.json`, with each file at its on-unit path
+(`root/mnt/app/root/hooks/maneuver_render`). Both layouts can be mixed; the flat files are
+installed first. `.gitignore` keeps the staged payload out of git.
 
 **Checks before anything is copied** (`list_payload` in `custom.sh`). The flat release is all or
 nothing: `custom.sh` knows the eight names and checks each one on the card by name, so a partly
@@ -153,14 +165,16 @@ is tolerated and any other `find` error fails the install.
 **2. Run it.** Disconnect CarPlay, then **GEM -> M.I.B. -> Advanced Settings** and pick the script
 entry your M.I.B. shows:
 
-| M.I.B. | Entry | Runs |
-|---|---|---|
-| `main` since `e531867` (2024-07-05) | **Run Custom Script** | `/mod/custom.sh` |
-| release zips up to V3.7.1 | **Run individual script** | `/mod/command.sh`, which forwards to `custom.sh` |
+| M.I.B. | Page | Button | Runs |
+|---|---|---|---|
+| 3.8.0, and `main` since `e531867` (2024-07-05) | `run_custom_script` | **Run /mod/custom.sh from m.i.b. SD** | `/mod/custom.sh` |
+| 3.7.1 and older | `run_individual_script` | **Run individual script** | `/mod/command.sh`, which forwards to `custom.sh` |
+
+Both read the card in slot SD1 (`/net/mmx/fs/sda0`).
 
 The card is FAT and cannot hold a symlink, so `command.sh` is a two-line forwarder; when the M.I.B.
-launcher sources it while installing M.I.B. itself, it does nothing. With `custom.sh` alone a release
-M.I.B. prints "Nothing to do!". If the script is started on the RCC it hands itself to the MMX.
+launcher sources it while installing M.I.B. itself, it does nothing. Without `command.sh`, M.I.B.
+3.7.1 and older print "Nothing to do!". If the script is started on the RCC it hands itself to the MMX.
 `custom.sh`:
 
 1. remounts `/mnt/app` and `/mnt/system` read-write;
@@ -172,46 +186,65 @@ M.I.B. prints "Nothing to do!". If the script is started on the RCC it hands its
    keeping the trailing comma, refusing if the child count would change;
 4. writes the new `dio_manager.json` the same way, with every hook message ID registered (see
    [Route-guidance message IDs](#-route-guidance-message-ids));
-5. only when steps 2 to 4 all worked: renames every file and both configs into place. If any of
-   them failed, it removes what it staged and stops with `FAILED (install): nothing was replaced
+5. sets up audio when the release has it: checks for an external amplifier, then patches the
+   driver and records the result in `/mnt/app/root/hooks/carplay_audio.env`. With an internal
+   amplifier the driver stays stock;
+6. only when steps 2 to 5 all worked: renames every file and both configs into place. If a step
+   failed, it removes what it staged and stops with `FAILED (install): nothing was replaced
    on the unit.`, so a failed update leaves the previous release running;
-6. deletes M.I.B.'s `NavActiveIgnore.jar` / `navignore_*.jar` if present (see [Traps](#-traps)) and
+7. deletes M.I.B.'s `NavActiveIgnore.jar` / `navignore_*.jar` if present (see [Traps](#-traps)) and
    the 1.5 settings files 1.6 no longer reads (`aa_cluster.keyframe_refocus`, `aa_cluster.turncard`);
-7. runs `sync` and prints `DONE (install). Reboot the HU to load.`
+8. installs [wireless](../wireless/README.md#install-settings-removal) when the release has it and
+   the unit supports it. The first time, this also clears the CarPlay list and the Bluetooth
+   pairings, unless `keep_pairings` or `keep_pairings.txt` is in `carplay/` (`reset_pairings`
+   forces it on a later install). It then waits 20 seconds for the unit to save. If this step fails, its
+   changes are undone and wired CarPlay stays installed;
+9. runs `sync` and prints `DONE (install). Reboot the HU to load.`
 
-It stops no processes and does not reboot. Re-running it is safe. Each config's stock backup
-(`.carplay-stock`) is never replaced by a patched file. It is taken again when the live config is
-stock: a firmware update or a manual restore put it back, so the older backup would be outdated.
+The release setup then installs the CarPlay-RGI menu and prints
+`DONE. mib2q-carplay <version> installed.` The unit does not reboot by itself. Re-running the
+setup is safe.
 
-**3. Read the output.** Look for `SI json: carplay + gal child patched` (`carplay` alone without
-Android Auto) and `dio_manager.json: all hook message IDs registered` (or `already registered`),
-then `DONE (install)`. A `WARN` line before `FAILED (install)` names the file the installer could
-not patch; with `FAILED (install): nothing was replaced on the unit.` the unit is as it was:
+Each config's stock backup (`.carplay-stock`) is never replaced by a patched file. It is taken again
+when the live config is stock: a firmware update or a manual restore put it back, so the older
+backup would be outdated.
+
+### Installer output
+
+The [README](../../README.md#installer-messages) lists the most common messages. After a successful
+install you see `SI json: carplay + gal child patched` (`carplay` alone without Android Auto),
+`dio_manager.json: all hook message IDs registered` (or `already registered`) and
+`DONE (install)`. A `WARN` line before `FAILED (install)` names the file the installer could
+not patch:
 
 | Output | Meaning | What to do |
 |---|---|---|
+| `FAILED: …/carplay/ not found` | the setup found no `carplay/` in the card root | copy `carplay/` next to `mod/` |
 | `no payload in …/carplay (release files or root/ tree)` | neither release files nor `root/` found | stage the card again |
-| `FAILED release incomplete, missing in …: <names>` | only part of the release reached `mod/carplay/` | copy all release assets again |
+| `FAILED release incomplete, missing in …: <names>` | only part of the release reached the card | copy `carplay/` again |
+| `FAILED incomplete audio stage (… of 6 files)`, `FAILED empty audio asset …` | audio files are missing or empty on the card | copy `carplay/` again |
 | `FAILED listing payload` | `find` over `root/` failed with an unexpected error | check the card, or use the flat release layout |
 | `FAILED copy …` / `FAILED mkdir …` | a file could not be read from the card or written to the unit | check the card and free space, re-run |
-| `WARN no carplay_child.json resource` | JSON patch skipped, the hook will never load | put `carplay_child.json` in `mod/carplay/` and re-run |
+| `WARN no carplay_child.json resource` | JSON patch skipped, the hook will never load | copy `carplay/` again and re-run |
 | `WARN unsupported carplay layout` / `expected one carplay child` | SI json not in the stock shape; install stopped | edit it by hand ([manual step 3](#3-edit-two-config-files)) |
 | `WARN dio_manager.json: …; left as-is` | the ID lists were not found exactly once; install stopped | add the IDs by hand, then re-run |
 | `WARN Android Auto: gal child left stock …` and `DONE (install), but no Android Auto cluster map` | the `"gal"` child is not in the stock shape; CarPlay is installed, Android Auto stays stock | edit the `"gal"` child by hand if you want the Android Auto cluster map |
+| `WARN wireless CarPlay skipped (…)` | the unit's AirPlay receiver, `btstack`, `smartphone_integrator` or `boot.sh` isn't one the patchers know | nothing: wired CarPlay is installed |
+| `WARN no M.I.B. micropython …` | `apps/sbin/beta/micropython` is missing on the card, so wireless is skipped | restore the M.I.B. files on the card and re-run |
+| `DONE (install), wired CarPlay only: wireless CarPlay FAILED …` | the wireless step failed. Changes it had already made were undone | read the `FAILED` line above it, then re-run |
 | `FAILED (install): partly installed …` | a rename failed after others had gone live (not seen so far) | re-run the install, or uninstall, before rebooting |
 
-**4. Flush and reboot** - see [Reboot and verify](#-reboot-and-verify).
+Then continue with [Reboot and verify](#-reboot-and-verify).
 
-## 🟢 CarPlay-RGI menu in the Green Engineering Menu (optional)
+## 🟢 CarPlay-RGI menu in the Green Engineering Menu
 
-Instead of swapping the `/mod` folder for every action, install the GEM menu once:
+The release setup installs this menu. For a source build, merge
+`mods/menu_install_MoreIncredibleBash/mod/` into the card's `mod/` (`scripts/build_all.sh` and
+`scripts/build_gem_menu.sh` regenerate it), run it like the installer and reboot.
 
-1. Copy `mods/menu_install_MoreIncredibleBash/mod/` to the card as `/mod/` (it is
-   regenerated by `scripts/build_all.sh` / `scripts/build_gem_menu.sh`), run it from
-   **M.I.B. -> Advanced Settings -> Run Custom Script**, reboot.
-2. Open **CarPlay-RGI → Installed version, audio and cluster video status**. The first line
-   shows the installed version. In the MMI, open **Connection Manager → Options → CarPlay settings**
-   to see it at the bottom of the menu.
+Open **CarPlay-RGI → Installed version, audio and cluster video status**. The first line
+shows the installed version. In the MMI, open **Connection Manager → Options → CarPlay settings**
+to see it at the bottom of the menu.
 
 The installer stores the payload's `VERSION` in `/mnt/app/root/hooks/carplay.version`.
 If the file is absent, GEM reports `unknown` and the MMI displays the Java build ID.
@@ -228,13 +261,16 @@ If the file is absent, GEM reports `unknown` and the MMI displays the Java build
 
 The scripts live on the unit in `/mnt/app/eso/hmi/engdefs/scripts/carplay/` (the screen is
 `/mnt/app/eso/hmi/engdefs/mib2q-carplay.esd`, the folder the HMI reads GEM screens from) and are
-byte-identical copies of the mods. Re-run menu_install when the menu or its scripts change.
-Use **Install / update** for program updates. Uninstalling CarPlay
+byte-identical copies of the mods. **Install / update** updates the program files only. Run the
+full setup when the menu or its scripts change. Uninstalling CarPlay
 keeps the menu; **Remove this menu** deletes it (gone after the next reboot).
 
 ## 🔧 Manual install (without M.I.B.)
 
-The same install by hand. You need a **root shell on the unit, over SSH or Telnet**, whichever your
+This installs the **base files only**: route guidance on the cluster and HUD, and cover art, over
+USB. The cluster map video, Android Auto cluster map, audio and wireless need the M.I.B. installer.
+
+You need a **root shell on the unit, over SSH or Telnet**, whichever your
 unit has enabled. How you get one and the address to connect to depend on your unit; this guide does
 not assume either. Disconnect CarPlay first. Put the release files somewhere on the unit (an SD card
 or USB stick works) and `cd` there.
@@ -298,7 +334,8 @@ cp -p $F/dio_manager.json $F/dio_manager.json.carplay-stock
 ```
 
 The `.carplay-stock` names are the ones the M.I.B. uninstaller restores, so a manual install can
-still be removed with it.
+still be removed with it. Skip a `cp` if its `.carplay-stock` file already exists: the live file may
+already be patched, and copying it would overwrite the stock backup.
 
 **`smartphone_integrator.json`**: replace the whole `"carplay": { … }` block under `children` with the
 contents of `deploy/smartphone_integrator/carplay_child.json`, and keep the comma after it. The stock
@@ -330,7 +367,9 @@ block runs `dio_manager` directly; ours runs `carplay_startup.sh`, which scopes 
 },
 ```
 
-**`dio_manager.json`**: append the five route-guidance IDs at the end of the two lists. The stock lists
+**`dio_manager.json`**: append the five route-guidance IDs at the end of the two lists. This is the
+minimum for route guidance. The M.I.B. installer also adds the IDs for call control, vehicle data and
+the app list ([details](#-route-guidance-message-ids)). The stock lists
 are the same on every unit, so the two lines change like this:
 
 ```json
@@ -445,21 +484,36 @@ ls -l /mnt/app/root/hooks/ /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
 ```
 
 Then connect the phone and start a route in Apple Maps: the maneuver panel must appear on the cluster
-over the stock map, with the turn arrow on the HUD. Logs: `/tmp/carplay_hook.log`,
-`/tmp/carplay_java.log`, `/tmp/maneuver_render.log`, `/tmp/carplay_wrapper.log` (see
+over the stock map, or over the phone's map when AltScreen is installed, with the turn arrow on the
+HUD. Logs: `/tmp/carplay_hook.log`, `/tmp/carplay_java.log`, `/tmp/maneuver_render.log`,
+`/tmp/carplay_wrapper.log` (see
 [README - Logs and diagnostics](../../README.md#logs-and-diagnostics)). If route guidance never appears, check the
 `dio_manager.json` grep first: with the IDs missing the SDK drops the messages before the hook, so the
 hook logs nothing about them.
 
 ## 🗑️ Uninstall
 
-**With M.I.B.:** copy `mods/uninstall_MoreIncredibleBash/` over the card and run the custom script. It
-needs no payload tree: it renames every `*.carplay-stock` under `/mnt/app` and `/mnt/system` back to
-the original (the SI json and `dio_manager.json`), then deletes the eight owned files and the
-renderer's shader cache `/mnt/persist/var/app/luka_carplay_maneuver`. `custom.sh
-uninstall` from the install card is a second path while the payload tree is still on it.
+**From the menu:** **CarPlay-RGI → CarPlay_installation → Uninstall CarPlay**. No card is needed.
 
-**By hand:**
+**With M.I.B.:** merge `extras/MIB-mods/uninstall/mod/` from the release ZIP (in this repository
+`mods/uninstall_MoreIncredibleBash/mod/`) into the card's `mod/` and run it like the installer.
+
+Both run the same script and need no release files. It:
+
+- takes the wireless daemon out of `rc.local` and `boot.sh`;
+- renames every `*.carplay-stock` under `/mnt/app` and `/mnt/system` back to the original: both JSON
+  files, `btstack`, `smartphone_integrator`, the Wi-Fi driver and the firewall profiles. The audio
+  driver and calibration are restored only if they are still the versions the installer wrote;
+- deletes the files the mod added, `/mnt/persist/carplay` (wireless pairing keys and settings) and
+  the renderer's shader cache `/mnt/persist/var/app/luka_carplay_maneuver`;
+- prints `DONE (uninstall). Reboot the HU.`
+
+Cleared Bluetooth pairings don't come back. Uninstall **before** updating the MMI firmware:
+except for audio, the script doesn't check that a backup matches the firmware now on the unit.
+
+**By hand:** only for the [manual install](#-manual-install-without-mib) above. These commands leave
+the wireless, audio, AltScreen and Android Auto parts of an M.I.B. install in place, so use the
+script for those.
 
 ```bash
 mount -uw /mnt/app; mount -uw /mnt/system
@@ -477,8 +531,8 @@ Then reboot the same careful way.
 
 ## 📋 Collect logs
 
-Copy `mods/logging_MoreIncredibleBash/` over the card and run it the same way as the installer. Each run
-makes `<card>/carplay_logs/NNN/` (numbered: the unit clock is often wrong; `info.txt` records the clock
+Select **CarPlay-RGI → Save logs to SD (+ verbose on)**, or run the `logging` script the same way as
+the uninstaller above. Each run makes `<card>/carplay_logs/NNN/` (numbered: the unit clock is often wrong; `info.txt` records the clock
 and whether verbose was on). It holds the `/tmp` logs (`*.log*`, `carplay_*`, `*.pid`, never the
 shared-memory objects that also live in `/tmp`), `sloginfo` of MMX and RCC, `pidin`, mounts, network,
 the hook and jar listing, the two configs we patch and cores of `dio_manager`, `maneuver_render` and

@@ -14,7 +14,8 @@ body:
 
         You can save logs in either of two ways:
         - **Green Engineering Menu** -> **CarPlay-RGI** -> **Save logs to SD (+ verbose on)**, or
-        - copy `mods/logging_MoreIncredibleBash/` to the SD card and run it from M.I.B. like the installer.
+        - merge `extras/MIB-mods/logging/mod/` from the release zip into the card's `mod/` folder and run it
+          from M.I.B. like the installer.
 
         Each run writes a new numbered folder `carplay_logs/NNN/` on the SD card.
 

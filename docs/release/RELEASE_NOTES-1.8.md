@@ -18,9 +18,18 @@ phone remains unverified.
 
 ## Install the menu and package
 
-Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
-the M.I.B. card root. Run **M.I.B. → Advanced Settings → Run Custom Script**
-and reboot the MMI. The GEM update action alone leaves the old menu in place.
+1. Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
+   the M.I.B. card root. Merge `mod/` with M.I.B.'s own `mod/` folder and
+   replace files with the same name.
+2. Disconnect the phone and run the script under **GEM → M.I.B. → Advanced
+   Settings**: `run_custom_script`, or `run_individual_script` in M.I.B. 3.7.1
+   and older.
+3. Wait for `DONE. mib2q-carplay 1.8 installed.` and reboot the MMI.
+
+The GEM update action alone leaves the old menu in place. The
+[installation guide](https://github.com/kamgurgul/mib2q-carplay#install) covers
+supported firmware, Bluetooth pairings and installer messages. Read it before a
+first install or an update from 1.5 or older.
 
 ## Check wireless CarPlay reconnect
 
