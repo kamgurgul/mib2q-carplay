@@ -140,6 +140,14 @@ Logs: the logging mod saves `wireless/` (patched-file listing, daemon and SI env
 access point state with the passphrase redacted, binary hashes) next to the usual files;
 `/tmp/carplay_wrapper.log` records `mode=wireless` for each wireless dio_manager generation.
 
+## Check a reconnect
+
+With the car parked and USB unplugged, let a saved iPhone connect to the MMI hotspot. If CarPlay
+does not appear, leave Wi-Fi and Bluetooth on. From 1.8 the MMI can retry once over the existing
+Bluetooth link after a failed start, even if the iPhone stays on Wi-Fi. The retry appears in
+`tmp/carplay_wireless.log` as `failed probe after stalled start`. If it still stalls, use **GEM →
+CarPlay-RGI → Save logs to SD (+ verbose on)** before reconnecting by hand.
+
 ## Build and test
 
 ```sh

@@ -141,7 +141,8 @@ and timing control. The observer copies only whole stereo frames after a
 successful write. It ignores other devices and resets its trial on gaps,
 reconfiguration, prepare, flush or close. It never writes to the device.
 
-Play, pause, seek, resume and disconnect. Save the logs and compare these
+Enable the Android Auto cluster map and the audio probe before connecting over
+USB. Play, pause, seek, resume and disconnect. Save the logs and compare these
 cumulative counters in `tmp/aa_cluster_hook.log` across the session.
 
 - `audio.route` shows the params API (1 raw, 2 plugin), fragment and
@@ -171,8 +172,8 @@ Only `-aa-output8.zip` pairs the [output hook](../../aa_hook/aa_output.c)
 with a request to widen the GAL record. The installer checks the P5152
 receiver, hook and model hashes, active driver and calibration, original
 backups, receipts and upgraded amplifier. It verifies the new driver hash
-before activating it. The package ships no driver image. See the [release
-notes](../release/RELEASE_NOTES-1.8.md) for installation and recovery.
+before activating it. The package ships no driver image. See
+[Install and remove the output package](#install-and-remove-the-output-package).
 
 The trial uses the cluster hook, the installed output policy and the
 confirmed index-0 PCM stream. It skips wireless mode and runs independently
@@ -231,9 +232,54 @@ Capture 007 showed eight successful starts and 6,662,144 accepted UpMix
 frames through the last report. No short writes, errors or stereo fallback
 frames were reported. Playback sounded normal in the car.
 
+#### Install and remove the output package
+
+The package changes the GAL media driver configuration on the unit. Keep the
+matching standard package at hand before you start. Speaker order and focus
+recovery still need verification.
+
+1. Start from a working standard installation with CarPlay 5.1.2 audio: GEM
+   status shows `AUDIO_AMP_MODE=external_512`. Leave the Android Auto cluster
+   map ON.
+2. Install `mib2q-carplay-1.8-aa-output8.zip` like a
+   [normal release](../../README.md#install) and reboot. The installer refuses
+   a unit whose receiver, driver, calibration, model or backups don't match.
+   Installers older than 1.8 may reject the new driver receipt.
+3. Park, set the volume low and connect over USB. The package turns on Natural
+   UpMix by itself. Buffering and DSP add 4,096 frames (85.33 ms at 48 kHz).
+4. Check music, pause, seek, navigation prompts and reconnecting. Stop if
+   playback is silent, distorted or loses focus.
+5. Save logs from the CarPlay-RGI page. In `tmp/aa_cluster_hook.log`, check
+   `audio.output` for `opened` and increasing `wet_frames`. Check `refused`,
+   `rollback`, `errors`, `dry_frames` and `gaps` for problems. Accepted frames
+   alone cannot establish which speakers played.
+
+To remove it, install the matching standard package with its full setup
+(`carplay/` and `mod/`) and reboot. This restores the CarPlay-only driver
+profile and replaces the experimental hook.
+
+### Compare stereo and UpMix
+
+**GEM → CarPlay-RGI → Android_Auto_audio** has two independent switches.
+**Wired Android Auto UpMix** defaults to ON. OFF leaves GAL playing stereo
+with the installed driver. **Audio measurements** defaults to OFF. The status
+page shows the saved settings. Changes apply on the next USB connection.
+
+1. Park, keep the Android Auto cluster map ON and leave the audio probe OFF.
+   Enable **Audio measurements** and switch **Wired Android Auto UpMix** OFF.
+2. Connect over USB and play a familiar 30–60 second passage. Disconnect and
+   select **Save logs to SD** before rebooting.
+3. Switch UpMix ON, reconnect and replay the same passage. Keep the volume,
+   EQ and normalization settings unchanged. Disconnect and save logs again.
+4. Switch measurements OFF and reconnect for everyday use.
+
+Compare the `audio.measure` readings in both captures for loudness, peaks and
+channel balance, as described below. They measure the digital signal before
+the amplifier. Physical speaker levels require a microphone.
+
 ### Measure wired playback
 
-Use the [stereo and UpMix comparison](../release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix)
+Follow [Compare stereo and UpMix](#compare-stereo-and-upmix)
 on the output package. The hook reads `/mnt/app/root/aa_upmix.off` and
 `/mnt/app/root/aa_audio.measure` at startup. Both markers are absent by
 default. Check `audio.options` for the active choices. The separate audio

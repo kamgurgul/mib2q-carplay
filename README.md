@@ -13,7 +13,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 
 **[Download the latest release](https://github.com/kamgurgul/mib2q-carplay/releases/latest) · [Install it](#install)**
 
-[Upcoming 1.8 changelog](docs/release/CHANGELOG-1.8.md) · [Release notes for 1.7](docs/release/RELEASE_NOTES-1.7.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
+[Release notes for 1.8](docs/release/RELEASE_NOTES-1.8.md) · [1.8 changelog](docs/release/CHANGELOG-1.8.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
 
@@ -233,6 +233,7 @@ under **Assets**:
 | File | Download it? |
 | --- | --- |
 | `mib2q-carplay-<version>.zip` | **Yes.** This is the only file you need |
+| `mib2q-carplay-<version>-aa-output8.zip` | No, unless you want to try the experimental [5.1.2 UpMix for Android Auto](docs/android-auto/spatial-audio.md#install-and-remove-the-output-package) on a matching car |
 | `hw301_v….tar` | Only to flash an [HW301 dongle](docs/deploy/hw301-dongle.md) |
 | `….sha256`, `hw301_SHA256SUMS.txt` | Optional, to check a download |
 | **Source code** (zip, tar.gz) | No. It contains no built files and can't be installed |
@@ -423,7 +424,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | HW decoder 2-min delayed start ON / OFF | CarPlay and Android Auto decode in software for the first 2 minutes after an MMI start, then switch to hardware (default OFF: hardware at once). Turn on if the MMI freezes when the phone connects right after a start | no |
 | Software decoder plain C (no NEON) ON / OFF | the software fallback decoder uses FFmpeg's C code instead of its ARM/NEON assembly (default OFF = NEON; after the next reboot). For a unit where the 1.5 software decoder misbehaves | no |
 | Android Auto cluster map ON / OFF | Android Auto cluster map on/off (next phone connect) | no |
-| Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/release/RELEASE_NOTES-1.8.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
+| Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/android-auto/spatial-audio.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
 | Audio measurements ON / OFF | Under **Android_Auto_audio** in the output trial. Default OFF. [Measure stereo or UpMix](docs/android-auto/spatial-audio.md#measure-wired-playback) on the next USB connection with the cluster map enabled. | no |
 | Android Auto audio probe ON / OFF | Under **Android_Auto_audio**. [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
 | Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
@@ -586,9 +587,9 @@ AA_UPMIX_OUTPUT=8 ./scripts/build_release.sh  # experimental wired AA output on 
 
 It needs `docs/release/RELEASE_NOTES-<version>.md`.
 
-The [1.8 diagnostic packages](docs/release/RELEASE_NOTES-1.8.md) measure
+The [1.8 diagnostic packages](docs/android-auto/spatial-audio.md#measure-timing-at-the-gal-writer) measure
 UpMix timing on a copy of the Android Auto stream. Playback stays stereo.
-The separate **-aa-output8** package changes the GAL driver configuration
+The separate [**-aa-output8**](docs/android-auto/spatial-audio.md#install-and-remove-the-output-package) package changes the GAL driver configuration
 and sends synthesized 5.1.2 to the media device on matching wired sessions.
 Bench and speaker validation are pending. Keep the matching standard 1.8
 ZIP for recovery. The standard build keeps Android Auto stereo.

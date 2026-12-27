@@ -1,125 +1,102 @@
 # mib2q-carplay 1.8
 
-**Unreleased.** In **GEM → CarPlay-RGI**, **Save logs to SD (+ verbose on)**
-now sits directly below status. It saves the numbered capture and enables
-verbose logging. The Android Auto audio logs contain statistics, never PCM.
+**The console buttons and the voice key now work with Android Auto too.** Open navigation,
+music or the phone in Android Auto with one press, start the phone's assistant from the
+steering wheel and make the text on the cockpit map larger. This release also targets missing
+Android Auto cover art and wireless CarPlay connections that stall at startup.
 
-## Choose a package
+## Console buttons for Android Auto
 
-| ZIP suffix | Android Auto media |
+Press NAV/MAP on any Audi screen to return to Android Auto and open navigation. The shortcuts
+work over USB and wirelessly.
+
+| Button | Opens by default |
 | --- | --- |
-| `1.8.zip` | Standard stereo playback. Use this build for normal use and recovery. |
-| `1.8-aa-route6.zip` or `1.8-aa-route8.zip` | Stereo playback with an optional 5.1 or 5.1.2 timing simulation. |
-| `1.8-aa-output8.zip` | Experimental wired 5.1.2 UpMix for the verified P5152 and upgraded B&O J525 combination. |
+| NAV/MAP | Navigation app |
+| MEDIA | Media app |
+| TEL | Phone |
+| RADIO | Radio in Android Auto |
+| MENU | Off (Audi menu) |
 
-All variants show 1.8 in the MMI. Spotify still sends stereo. The output
-trial synthesizes eight channels in the head unit. Native surround from the
-phone remains unverified.
+Change them in **CarPlay settings → Console keys**. CarPlay and Android Auto share the same
+assignments. Select **Media App** for RADIO to open your player, or **Off** to keep a button's
+Audi function. Holding a button for 600 ms still opens the Audi function.
 
-## Install the menu and package
+## Phone assistant on a short press
 
-1. Copy both `carplay/` and `mod/` from the same package's `SD-CARD/` folder to
-   the M.I.B. card root. Merge `mod/` with M.I.B.'s own `mod/` folder and
-   replace files with the same name.
-2. Disconnect the phone and run the script under **GEM → M.I.B. → Advanced
-   Settings**: `run_custom_script`, or `run_individual_script` in M.I.B. 3.7.1
-   and older.
-3. Wait for `DONE. mib2q-carplay 1.8 installed.` and reboot the MMI.
+Tap the steering-wheel voice key to talk to the assistant on your Android phone. Turn it on in
+**GEM → CarPlay-RGI → Android_Auto_controls → Assistant on short voice-key press**. It works
+right away, without reconnecting.
 
-The GEM update action alone leaves the old menu in place. The
-[installation guide](https://github.com/kamgurgul/mib2q-carplay#install) covers
-supported firmware, Bluetooth pairings and installer messages. Read it before a
-first install or an update from 1.5 or older.
+It's off by default, so a tap keeps starting Audi voice control. Holding the key starts the
+phone's assistant either way. Siri in CarPlay has its own switch.
 
-## Check wireless CarPlay reconnect
+## Larger text on the cockpit map
 
-With the car parked and USB unplugged, let a saved iPhone connect to the
-MMI hotspot. If CarPlay does not appear, leave Wi-Fi and Bluetooth on.
-The MMI can retry once over the existing Bluetooth link after a failed
-start, even if the iPhone stays on Wi-Fi. If it still stalls, use **GEM →
-CarPlay-RGI → Save logs to SD (+ verbose on)** before reconnecting manually.
-The retry appears in `tmp/carplay_wireless.log` as
-`failed probe after stalled start`.
+**GEM → CarPlay-RGI → Android_Auto_map → Android Auto cockpit DPI** enlarges the text, turn
+cards and controls on the Virtual Cockpit. Each press moves one step, from stock (125) to 140,
+160, 180 and 200. Less of the map fits at higher values. Reconnect the phone to apply.
+**Android Auto MMI DPI** still sets the main screen separately.
 
-## Check the Android Auto voice key
+## More reliable connections
 
-For [#113](https://github.com/kamgurgul/mib2q-carplay/issues/113), park the car
-and connect Android Auto. With the default setting, tap the steering-wheel
-voice key to check Audi voice control. End the session, then enable **GEM →
-CarPlay-RGI → Android_Auto_controls → Assistant on short voice-key press ON / OFF**.
-Tap once and check that the phone assistant hears and answers a spoken request.
-Check that another tap while listening cancels the session and that holding
-the key still works. Switch it off to restore Audi voice control for taps.
+- **Wireless CarPlay.** If the iPhone joins the car's hotspot but CarPlay doesn't appear, the
+  MMI now tries once more over Bluetooth, even while the phone stays on Wi-Fi.
+- **Android Auto adapters.** With **Wireless Android Auto** off in CarPlay settings, the car no
+  longer offers its own wireless connection. Phones could keep trying it instead of an
+  AAWireless, Ottocast or similar adapter. After changing the setting, restart the MMI and pair
+  the phone with the car again.
+- **Android Auto cover art** ([#115](https://github.com/kamgurgul/mib2q-carplay/issues/115)).
+  Covers should now appear on the cockpit after a cold start with wireless Android Auto,
+  without plugging in the cable first.
 
-## Check Android Auto console keys
+## Experimental: 5.1.2 UpMix for Android Auto
 
-For [#114](https://github.com/kamgurgul/mib2q-carplay/issues/114), park the car,
-connect Android Auto and open an Audi screen. Tap NAV/MAP. Check that Android Auto
-returns to the MMI and opens navigation. Check MEDIA, TEL and RADIO separately.
-With the default settings, holding NAV/MAP for 600 ms opens Audi navigation.
-Adjust shortcuts in **CarPlay settings → Console keys**. If the wrong app opens,
-save verbose logs and note which key you pressed and whether Android Auto was
-already on screen.
+A separate package, `mib2q-carplay-1.8-aa-output8.zip`, plays stereo music from Android Auto
+through all channels of an upgraded Bang & Olufsen system, including the height speakers. It
+works over USB only and needs `MHI2Q_ER_AUG22_P5152`, a B&O J525 with the 5.1.2 amplifier
+firmware and CarPlay 5.1.2 audio already installed by this project.
 
-## Check wireless Android Auto cover art
+- Switch between UpMix and stereo in **GEM → CarPlay-RGI → Android_Auto_audio**.
+- **Audio measurements** compares loudness and channel levels of the two. It never records audio.
+- Playback sounded normal in the test car. Which speaker plays each channel is not verified yet.
 
-For [#115](https://github.com/kamgurgul/mib2q-carplay/issues/115), leave USB
-unplugged from a cold start. With the car parked, connect wirelessly, open
-the Virtual Cockpit media tab and play two tracks with different covers.
-Check that the first cover appears and changes with the track. If either
-cover is missing, save logs before plugging in USB or rebooting.
+Read the [setup guide](https://github.com/kamgurgul/mib2q-carplay/blob/master/docs/android-auto/spatial-audio.md#install-and-remove-the-output-package)
+first. For every other car, use the standard package. It keeps Android Auto in stereo.
 
-## Experimental output
+## Also new
 
-**Speaker validation is pending.** The output package changes the GAL media
-driver configuration on the unit. The first in-car playback test succeeded.
-Speaker order and focus recovery still need verification. Keep the matching
-standard build available before testing. Older installers may reject the new
-driver receipt.
+- **Save logs to SD** is now on the first page of the CarPlay-RGI menu.
+- The GEM status page shows the DPI of both Android Auto screens.
+- A new [installation guide](https://github.com/kamgurgul/mib2q-carplay#install) shows which file
+  to download, how to copy it to the M.I.B. card and what the installer messages mean.
 
-- Requires an existing managed external 5.1.2 installation, original backups,
-  matching calibration, model, receiver and driver, and the Android Auto
-  cluster map enabled. The installer refuses an unrecognized combination.
-- The package opts into Natural UpMix automatically on a supported USB session.
-  Turning off the audio probe does not turn off output. The additional
-  buffering and DSP delay total 4,096 frames (85.33 ms at 48 kHz).
-- With the car parked and volume low, check music, pause, seek, navigation
-  interruptions and reconnect. Stop if playback is silent, distorted or loses
-  focus. Save logs from the main CarPlay-RGI page. In `tmp/aa_cluster_hook.log`,
-  check `audio.output` for `opened` and increasing `wet_frames`. Check
-  `refused`, `rollback`, `errors`, `dry_frames` and `gaps` for problems.
-  Accepted frames alone cannot establish which speakers played.
-- To remove the experimental driver changes, install both folders from the
-  matching standard 1.8 package with **Run Custom Script**, then reboot. This
-  restores the CarPlay-only driver profile and replaces the experimental hook.
+## Install or update
 
-## Compare stereo and UpMix
+> [!WARNING]
+> Setup modifies system files. Back up the head unit and install while parked. Check that your
+> firmware is on the [supported list](https://github.com/kamgurgul/mib2q-carplay#supported-units)
+> first. On older firmware the MMI can get stuck on the boot logo.
+>
+> The first wireless installation, including an update from 1.5 or older, clears saved CarPlay
+> devices and Bluetooth pairings. To keep them, put an empty file named `keep_pairings` in the
+> SD card's `carplay/` folder before running setup. Uninstall cannot recover cleared pairings.
 
-The `-aa-output8` package adds two independent controls under **GEM →
-CarPlay-RGI → Android_Auto_audio**. **Wired Android Auto UpMix** defaults to
-ON. Switching it OFF leaves GAL playing stereo with the installed driver.
-**Audio measurements** defaults to OFF. The main status page shows the
-saved settings. Changes take effect on the next USB connection.
+1. Copy both `carplay/` and `mod/` from the package's `SD-CARD/` folder to the root of the
+   M.I.B. card. Merge `mod/` with the folder M.I.B. already has there and replace files with
+   the same name.
+2. Disconnect the phone. In **Green Engineering Menu → M.I.B. → Advanced Settings**, open
+   `run_custom_script` (`run_individual_script` in M.I.B. 3.7.1 and older) and run it.
+3. Wait for `DONE. mib2q-carplay 1.8 installed.` and reboot the head unit.
 
-1. Park, keep the Android Auto cluster map ON and leave the audio probe OFF.
-   Enable **Audio measurements** and switch **Wired Android Auto UpMix** OFF.
-2. Connect over USB and play a familiar 30–60 second passage. Disconnect and
-   select **Save logs to SD** on the main CarPlay-RGI page before rebooting.
-3. Switch UpMix ON, reconnect and replay the same passage. Keep the volume,
-   EQ and normalization settings unchanged. Disconnect and save logs again.
-4. Switch measurements OFF and reconnect for everyday use.
+Run the full setup even if you already use 1.7. The menu's own **Install / update CarPlay**
+button doesn't add the new menu entries.
 
-Each numbered capture includes `tmp/aa_cluster_hook.log`. Compare the
-[`audio.measure` readings](../android-auto/spatial-audio.md#measure-wired-playback)
-for loudness, peaks and channel balance. These measure the digital signal
-before the amplifier. Physical speaker levels require a microphone.
+The new features pass the host tests. The cockpit DPI switch and UpMix playback have also been
+tried in a car. In-car testing of the rest is still pending, so please report what works and what
+doesn't. See the [full 1.8 changelog](https://github.com/kamgurgul/mib2q-carplay/blob/master/docs/release/CHANGELOG-1.8.md)
+for details.
 
-## Timing diagnostics
-
-With either route package, enable the Android Auto cluster map and **Android
-Auto audio probe** before connecting over USB. Play Spotify, the channel test
-and Spotify again. Pause, seek, resume, disconnect and save logs. Check
-`tmp/aa_cluster_hook.log` for increasing `audio.route` writes and
-`audio.playout shadow` with `delay_frames=4096`, `lead_periods=4` and increasing
-`ready`. Look for fallback, stale results, drops and write errors. The delay
-is simulated in these packages. Turn off the probe and reconnect after testing.
+Thanks to [@mkx173](https://github.com/mkx173) for the cockpit DPI switch and the adapter fix,
+and to [@Michsior14](https://github.com/Michsior14) and [@ldc1966](https://github.com/ldc1966)
+for the requests and reports behind this release.

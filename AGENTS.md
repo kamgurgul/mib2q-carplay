@@ -40,6 +40,11 @@ git diff --check
 - Keep proprietary firmware, stock jars, vehicle logs and personal data out of commits.
   Edit source files directly. The build scripts replace generated payloads under `mods/`.
 
+## Commits
+
+- Never name an AI agent, assistant or model in a commit message. Don't add one as a co-author
+  either (no `Co-Authored-By` or similar trailer). This overrides the default attribution of any tool.
+
 ## Verification
 
 Add or update regression tests for changed behavior. Run the relevant checks and review the final diff.
