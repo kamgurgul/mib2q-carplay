@@ -13,7 +13,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 
 **[Download the latest release](https://github.com/kamgurgul/mib2q-carplay/releases/latest) · [Install it](#install)**
 
-[Release notes for 1.8](docs/release/RELEASE_NOTES-1.8.md) · [1.8 changelog](docs/release/CHANGELOG-1.8.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
+[1.9 changelog (unreleased)](docs/release/CHANGELOG-1.9.md) · [Release notes for 1.8](docs/release/RELEASE_NOTES-1.8.md) · [1.8 changelog](docs/release/CHANGELOG-1.8.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
 
 ## Contents
 
@@ -434,6 +434,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Touchpad as D-pad ON / OFF | MMI touchpad as CarPlay D-pad, or stock touchpad input (next CarPlay connect) | no |
 | HW decoder probe (OMX) | log the OMX decoder's requirements to `/tmp/altscreen_render.log` (diagnostics only) | no |
 | Copy stock lsd.jxe to SD | extract_lsd mod | yes |
+| CarPlay_diagnostics → DAB cache fix (from 1.9) | [Check RCC free space, then optionally clear DAB data and core files](docs/deploy/install.md#dab-cache-fix). Deletion is permanent. | no |
 | Uninstall CarPlay | uninstall mod (the menu stays) | no |
 | Remove this menu | delete the menu (gone after the next reboot) | no |
 

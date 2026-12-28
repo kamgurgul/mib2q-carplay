@@ -16,16 +16,21 @@ awk '
             if ($2 != "\"CarPlay-RGI\"" || $3 != "main") exit 1
         } else if ($3 != "\"CarPlay-RGI\"" || !rows) exit 1
         if (seen[$2]++) exit 1
+        screen = $2
         rows = 0
     }
     /sys 1 0x0100/ {
         if ((pages == 1) != ($NF ~ /\/(status|logs)[.]sh"$/) || buttons[$NF]++) exit 1
         if (pages == 1 && ((rows == 0 && $NF !~ /\/status[.]sh"$/) || (rows == 1 && $NF !~ /\/logs[.]sh"$/))) exit 1
         if (pages == 1) main_buttons++
+        if ($NF ~ /\/dab_(check|clear)[.]sh"$/) {
+            if (screen != "\"CarPlay_diagnostics\"") exit 1
+            dab++
+        }
         rows++
         total++
     }
-    END { if (pages != 11 || main_buttons != 2 || total != 41 || !rows) exit 1 }
+    END { if (pages != 11 || main_buttons != 2 || total != 43 || dab != 2 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -43,11 +48,54 @@ for sh in $shells; do
         f=$G/${p#/mnt/app/eso/hmi/engdefs/}
         [ -x "$f" ] || fail "$sh" "button target missing/not executable: $p"
     done
-    for a in install uninstall logging extract_lsd aa_extract altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
+    for a in install uninstall logging extract_lsd aa_extract dab_cache altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off; do
         cmp -s "$ROOT/mods/${a}_MoreIncredibleBash/mod/custom.sh" "$G/scripts/carplay/actions/$a/custom.sh" \
             || fail "$sh" "action $a differs from its mod"
     done
     R=$G/scripts/carplay/run.sh
+    # Exercise the installed DAB buttons with only temporary paths and stub mounts.
+    D=$G/dab
+    P=$D/persist
+    A=$G/scripts/carplay/actions/dab_cache/custom.sh
+    mkdir -p "$P/irc/sub" "$P/persistence" "$P/core/keep" "$P/SWDL" "$D/ols/rcc/epg/sub"
+    touch "$P/irc/sub/file" "$P/irc/.keep" "$P/persistence/a b" "$P/core/dump" \
+        "$P/core/keep/file" "$P/SWDL/amp_512" "$D/ols/rcc/epg/sub/file" "$D/ols/rcc/keep"
+    ln -s "$P/SWDL" "$P/irc/sub/link"
+    sed -e "s|^PERSIST=.*|PERSIST=$P|" -e "s|^OLS=.*|OLS=$D/ols|" \
+        -e "s|^CHECKED=.*|CHECKED=$D/checked|" \
+        -e "s|^PATH=.*|PATH=$D:/bin:/usr/bin|" "$A" > "$D/action"
+    cp "$D/action" "$A"
+    printf '#!/bin/sh\necho "$@" >> "%s/mounts"\n[ ! -f "%s/readonly" ]\n' "$D" "$D" > "$D/mount"
+    printf '#!/bin/sh\nexit 0\n' > "$D/sync"
+    chmod +x "$D/mount" "$D/sync"
+    sed "s|exec /bin/sh |exec $sh |" "$R" > "$R.test"
+    dab() { "$sh" "$R.test" "$1" > "$T/out" 2>&1; }
+    for action in dab_check dab_clear; do
+        grep -q "run.sh $action$" "$G/scripts/carplay/$action.sh" || fail "$sh" "$action button"
+    done
+    if dab dab_clear; then fail "$sh" "DAB cleanup without check"; fi
+    dab dab_check && grep -q 'No files deleted' "$T/out" && [ ! -e "$D/mounts" ] || fail "$sh" "DAB preview"
+    touch "$D/readonly"
+    if dab dab_clear || dab dab_clear; then fail "$sh" "DAB remount failure or repeated confirmation"; fi
+    [ -f "$P/irc/sub/file" ] && [ -f "$D/ols/rcc/epg/sub/file" ] || fail "$sh" "DAB deleted before mount"
+    rm "$D/readonly"
+    dab dab_check || fail "$sh" "DAB check"
+    mv "$P/persistence" "$P/saved"
+    ln -s "$P/SWDL" "$P/persistence"
+    if dab dab_clear || [ ! -f "$P/irc/sub/file" ]; then fail "$sh" "DAB followed symlink root"; fi
+    rm "$P/persistence"
+    mv "$P/saved" "$P/persistence"
+    dab dab_check && dab dab_clear && grep -q 'Reboot' "$T/out" || { cat "$T/out"; fail "$sh" "DAB cleanup"; }
+    [ "$(grep -Fxc -- "-uw $P" "$D/mounts")" = 2 ] || fail "$sh" "DAB remount target"
+    for f in "$P/irc/sub" "$P/persistence/a b" "$P/core/dump" "$D/ols/rcc/epg/sub"; do
+        [ ! -e "$f" ] || fail "$sh" "DAB left $f"
+    done
+    for f in "$P/irc/.keep" "$P/persistence" "$P/core/keep/file" "$P/SWDL/amp_512" "$D/ols/rcc/epg" "$D/ols/rcc/keep"; do
+        [ -e "$f" ] || fail "$sh" "DAB removed $f"
+    done
+    if dab dab_clear; then fail "$sh" "DAB confirmation reused"; fi
+    rmdir "$P/persistence"
+    dab dab_check && dab dab_clear && grep -q 'Nothing changed' "$T/out" || fail "$sh" "DAB empty caches"
     set +e
     CP_GEM_DIR=$G "$sh" "$R" bogus > /dev/null 2>&1; rc=$?
     [ $rc -eq 2 ] || fail "$sh" "unknown action rc=$rc"

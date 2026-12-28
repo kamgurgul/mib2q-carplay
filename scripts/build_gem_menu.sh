@@ -68,13 +68,15 @@ reacquire|reacquire|Re-request cluster map (test app switching)
 omxprobe|omxprobe|HW decoder probe (OMX, logs only)
 lsd|lsd|Copy stock lsd.jxe to SD
 aa_extract|aa_extract|Copy SI, Android Auto and CarPlay files to SD + remove stuck Android Auto phone
+dab_check|dab_check|DAB cache fix (1/2) - check free space and review cleanup
+dab_clear|dab_clear|DAB cache fix (2/2) - DELETE cache, persistence, EPG and core files
 screen|CarPlay_installation
 install|install|Install / update CarPlay (release on SD)
 uninstall|uninstall|Uninstall CarPlay (restore stock)
 remove_menu|remove_menu|Remove this menu
 "
 # mod folders bundled as actions/<name>/custom.sh
-ACTIONS="install uninstall logging extract_lsd aa_extract altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off"
+ACTIONS="install uninstall logging extract_lsd aa_extract dab_cache altscreen_on altscreen_off rgd_enable rgd_disable altscreen_grid altscreen_safearea aa_cluster_on aa_cluster_off touchpad_dpad_on touchpad_dpad_off"
 
 echo "=== GEM menu: staging $OUT ==="
 rm -rf "$OUT"

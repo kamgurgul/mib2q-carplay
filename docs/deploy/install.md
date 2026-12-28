@@ -256,6 +256,7 @@ If the file is absent, GEM reports `unknown` and the MMI displays the Java build
 | Cluster_map → Cluster video ON / OFF | altscreen_on / altscreen_off | no |
 | Route_guidance → Route guidance ON / OFF | rgd_enable / rgd_disable | no |
 | CarPlay_diagnostics → Copy stock lsd.jxe to SD | extract_lsd mod | yes |
+| CarPlay_diagnostics → DAB cache fix (1/2) and (2/2) | [Check RCC space and confirm cleanup](#dab-cache-fix) | no |
 | CarPlay_installation → Uninstall CarPlay | uninstall mod | no |
 | CarPlay_installation → Remove this menu | deletes the menu | no |
 
@@ -264,6 +265,25 @@ The scripts live on the unit in `/mnt/app/eso/hmi/engdefs/scripts/carplay/` (the
 byte-identical copies of the mods. **Install / update** updates the program files only. Run the
 full setup when the menu or its scripts change. Uninstalling CarPlay
 keeps the menu; **Remove this menu** deletes it (gone after the next reboot).
+
+### DAB cache fix
+
+Use this recovery option only on a DAB unit with low RCC storage. The
+[MIB Wiki procedure](https://github.com/LateAlways/mibwiki-mirror/blob/main/docs/MHI2%20MHI2Q%20Harman%20Aisin/Recovery/DAB%20Cache%20fix/index.md)
+describes slow or repeatedly restarting units with less than 5% free on
+`/mnt/efs-persist`. GEM must still be accessible. Back up the unit before deleting anything.
+
+1. Open **CarPlay-RGI → CarPlay_diagnostics → DAB cache fix (1/2)**.
+   Review the free space and deletion warning. This step leaves the caches intact.
+   If space is adequate, stop here.
+2. To proceed, select **DAB cache fix (2/2)** during the same boot. This permanently
+   removes the contents of RCC `/HBpersistence/irc`, `/HBpersistence/persistence`
+   and MMX `/mnt/ols/rcc/epg`, including subfolders. It also deletes files directly
+   under RCC `/HBpersistence/core`. The four folders, their top-level hidden entries
+   and subfolders under `core` stay in place. The menu makes no backup.
+3. Check the result and remaining space. After **DONE**, select **Reboot unit** in M.I.B.
+   The menu never reboots automatically. If cleanup fails, some files may already
+   have been removed. Run step 1 again before retrying.
 
 ## 🔧 Manual install (without M.I.B.)
 
