@@ -192,6 +192,7 @@ static pthread_mutex_t g_live_lock = PTHREAD_MUTEX_INITIALIZER;
 static const char *g_live_file;
 static const char *g_status_file;
 static int g_live_written;
+static int g_live_most; /* under g_live_lock, identifies the current tee's output window */
 static uint64_t g_live_touch_ms;
 
 static const char *g_source_name = "none";
@@ -232,7 +233,7 @@ static void set_live(int live) {
         }
         /* seq changes on every rewrite: Java counts its own polls since the last change, so
          * a wall-clock step (or a coarse mtime) cannot make a live renderer look stale. */
-        n = snprintf(b, sizeof(b), "pid=%d\nseq=%u\n", (int)getpid(), ++seq);
+        n = snprintf(b, sizeof(b), "pid=%d\nseq=%u\nmost=%d\n", (int)getpid(), ++seq, g_live_most);
         fd = open(g_live_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             if (n > 0) (void)!write(fd, b, (size_t)n);
@@ -897,19 +898,21 @@ static void omx_probe_poll(const struct app *a) {
  * changed: a decoder or frozen picture of the old geometry must go first. */
 static altr_view_t g_aa_default_view;
 
-static int aa_view_refresh(struct source *s, int surface_w, int surface_h) {
+/* Boot-local hardware identification from ScreenModule, independent of AA playback.
+ * A tee may already be connected when Java first identifies the cluster. */
+#define AA_MOST_MARKER "/tmp/aa_cluster_most"
+
+static int aa_view_refresh(struct source *s, int most) {
     const char *path = env_s("ALTR_AA_STREAM_FILE", "/tmp/aa_cluster_stream");
-    altr_view_t v = g_aa_default_view;
+    altr_view_t v;
     char line[64] = {0};
     FILE *f = fopen(path, "r");
     if (f) {
         if (!fgets(line, sizeof(line), f)) line[0] = 0;
         fclose(f);
-        if (!altr_view_from_record(line, surface_w, surface_h, &v)) {
-            fprintf(stderr, "altscreen_render: %s stream record '%.40s' not usable; default view\n", s->name, line);
-            v = g_aa_default_view;
-        }
     }
+    if (!altr_aa_view(line, &g_aa_default_view, most, &v) && line[0])
+        fprintf(stderr, "altscreen_render: %s stream record '%.40s' not usable; default view\n", s->name, line);
     if (!memcmp(&v, &s->view, sizeof(v))) return 0;
     s->view = v;
     render_debug("altscreen_render: %s stream %dx%d view %dx%d at %d,%d shown as %dx%d\n", s->name, v.stream_w,
@@ -1091,6 +1094,8 @@ int main(void) {
         const struct source *s = NULL;
         int fd = -1;
         int view_changed = 0;       /* Android Auto: this session's stream has another geometry */
+        int most = 0;
+        uint64_t next_most_check = 0;
         int upgrade = 0;            /* planned reconnect from software to hardware decode */
         int dropped = 0;            /* waiting: stream discarded or decoder state lost, resume needs a reconnect */
         omx_probe_poll(&a);
@@ -1113,7 +1118,10 @@ int main(void) {
             continue;
         }
         /* src[1] is Android Auto: its hook says which stream this phone session sends. */
-        if (s - src == 1) view_changed = aa_view_refresh(&src[1], a.surface_w, a.surface_h);
+        if (s - src == 1) {
+            most = access(AA_MOST_MARKER, F_OK) == 0;
+            view_changed = aa_view_refresh(&src[1], most);
+        }
         (void)view_changed;
 #ifdef PLATFORM_QNX
         /* A connection is not a new stream yet: the frozen picture of the same source stays
@@ -1130,7 +1138,19 @@ int main(void) {
             a.live_hold_until_ms = 0;
             set_live(0);
         }
+        /* Hardware creates its own window from s->view. Resize the software
+         * fallback too, including a return to CarPlay after a MOST AA session. */
+        if (a.surface_w != altr_view_out_w(&s->view) || a.surface_h != altr_view_out_h(&s->view)) {
+            gl_shutdown(&a);
+            a.surface_w = altr_view_out_w(&s->view);
+            a.surface_h = altr_view_out_h(&s->view);
+            fprintf(stderr, "altscreen_render: %s window 99 %dx%d (MOST=%d)\n", s->name, a.surface_w, a.surface_h,
+                    most);
+        }
 #endif
+        pthread_mutex_lock(&g_live_lock);
+        g_live_most = most;
+        pthread_mutex_unlock(&g_live_lock);
         a.src = s;
         a.last_shown_ms = 0;
         a.tee_fd = fd;
@@ -1158,6 +1178,15 @@ int main(void) {
                 goto done;
             }
             omx_probe_poll(&a);
+            /* Late Java startup: reconnect once for a fresh keyframe and window.
+             * Never mutate the view under the decoder callback. */
+            if (s - src == 1 && !most && now_ms() >= next_most_check) {
+                next_most_check = now_ms() + 1000u;
+                if (access(AA_MOST_MARKER, F_OK) == 0) {
+                    fprintf(stderr, "altscreen_render: MOST cluster detected, reopening AA tee\n");
+                    break;
+                }
+            }
 #ifdef PLATFORM_QNX
             /* Frozen picture, and the hold ended before this source sent a new stream. */
             if (a.freeze_until_ms) hw_unfreeze(&a, 0);

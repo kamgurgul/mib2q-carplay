@@ -1,5 +1,6 @@
 package com.luka.carplay.core;
 
+import com.luka.carplay.aa.VcMapViewGate;
 import com.luka.carplay.framework.Log;
 
 import de.audi.app.terminalmode.IContext;
@@ -219,6 +220,43 @@ public final class ScreenClusterHandbackTest {
                 "fps 1");
         check(midBlocked[0] && midBlocked[1], "mid-handback stock writes were not held under ownsTerminal");
         waitUnowned("terminal 1 still owned after mid-handback replay");
+
+        /* #122: a colour MOST display has a single map window and no VC KDK
+         * backings. Exercise the worker without publishing to the unit's /tmp. */
+        for (int variant : new int[] {0, 1, 2}) {
+            IFrameworkAccess access = proxy(IFrameworkAccess.class, "getSysConst", variant);
+            FrameworkRef platform = new FrameworkRef(proxy(IContext.class, "getFramework", access));
+            check(
+                    ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_ANDROID_AUTO) == (variant == 1),
+                    "wrong AA profile for sysConst 541=" + variant);
+            check(!ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_CARPLAY), "AA profile applied to CarPlay");
+        }
+        staticField("stockCtxRequest", Integer.valueOf(-1));
+        staticField("stockRateRequest", Integer.valueOf(-1));
+        check(screen.start(fw), "screen start (MOST)");
+        staticField("mostAndroidAuto", Boolean.TRUE);
+        ScreenModule.setNavActive(true);
+        expect("guidance without video claimed MOST");
+        ScreenModule.setAltScreenActive(true);
+        expect("MOST with guidance", "ctx 72", "ctx 81", "fps 10");
+        ScreenModule.onSteeringWheelLongPress();
+        expect("MOST Audi map choice", "fps 0", "ctx 72", "fps 10");
+        check(!VcMapViewGate.onStockGalState(null, true), "mobile-device warning covered the Audi map");
+        ScreenModule.onSteeringWheelLongPress();
+        expect("MOST phone map choice", "ctx 72", "ctx 81", "fps 10");
+        ScreenModule.setNavActive(false);
+        expect("ending guidance interrupted MOST video");
+        ScreenModule.setNavActive(true);
+        ScreenModule.setAltScreenActive(false);
+        expect("MOST video lost during guidance", "fps 0", "ctx 72", "fps 10");
+        ScreenModule.setAltScreenActive(true);
+        expect("MOST video resumed", "ctx 72", "ctx 81", "fps 10");
+        check(!ScreenModule.admitStockContext(76) && !ScreenModule.admitStockRate(1), "MOST stock requests leaked");
+        screen.stop();
+        expect("MOST hand-back", "fps 0", "ctx 76", "fps 1");
+        check(VcMapViewGate.onStockGalState(null, true), "MOST gate leaked after disconnect");
+        check(screen.start(fw) && !ScreenModule.isMostAndroidAuto(), "MOST profile survived owner change");
+        screen.stop();
 
         System.out.println(
                 "ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "

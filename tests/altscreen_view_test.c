@@ -101,6 +101,23 @@ int main(void) {
         CHECK(altr_view_out_w(&cp) == 1440 && altr_view_out_h(&cp) == 540, "default output size");
     }
 
+    /* #122: MOST scales the entire phone viewport, including for a late Java marker.
+     * The next session must still validate against the original cockpit geometry. */
+    {
+        altr_view_t defaults = {1920, 1080, 240, 270, 1440, 540, 1440, 540}, v;
+        CHECK(altr_aa_view("1920 1080 1440 540", &defaults, 1, &v) && v.crop_x == 240 && v.crop_y == 270 &&
+                  v.view_w == 1440 && v.view_h == 540 && altr_view_out_w(&v) == 800 && altr_view_out_h(&v) == 298,
+              "MOST wired crop and window");
+        CHECK(altr_aa_view("1280 720 1280 480", &defaults, 1, &v) && v.crop_x == 0 && v.crop_y == 120 &&
+                  v.view_w == 1280 && v.view_h == 480 && v.out_w == 800 && v.out_h == 298,
+              "MOST wireless");
+        CHECK(!altr_aa_view("1280 720 1280 540", &defaults, 1, &v) && v.crop_x == 240 && v.view_w == 1440 &&
+                  v.out_w == 800 && v.out_h == 298,
+              "MOST invalid record fallback");
+        CHECK(altr_aa_view("1280 720 1280 480", &defaults, 0, &v) && v.out_w == 1440 && v.out_h == 540,
+              "FPK window changed");
+    }
+
     /* A smaller picture than the view (phone fell back to 720p) is shown whole. */
     in = frame(1280, 720);
     CHECK(altr_frame_crop(&in, &aa, &out) == 0 && out.width == 1280 && out.y == Y, "small picture not passed through");

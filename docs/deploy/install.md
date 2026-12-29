@@ -108,8 +108,9 @@ flowchart TB
 
 **Compatibility.** Requirements:
 
-- an MHI2Q unit with a fully digital instrument cluster (Audi virtual cockpit). Analog clusters
-  aren't supported;
+- an MHI2Q unit with a fully digital instrument cluster (Audi virtual cockpit). The
+  [experimental Android Auto map](../android-auto/overview.md#analogue-dials-with-a-colour-most-map)
+  also targets analogue clusters with a colour display that already shows the Audi map over MOST.
 - the latest firmware available for the unit, flashed before installing.
 
 **The installer doesn't check the firmware train.** Release jars contain HMI classes built against

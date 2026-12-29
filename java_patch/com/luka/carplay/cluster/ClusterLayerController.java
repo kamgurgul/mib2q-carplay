@@ -23,6 +23,7 @@
  */
 package com.luka.carplay.cluster;
 
+import com.luka.carplay.core.ScreenModule;
 import com.luka.carplay.framework.Log;
 
 import de.audi.tghu.fwhmi.IDisplayManagerKombiControl;
@@ -340,13 +341,28 @@ public final class ClusterLayerController {
         boolean stockVisible;
         int stockOpacity;
         Geometry geometry;
+        boolean most = ScreenModule.isMostAndroidAuto();
         synchronized (LOCK) {
-            if (!haveLayout || lastDm == null) return;
+            if (lastDm == null || (!most && !haveLayout)) return;
             dm = lastDm;
             terminal = lastTerminal;
             stockVisible = lastStockVisible;
             stockOpacity = lastStockOpacity;
             geometry = lastGeometry;
+        }
+        if (most) {
+            /* The renderer sizes 99 to the entire colour DIS map window. No VC
+             * layout offsets, maneuver plane or stock KDK backgrounds here. */
+            try {
+                boolean shown = ScreenModule.isConnected() && ScreenModule.isAltScreenShown();
+                if (shown) dm.setPosition(VIDEO, terminal, 0, 0);
+                dm.setOpacity(VIDEO, terminal, shown ? 100 : 0);
+                errorLogged = false;
+            } catch (Throwable t) {
+                if (!errorLogged) Log.w("ClusterLayers", "MOST video layer failed: " + t);
+                errorLogged = true;
+            }
+            return;
         }
         applyNow(dm, terminal, geometry, stockVisible, stockOpacity);
     }

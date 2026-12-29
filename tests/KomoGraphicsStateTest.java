@@ -1,5 +1,6 @@
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.core.FrameworkRef;
+import com.luka.carplay.core.ScreenModule;
 import com.luka.carplay.framework.Log;
 import com.luka.carplay.rgd.BAPBridge;
 
@@ -56,15 +57,15 @@ public final class KomoGraphicsStateTest {
         Field uf = Unsafe.class.getDeclaredField("theUnsafe");
         uf.setAccessible(true);
         Unsafe unsafe = (Unsafe) uf.get(null);
+        final int[] variant = {2};
         IFrameworkAccess fw =
                 (IFrameworkAccess)
                         Proxy.newProxyInstance(
                                 IFrameworkAccess.class.getClassLoader(),
                                 new Class<?>[] {IFrameworkAccess.class},
                                 (proxy, method, values) -> {
-                                    // FPK, no actual map surface on this host.
                                     if (method.getName().equals("getSysConst"))
-                                        return ((Integer) values[0]) == 541 ? 2 : 0;
+                                        return ((Integer) values[0]) == 541 ? variant[0] : 0;
                                     if (method.getReturnType() == Integer.TYPE) return 0;
                                     if (method.getReturnType() == Boolean.TYPE) return false;
                                     throw new AssertionError("Unexpected framework dependency: " + method);
@@ -101,6 +102,20 @@ public final class KomoGraphicsStateTest {
                 check(service.rates.isEmpty(), "FPK received MOST pacing updates");
             }
         }
-        System.out.println("KomoGraphicsStateTest: FPK leaves stock graphics state untouched, repeat/fallback PASS");
+        // #122: a live MOST map must survive teardown of the unrelated maneuver renderer.
+        variant[0] = 1;
+        Field most = ScreenModule.class.getDeclaredField("mostAndroidAuto");
+        most.setAccessible(true);
+        most.setBoolean(null, true);
+        set(view, "dataRate", 2);
+        set(view, "gfxAvailable", true);
+        for (boolean fallback : new boolean[] {false, true}) {
+            set(bridge, "komoService", fallback ? null : komo);
+            force.invoke(bridge, false);
+            check(field(view, "dataRate").getInt(view) == 2, "MOST map rate lost");
+            check(field(view, "gfxAvailable").getBoolean(view), "MOST map disabled");
+            check(service.rates.isEmpty(), "MOST map rate overridden");
+        }
+        System.out.println("KomoGraphicsStateTest: FPK and AA MOST leave stock graphics state untouched PASS");
     }
 }

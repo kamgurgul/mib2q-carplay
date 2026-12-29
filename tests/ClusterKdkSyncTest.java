@@ -11,6 +11,7 @@ import java.util.*;
 public final class ClusterKdkSyncTest implements InvocationHandler {
     final Map opacity = new HashMap();
     int cropWidth;
+    int videoX = -1, videoY = -1;
 
     static void check(boolean b, String message) {
         if (!b) throw new AssertionError(message);
@@ -23,6 +24,10 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
     }
 
     public Object invoke(Object proxy, Method method, Object[] args) {
+        if (method.getName().equals("setPosition") && (Integer) args[0] == 99) {
+            videoX = (Integer) args[2];
+            videoY = (Integer) args[3];
+        }
         if (method.getName().equals("setOpacity")) opacity.put(args[0], args[2]);
         if (method.getName().equals("setCropping")) cropWidth = ((Integer) args[4]).intValue();
         Class type = method.getReturnType();
@@ -54,6 +59,18 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
         field("connected", Boolean.TRUE);
         field("navActive", Boolean.TRUE);
         ClusterLayerController.bind(dm, 1);
+        field("mostAndroidAuto", Boolean.TRUE);
+        field("altScreenActive", Boolean.TRUE);
+        field("smallScreenViewArea", Boolean.TRUE);
+        ClusterLayerController.reapply();
+        check(capture.videoX == 0 && capture.videoY == 0, "MOST map must fill the window at 0,0");
+        check(capture.opacity.size() == 1 && capture.opacity(99) == 100, "MOST must touch only video without a layout");
+        field("altScreenActive", Boolean.FALSE);
+        ClusterLayerController.reapply();
+        check(capture.opacity.size() == 1 && capture.opacity(99) == 0, "MOST video not hidden");
+        field("mostAndroidAuto", Boolean.FALSE);
+        field("smallScreenViewArea", Boolean.FALSE);
+        capture.opacity.clear();
         ClusterLayerController.onVcPresentation(true);
         ClusterLayerController.onVcVisibility(true);
         check(capture.opacity.isEmpty(), "do not show a popup until the actual KDK layout is known");

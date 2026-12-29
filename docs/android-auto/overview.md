@@ -172,9 +172,10 @@ flowchart LR
   This needs the rich messages; a legacy-only app/receiver retains its normal turn guidance
   with no invented trip values.
 - `altscreen_render`: one renderer for both phone types. It tries the CarPlay tee, then the
-  Android Auto tee. For Android Auto it opens the hardware decoder at 1920x1080 and blits the
-  centred 1440x540 viewport 1:1 into window 99 (no scaling); the FFmpeg fallback crops the same
-  rectangle. For Android Auto, liveness lasts for the whole tee connection after the first
+  Android Auto tee. The hardware blitter and FFmpeg/GLES fallback both crop the centred
+  Android Auto viewport and scale it to window 99. Wired AA on Virtual Cockpit is 1:1.
+  The [experimental MOST map](#analogue-dials-with-a-colour-most-map) uses a smaller window.
+  For Android Auto, liveness lasts for the whole tee connection after the first
   picture: the phone sends about one picture every 6 s while its map is still, and a timeout
   made the cockpit blink between the phone map and the Audi map (car log 020). A failed
   Android Auto hardware decode switches off only its own marker. The hardware decoder opens at
@@ -274,6 +275,30 @@ A zero at main-screen start is a snapshot. If the cluster video channel stays cl
 throughout the session, the renderer has no phone video to draw. On phones offering an
 instrument-cluster display preference in Android Auto, select full map, reconnect, and start
 a route. Compare wired and wireless on the same phone if the channel stays closed.
+
+## Analogue dials with a colour MOST map
+
+Experimental for [#122](https://github.com/kamgurgul/mib2q-carplay/issues/122), pending an
+in-car test on the A4 B9 P5092. The cluster must already show a moving Audi navigation map.
+Install the matching `carplay_hook.jar` and `altscreen_render` together. This change only
+affects Android Auto and requires no new setting.
+
+On a MOST map cluster (`Util.isClusterMapMOST`, normally `sysConst(541)=1`), Java writes
+`/tmp/aa_cluster_most` for the boot. The renderer scales the whole AA viewport into window
+99 at 800×298. That size is an estimate based on the reported boot windows and a
+[colour DIS on an older MHI2 A4](https://github.com/mib2h/mib2h-cluster-map/issues/304).
+Java waits for `most=1` in the renderer heartbeat, then requests context 81 at 10 fps.
+Guidance stays on BAP. The Virtual Cockpit maneuver overlay and its backgrounds are absent.
+Losing video or selecting the Audi map returns control to stock.
+
+To test while parked, enable verbose logging before connecting the phone. Check the Audi map
+first, then the AA map with guidance off, during a route and after ending the route. Disconnect
+and check that the Audi map returns. If the screen stays blank, use *Save logs to SD* before
+rebooting. Look for `Android Auto MOST map` in `carplay_java.log`, `window 99 800x298` in
+`altscreen_render.log` and `cluster -> ctx 81` in the Java log. If shell access is available,
+capture `dmdt gs`, `dmdt gd` and `dmdt gc` with the Audi map visible and again while blank.
+Compare displayable 33's size with 99 and check which context the cluster actually uses.
+To disable the trial, switch *Android Auto cluster map* off and reconnect.
 
 ## Wireless: 720p cluster stream
 

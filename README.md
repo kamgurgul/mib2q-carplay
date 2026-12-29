@@ -144,6 +144,12 @@ CarPlay or Android Auto automatically.
 Developed and tested on an **Audi A5 (F5) with MU1329** (`MHI2Q_ER_AUG22_P5152`) firmware. Check
 [Supported units](#supported-units) before installing on anything else.
 
+**Experimental Android Auto map for analogue dials** ([#122](https://github.com/kamgurgul/mib2q-carplay/issues/122)).
+This change needs a colour display that already shows the Audi navigation map over MOST.
+It selects an 800×298 map automatically and still needs in-car testing. If the screen stays
+blank, switch *Android Auto cluster map* off and reconnect the phone. See the
+[test and logging steps](docs/android-auto/overview.md#analogue-dials-with-a-colour-most-map).
+
 ## Supported units
 
 Units the mod has been run on, one row per firmware train with every car reported on it.

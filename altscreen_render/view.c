@@ -9,6 +9,18 @@
 
 #include <stdio.h>
 
+int altr_aa_view(const char *text, const altr_view_t *defaults, int most, altr_view_t *v) {
+    int valid = altr_view_from_record(text, defaults->out_w, defaults->out_h, v);
+    if (!valid) *v = *defaults;
+    /* Window 33 on the colour DIS is expected to be 800x298 (#122). Keep the
+     * whole 8:3 view, including the cards, with a two-row squeeze vs 800x300. */
+    if (most) {
+        v->out_w = 800;
+        v->out_h = 298;
+    }
+    return valid;
+}
+
 int altr_view_from_record(const char *text, int out_w, int out_h, altr_view_t *v) {
     int sw, sh, vw, vh;
     char extra;

@@ -81,6 +81,10 @@ static inline int altr_view_out_h(const altr_view_t *v) {
  * shape than the window (it would be shown distorted). */
 int altr_view_from_record(const char *text, int out_w, int out_h, altr_view_t *v);
 
+/* Validate the record in cockpit coordinates before choosing the display's window.
+ * Returns 0 when using the startup crop instead. Both paths support MOST. */
+int altr_aa_view(const char *text, const altr_view_t *defaults, int most, altr_view_t *v);
+
 /* out = the part of in that v shows, sharing in's planes (no copy). The crop is
  * clamped into the picture and kept on even (chroma) coordinates; a picture
  * smaller than the view is passed through whole. Returns 1 when out is a crop,
