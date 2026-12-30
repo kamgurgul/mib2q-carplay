@@ -182,7 +182,7 @@ int aa_nav_state_to_legacy(const unsigned char *in, unsigned n, unsigned char *o
 
 /* 0x8006 steps[0].maneuver as sent by the phone: ManeuverType, roundabout exit number and exit angle, -1 = field
  * absent. Diagnostics only: types unknown to legacy_event() all become event 0. Returns 0 without a step. */
-int aa_nav_state_maneuver(const unsigned char *in, unsigned n, int out[3]) {
+static int nav_state_maneuver(const unsigned char *in, unsigned n, int out[3]) {
     pb b = {in, in + n}, s, x, y;
     unsigned f, w;
     uint64_t v;
@@ -389,7 +389,7 @@ static void lanes_publish(const unsigned char *body, unsigned n) {
 /* The phone's own maneuver values, only when they changed. No road names: this log is attached to public issues. */
 static void maneuver_log(const unsigned char *body, unsigned n) {
     int m[3];
-    if (!aa_verbose || !aa_nav_state_maneuver(body, n, m) || !memcmp(m, maneuver_last, sizeof(m))) return;
+    if (!aa_verbose || !nav_state_maneuver(body, n, m) || !memcmp(m, maneuver_last, sizeof(m))) return;
     memcpy(maneuver_last, m, sizeof(m));
     if (maneuver_logged++ < 128)
         aa_debug("navxlate.maneuver type=%d exit=%d angle=%d -> event=%d", m[0], m[1], m[2],

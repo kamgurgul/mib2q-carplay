@@ -118,7 +118,7 @@ static int maneuver_of(int type, int exitn, int angle, int out[3]) {
     tagb(&step, 1, &m);
     tagb(&st, 1, &step);
     tagb(&st, 1, &step);
-    return aa_nav_state_maneuver(st.b, st.n, out);
+    return nav_state_maneuver(st.b, st.n, out);
 }
 static void maneuvers(void) {
     int o[3];
@@ -129,9 +129,9 @@ static void maneuvers(void) {
     assert(maneuver_of(32, 3, -1, o) && o[0] == 32 && o[1] == 3 && o[2] == -1);
     assert(maneuver_of(33, 2, 180, o) && o[0] == 33 && o[1] == 2 && o[2] == 180);
     assert(maneuver_of(-1, -1, -1, o) && o[0] == -1);
-    assert(!aa_nav_state_maneuver((const unsigned char *)"", 0, o));
+    assert(!nav_state_maneuver((const unsigned char *)"", 0, o));
     /* truncated maneuver: no read past the end */
-    assert(aa_nav_state_maneuver((const unsigned char *)"\x0a\x04\x0a\x02\x08\xff", 6, o) && o[0] == -1);
+    assert(nav_state_maneuver((const unsigned char *)"\x0a\x04\x0a\x02\x08\xff", 6, o) && o[0] == -1);
 }
 static void lanes(void) {
     char text[NAV_LANES_BODY], rec[NAV_LANES_REC];
