@@ -157,7 +157,7 @@ flowchart LR
   1280x720, margins 0x240 -> a centred 1280x480 viewport, see *Wireless: 720p cluster stream*)
   and an input endpoint for display 1. It requests protocol 4.3 and tells the 2016 receiver 1.7, drops the receiver's
   "unexpected message" reply, translates the new navigation messages to the legacy pair, and
-  sends the dark theme and the view's safe area (0x8009 on every view change). Frames go to a
+  sends the selected theme and the view's safe area (0x8009 on every view change). Frames go to a
   loopback tee that keeps the AUs since the last keyframe, so a renderer that connects late
   starts on a keyframe. The tee's writer thread blocks SIGPIPE, so a renderer that closes its
   end costs only that connection, never `gal` (issue #48). Before `gal`'s own main-screen
@@ -235,9 +235,9 @@ and the hook scales the value for the active cockpit view, as before.
 ### Marker files
 
 They apply on the next phone connection, except the first row, which needs a reboot, and the
-two focus switches (pause while hidden, key frame on demand), which are read live. *Android Auto cluster map* and *day/night* are
-also in the MMI (*Connection manager → Options → CarPlay settings*, from 1.5); both menus write
-the same files.
+two focus switches (pause while hidden, key frame on demand), which are read live.
+*Connection manager → Options → CarPlay settings → Android Auto maps* and GEM share
+the files for the cluster map and map theme. The MMI offers two extra theme choices from 1.9.
 
 | File | Effect |
 |---|---|
@@ -245,7 +245,7 @@ the same files.
 | `/mnt/app/root/aa_cluster.off` | no cluster display (M.I.B./GEM: *Android Auto cluster map OFF*) |
 | `/mnt/app/root/aa_cluster.abi_trial` | run the hook on a receiver without a profile (testing only; `gal` may crash) |
 | `/mnt/app/root/aa_cluster.navxlate_off` / `.relayout_off` | leave new nav messages alone / no layout updates |
-| `/mnt/app/root/aa_cluster.daynight` | opt-in: cluster map Light by day, Dark by night from the MMI day/night design (GEM: *Android Auto cluster day/night*; picked at phone connect) |
+| `/mnt/app/root/aa_cluster.daynight` | Cluster map theme. Absent = Night, empty = Follow MMI, `day` = Day, `auto` = Automatic (experimental). GEM switches between Night and Follow MMI. |
 | `/mnt/app/root/aa_cluster.turncard_off` | no menu (1.6, issue #56): the navigation app keeps its own turn card on the cluster map during route guidance too, next to the car's arrow. Without it, while route guidance is on (no `carplay_rgd.disabled`), the UiConfig lists the turn card as drawn by the car (field 5 = `[5]`, `UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE`) and the app leaves its card out. Read at phone connect and kept for the session; `uiconfig.set ... turncard=car|phone` in `aa_cluster_hook.log`. The 1.5 opt-in marker `aa_cluster.turncard` is no longer read |
 | `/mnt/app/root/aa_cluster.keyframe_refocus_off` | key frame on demand OFF (GEM *Android Auto cluster key frame on demand*, default ON from 1.6, issue #79). By default, when the renderer needs a key frame the tee no longer holds (or one after a picture the tee had to drop), the cluster sink reports NATIVE and 200 ms later PROJECTED video focus, so the phone restarts the stream with a key frame; at most every 10 s, and again only while the renderer still has none. #79 log 001: map back ~4 s after a switch to the MMI instead of ~1 min, session kept. The 1.5 opt-in file `aa_cluster.keyframe_refocus` is no longer read; the 1.6 installer removes it |
 | `/mnt/app/root/cluster_video.pause_hidden` | opt-in, experimental (1.5), shared with CarPlay: NATIVE video focus while the cockpit shows no phone map (Java writes `/tmp/aa_cluster_hidden`), PROJECTED when it is back (GEM *Pause cluster map while hidden*, MMI *Pause Hidden Cluster Map*) |
@@ -335,14 +335,15 @@ phone's own log (`adb logcat` during a wireless session) is the next thing to re
 - No zoom of the phone's cluster map: Android Auto has no zoom command for the cluster
   display and ignores rotary input there. (The fork's workaround, rescaling the safe area,
   only reframed the map and was removed.)
-- Dark map by default: the Light and Automatic themes on the cluster display crashed Android
-  Auto on the phone (upstream on-car runs). `aa_cluster.daynight` opts in to Light by day:
-  Java writes the MMI day/night design (stock `NightDayModeHandler`) to
-  `/tmp/aa_cluster_theme`, and the hook sends it **at connect only**. Changing the theme in a
-  running session (a `0x8009` layout update with a new theme) dropped the phone's Android Auto
-  session ~2 s later on the car (issue #19; a `0x8009` for a view change is fine), so every
-  layout update keeps the session's connect-time theme and a day/night change applies from the
-  next phone connect (`theme.deferred` in `aa_cluster_hook.log`).
+- Choose *CarPlay settings → Android Auto maps → Map theme* and reconnect the phone.
+  **Night** (default) and **Day** request a fixed theme. **Follow MMI** uses the design
+  that `NightDayModeHandler` publishes in `/tmp/aa_cluster_theme` when the phone connects.
+  **Automatic (experimental)** sends [UiConfig field 4](https://github.com/mrmees/open-android-auto/blob/main/docs/channels/video.md)
+  with value 0 and lets the phone decide whether to switch during the session.
+  Earlier on-car tests saw crashes with Light and Automatic. If Android Auto drops out,
+  select Night and reconnect. Each `0x8009` layout update repeats the original theme value
+  because changing it mid-session caused disconnects ([#19](https://github.com/kamgurgul/mib2q-carplay/issues/19)).
+  The hook logs pending changes as `theme.deferred` in `aa_cluster_hook.log`.
 - One turn card during a route: with route guidance on, the hook tells the phone that the car
   draws the turn card (UiConfig field 5, value 5; known from APK analysis in
   [open-android-auto](https://github.com/mrmees/open-android-auto), not from a Google
@@ -379,4 +380,4 @@ phone's own log (`adb logcat` during a wireless session) is the next thing to re
   when it ends. With *key frame on demand* on, #79's car log 001 shows the phone restarting the
   cluster stream with a key frame about 0.7 s after the bounce, ~4 s after the switch in all.
 - Not ported from upstream: touchpad input on the cluster display, the turn card and the 720p
-  band mode. The cockpit options (cluster map, day/night) are in the MMI CarPlay settings.
+  band mode. The cockpit options (cluster map, map theme) are in the MMI CarPlay settings.

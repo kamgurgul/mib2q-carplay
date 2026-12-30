@@ -1,5 +1,13 @@
 # mib2q-carplay 1.9 (unreleased)
 
+## Android Auto cluster map theme
+
+Open *CarPlay settings → Android Auto maps → Map theme* and reconnect the phone after
+choosing a theme. **Night** (default) and **Day** keep the map dark or light.
+**Follow MMI** uses the MMI theme at connection, as the old ON setting did.
+**Automatic (experimental)** lets Android Auto choose. Live switching needs in-car
+testing. If the phone disconnects, select **Night** and reconnect.
+
 ## Analogue dials with a colour map display (experimental)
 
 If the display between the dials already shows a moving Audi navigation map over MOST,

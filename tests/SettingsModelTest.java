@@ -73,6 +73,16 @@ public final class SettingsModelTest {
             for (int i = 0; i < page.keys.length; i++) {
                 if (menu.getChild(i) != screen.findViews(2500500 + page.keys[i])[0])
                     throw new AssertionError("unbound setting " + page.keys[i]);
+                if (page.keys[i] == CarPlaySettings.AA_DAYNIGHT) {
+                    MenuItemController theme = (MenuItemController) menu.getChild(i);
+                    String[] labels = {"Night", "Day", "Follow MMI", "Automatic (experimental)"};
+                    if (theme.getType() != MenuItemController.TYPE_COMBO_BOX
+                            || theme.getTextIds().length != labels.length)
+                        throw new AssertionError("Android Auto map theme selector");
+                    for (int j = 0; j < labels.length; j++)
+                        if (!labels[j].equals(factory.getText(theme.getTextIds()[j])))
+                            throw new AssertionError("Android Auto theme label " + j);
+                }
             }
             KeyEvent back = new KeyEvent(null, KeyEvent.KEY_PRESSED, KeyEvent.KEY_BACK, 0);
             ((MenuItemController) menu.getChild(page.keys.length - 1)).keyPressed(back);

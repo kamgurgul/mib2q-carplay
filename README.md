@@ -122,9 +122,14 @@ CarPlay or Android Auto automatically.
   | Wireless connections | Wireless CarPlay, wireless Android Auto and car Wi-Fi internet, when wireless is installed |
   | Console keys | Short presses, hold for car function and assignments for MENU, NAV, MEDIA, TEL and RADIO |
   | Audio | Spatial Audio, UpMix, center, bass, listening position, volume matching and peak protection |
-  | Android Auto maps | Cluster map and day/night mode |
+  | Android Auto maps | Cluster map and map theme |
   | Cluster map video | Pause while hidden, hardware decoding and frame rate (30 or 60 fps) |
 
+- **Android Auto map theme.** In *CarPlay settings → Android Auto maps → Map theme*,
+  choose **Night** (default), **Day**, **Follow MMI** (uses the MMI theme at connection)
+  or **Automatic (experimental)** (lets the phone choose). Reconnect the phone to apply
+  the change. Live switching in Automatic depends on the phone and app. If Android Auto
+  disconnects, select Night and reconnect. This setting only affects the cluster map.
 - **Android Auto.** The Google Maps / Waze map video on the cluster (following the Large,
   Classic and Sport cockpit layouts), the same turn arrow, distance, lanes, route text and
   HUD as CarPlay, and Android Auto cover art. While *Route guidance* is ON the phone is told
@@ -459,7 +464,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Wired Android Auto UpMix ON / OFF | Under **Android_Auto_audio** in the [1.8 output trial](docs/android-auto/spatial-audio.md#compare-stereo-and-upmix). Default ON. Switch OFF for stereo and reconnect over USB. | no |
 | Audio measurements ON / OFF | Under **Android_Auto_audio** in the output trial. Default OFF. [Measure stereo or UpMix](docs/android-auto/spatial-audio.md#measure-wired-playback) on the next USB connection with the cluster map enabled. | no |
 | Android Auto audio probe ON / OFF | Under **Android_Auto_audio**. [Log media negotiation and playback timing](docs/android-auto/spatial-audio.md#capture-a-baseline) on supported receivers. Default OFF. Keep the Android Auto cluster map on, reconnect the phone, play music and use **Save logs to SD**. Check the setting under **Cluster video status**. | no |
-| Android Auto cluster day/night ON / OFF | opt-in, experimental: the Android Auto cluster map follows the MMI day/night design instead of always dark (picked at each phone connect) | no |
+| Android Auto cluster day/night ON / OFF | ON selects Follow MMI, OFF selects Night. Using this toggle replaces any Day or Automatic selection in the MMI. Reconnect to apply. | no |
 | Android Auto cluster key frame on demand ON / OFF | default ON (1.6): when the cluster map needs a key frame, ask the phone for one (video focus bounce, at most every 10 s) instead of waiting up to a minute or two for its next one, as after every switch between Android Auto and the MMI menus ([#79](https://github.com/kamgurgul/mib2q-carplay/issues/79)). OFF writes `/mnt/app/root/aa_cluster.keyframe_refocus_off`; turn it off if Android Auto drops right after such a switch | no |
 | Siri on short voice-key press ON / OFF | opt-in: with CarPlay connected a short press of the wheel voice key opens Siri instead of the car's voice control (default OFF; applies at once) | no |
 | Assistant on short voice-key press ON / OFF | Under **Android_Auto_controls**. Tap the steering-wheel voice key to start the connected Android Auto phone's assistant. Default OFF keeps Audi voice control. No reconnect needed. | no |

@@ -80,6 +80,8 @@ public final class CarPlaySettings {
         1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 2, 4, 5, 4, 1, UPMIX_NATURAL, 0, 1, 1, 0, 0, 0
     };
     private static final String[] LAYOUTS = {"", "left", "top", "right"};
+    /* Night removes the file. The old empty GEM and MMI markers still mean Follow MMI. */
+    private static final String[] AA_THEMES = {null, "day", "", "auto"};
     private final File root, temporary;
 
     public CarPlaySettings(File root, File temporary) {
@@ -96,6 +98,7 @@ public final class CarPlaySettings {
     }
 
     public static int choices(int key) {
+        if (key == AA_DAYNIGHT) return AA_THEMES.length;
         if (key >= MENU && key <= RADIO) return 6;
         if (key == UPMIX) return 4;
         if (key == PREVIEW || key == PREVIEW_TIMING || (key >= CENTER && key <= SEAT)) return 3;
@@ -129,7 +132,7 @@ public final class CarPlaySettings {
     }
 
     private static boolean onMarker(int key) {
-        return key == ALWAYS_DARK || key == AA_DAYNIGHT || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
+        return key == ALWAYS_DARK || key == PAUSE_HIDDEN || key == WIFI_INTERNET;
     }
 
     /** Settings that change the CarPlay cluster URL (the hook re-sends showUI for them). */
@@ -179,6 +182,10 @@ public final class CarPlaySettings {
         }
         if (onMarker(key)) return f.exists() ? 1 : 0;
         String text = read(f);
+        if (key == AA_DAYNIGHT) {
+            for (int i = 1; i < AA_THEMES.length; i++) if (AA_THEMES[i].equals(text)) return i;
+            return DEFAULTS[key];
+        }
         if (key == LAYOUT) {
             for (int i = 1; i < LAYOUTS.length; i++)
                 if (LAYOUTS[i].equals(text) || (LAYOUTS[i] + "Aligned").equals(text)) return i;
@@ -217,6 +224,7 @@ public final class CarPlaySettings {
         }
         if (value != DEFAULTS[key]) {
             if (key == PREVIEW) text = value == 2 ? "hidden" : "";
+            else if (key == AA_DAYNIGHT) text = AA_THEMES[value];
             else if (valueFile(key)) text = Integer.toString(value);
             else if (offMarker(key) || onMarker(key)) text = "";
             else if (key == LAYOUT) text = LAYOUTS[value];

@@ -1,7 +1,6 @@
 /*
  * AaClusterTheme — tells the Android Auto gal hook whether the MMI shows its day or night
- * design, so the opt-in cluster day/night theme (marker /mnt/app/root/aa_cluster.daynight,
- * aa_uiconfig.c) can send the phone Light by day and Dark by night.
+ * design. Only Follow MMI uses this record. Automatic lets the phone choose the theme.
  *
  * /tmp/aa_cluster_theme is one fixed 6-byte record rewritten in place ("day  \n" or
  * "night\n"), for the same reason as AaClusterView: /tmp is /dev/shmem, no truncate-safe

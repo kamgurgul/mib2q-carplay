@@ -217,7 +217,11 @@ public final class CarPlaySettingsUi {
         "seat_all",
         "seat_left",
         "seat_right",
-        "key_playing_radio"
+        "key_playing_radio",
+        "aa_theme_night",
+        "aa_theme_day",
+        "aa_theme_mmi",
+        "aa_theme_auto"
     };
     private static final int[][] CHOICES = {
         null,
@@ -231,7 +235,12 @@ public final class CarPlaySettingsUi {
         {39, 40, 41},
         null,
         null,
-        null,
+        {
+            textOffset("aa_theme_night"),
+            textOffset("aa_theme_day"),
+            textOffset("aa_theme_mmi"),
+            textOffset("aa_theme_auto")
+        },
         null,
         null,
         {42, 43},

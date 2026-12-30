@@ -29,7 +29,7 @@
 #define AA_HIDDEN_PATH "/tmp/aa_cluster_hidden"                 /* Java: "1\n" hidden, "0\n" shown */
 #endif
 #ifndef AA_MARKER_DAYNIGHT
-#define AA_MARKER_DAYNIGHT AA_MARKER_DIR "aa_cluster.daynight"      /* opt-in: theme follows MMI */
+#define AA_MARKER_DAYNIGHT AA_MARKER_DIR "aa_cluster.daynight"      /* absent: night, empty: MMI, day, auto */
 #endif
 #ifndef AA_MARKER_UICONFIG_LEGACY
 /* 1.4 UiConfig: content insets only, in full-frame coordinates (fallback, issue #53) */

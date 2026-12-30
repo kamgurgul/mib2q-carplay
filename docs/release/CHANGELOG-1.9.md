@@ -5,6 +5,9 @@ for upgrade instructions.
 
 ## Cluster maps
 
+- **Android Auto map theme** ([#129](https://github.com/kamgurgul/mib2q-carplay/issues/129)).
+  The MMI now offers Night, Day, Follow MMI and Automatic (experimental). Existing OFF
+  and ON settings carry over as Night and Follow MMI. Reconnect the phone to apply changes.
 - **Analogue dials with a colour MOST display** ([#122](https://github.com/kamgurgul/mib2q-carplay/issues/122)).
   CarPlay AltScreen and Android Auto now scale the phone map to 800×298 on clusters that
   already show the Audi map. The wired Android Auto trial worked with route guidance off.

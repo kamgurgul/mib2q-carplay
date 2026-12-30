@@ -34,10 +34,9 @@
  * ETA pill to the bottom inset, and the fork's Sport value (146, panel row 420) put it behind
  * that bar (issues #41, #53).
  *
- * Theme: dark by default. The fork found that Automatic and Light on the cluster display crash
- * Android Auto on the phone. Opt-in marker aa_cluster.daynight (GEM "Android Auto cluster
- * day/night"): Light by day, Dark by night, from the MMI day/night design that Java writes to
- * /tmp/aa_cluster_theme (com.luka.carplay.aa.AaClusterTheme). Sent at connect only: a theme
+ * Theme: dark by default. The MMI can request Light, follow the MMI design at connect or
+ * let Android Auto choose (Automatic, experimental: some phones dropped the session).
+ * The old empty GEM marker still follows the MMI. Sent at connect only: a theme
  * change in a running session as 0x8009 drops the phone's Android Auto session about 2 s later
  * (issue #19; the same 0x8009 for a view change is fine), so every 0x8009 carries the theme the
  * session connected with and a day/night change applies from the next connect. Missing or
@@ -87,6 +86,7 @@
 #define VIEW_FULL            0
 #define VIEW_CLASSIC         1
 #define VIEW_SPORT           2
+#define UI_THEME_AUTO        0u
 #define UI_THEME_LIGHT       1u
 #define UI_THEME_DARK        2u
 #define UI_ELEMENT_TURN_CARD 5u   /* UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE */
@@ -305,20 +305,32 @@ static void view_insets(int view, int dx, int y, uint32_t in[4]) {
     in[3] = (uint32_t)r;
 }
 
-/* Cluster theme: UI_THEME_DARK unless aa_cluster.daynight is set and Java's record says day.
- * The record is one fixed 6-byte line, "day  \n" or "night\n". */
+/* CarPlaySettings writes the preference atomically. Both an empty GEM file and the
+ * previous MMI's single newline select the day/night record from AaClusterTheme. */
 unsigned aa_theme_state(void) {
-    char v[7] = {0};
-    FILE *f;
-    if (!aa_marker(AA_MARKER_DAYNIGHT)) return UI_THEME_DARK;
+    char v[16];
+    size_t n;
+    FILE *f = fopen(AA_MARKER_DAYNIGHT, "r");
+    if (!f) return UI_THEME_DARK;
+    n = fread(v, 1, sizeof(v), f);
+    if (ferror(f) || n == sizeof(v)) {
+        fclose(f);
+        return UI_THEME_DARK;
+    }
+    fclose(f);
+    while (n && (v[n - 1] == '\n' || v[n - 1] == '\r')) n--;
+    if (n == 4 && !memcmp(v, "auto", 4)) return UI_THEME_AUTO;
+    if (n == 3 && !memcmp(v, "day", 3)) return UI_THEME_LIGHT;
+    if (n) return UI_THEME_DARK;
     f = fopen(AA_THEME_PATH, "r");
     if (!f) return UI_THEME_DARK;
-    if (!fgets(v, sizeof(v), f)) v[0] = 0;
+    n = fread(v, 1, sizeof(v), f);
     fclose(f);
-    return strncmp(v, "day", 3) ? UI_THEME_DARK : UI_THEME_LIGHT;
+    return n == 6 && !memcmp(v, "day  \n", 6) ? UI_THEME_LIGHT : UI_THEME_DARK;
 }
 
 static const char *theme_name(unsigned theme) {
+    if (theme == UI_THEME_AUTO) return "auto";
     return theme == UI_THEME_LIGHT ? "light" : "dark";
 }
 

@@ -18,6 +18,27 @@ public final class CarPlaySettingsTest {
         out.close();
     }
 
+    private static void checkAaThemes(CarPlaySettings s, File root) throws Exception {
+        File theme = new File(root, "root/aa_cluster.daynight");
+        int key = CarPlaySettings.AA_DAYNIGHT;
+        check(CarPlaySettings.choices(key) == 4 && s.get(key) == 0, "AA defaults to Night");
+        write(theme, "");
+        check(s.get(key) == 2, "GEM ON follows MMI");
+        write(theme, "\n");
+        check(s.get(key) == 2, "old MMI ON follows MMI");
+        write(theme, "auto-bad\n");
+        check(s.get(key) == 0, "unknown theme falls back to Night");
+        String[] records = {null, "day\n", "\n", "auto\n"};
+        for (int i = 1; i < records.length; i++) {
+            s.set(key, i);
+            check(
+                    new String(java.nio.file.Files.readAllBytes(theme.toPath()), "UTF-8").equals(records[i]),
+                    "AA hook theme record " + i);
+        }
+        s.set(key, 0);
+        check(!theme.exists() && !CarPlaySettings.changesMapUrl(key), "Night clears AA override only");
+    }
+
     public static void main(String[] args) throws Exception {
         File root = new File(args[0], "app"), tmp = new File(args[0], "tmp");
         check(new File(root, "root").mkdirs() && tmp.mkdirs(), "test directories");
@@ -31,6 +52,7 @@ public final class CarPlaySettingsTest {
             s.set(key, CarPlaySettings.defaultValue(key));
         }
         check(root.list().length == 1 && new File(root, "root").list().length == 0, "defaults remove overrides");
+        checkAaThemes(s, root);
         check(
                 java.util.Arrays.equals(AudioSettings.upmixPayload(), new byte[] {3, 1, 1, 0, 0, 0, 0}),
                 "neutral controls");
@@ -119,7 +141,7 @@ public final class CarPlaySettingsTest {
             "ru", "sl", "sv", "tr", "uk", "zh", "zh_HK"
         };
         Properties english = load("en");
-        check(english.size() == 123, "all UI text keys present");
+        check(english.size() == 127, "all UI text keys present");
         /* Wireless CarPlay & Wireless Android Auto (1.6): on by default (off markers); Car Wi-Fi Internet an on marker. */
         check(
                 s.get(CarPlaySettings.WIRELESS) == 1

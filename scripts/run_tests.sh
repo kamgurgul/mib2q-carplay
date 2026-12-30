@@ -406,7 +406,7 @@ printf '%-32s ' aa_uiconfig_test
 # -rdynamic: the hook finds the fake queueOutgoing via dlsym(RTLD_DEFAULT) (Linux needs the export).
 cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -Wno-unused-function \
     "-DAA_VIEW_PATH=\"$OUT/aa_view\"" "-DAA_FILE_INSETS=\"$OUT/aa_insets\"" "-DAA_FILE_DPI=\"$OUT/aa_dpi\"" \
-    "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" \
+    "-DAA_THEME_PATH=\"$OUT/aa_theme\"" "-DAA_MARKER_DAYNIGHT=\"$OUT/aa_daynight\"" "-DAA_FILE_FPS=\"$OUT/aa_fps\"" \
     "-DAA_STREAM_PATH=\"$OUT/aa_stream\"" \
     tests/aa_uiconfig_test.c -ldl -o "$OUT/aa_uiconfig"
 "$OUT/aa_uiconfig"

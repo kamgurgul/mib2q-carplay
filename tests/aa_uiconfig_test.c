@@ -4,12 +4,15 @@
  * issue #53; the 1.4 encoding behind aa_cluster.uiconfig_legacy), the connect-time UiConfig in
  * the VideoConfiguration, the view record Java writes with the stock layout's geometry and how
  * the presets follow it (Q7, issue #53), the density file, the insets override file, the
- * opt-in day/night theme and the turn-card flag with its opt-out (issue #56).
+ * cluster map themes and the turn-card flag with its opt-out (issue #56).
  * Build with -DAA_VIEW_PATH / -DAA_FILE_INSETS / -DAA_FILE_DPI / -DAA_THEME_PATH pointing at a
- * temp dir.
+ * temp dir, including -DAA_MARKER_DAYNIGHT.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#ifndef AA_MARKER_DAYNIGHT
+#error "Set AA_MARKER_DAYNIGHT to a temporary file"
+#endif
 #include "../aa_hook/aa_uiconfig.c"
 
 #undef NDEBUG
@@ -21,7 +24,6 @@ int aa_verbose = 1;
 void aa_log(const char *fmt, ...) {
     (void)fmt;
 }
-static int daynight;          /* aa_cluster.daynight present */
 static int legacy;            /* aa_cluster.uiconfig_legacy present */
 static int turncard_off;      /* aa_cluster.turncard_off present */
 static int rgd_off, rgd_off_tmp;   /* /mnt/app/carplay_rgd.disabled, /tmp/carplay_rgd.disabled */
@@ -29,7 +31,7 @@ static int force_720p, wireless_1080p;   /* aa_cluster.720p, aa_cluster.wireless
 int aa_marker(const char *path) {
     return (force_720p && !strcmp(path, AA_MARKER_720P)) ||
            (wireless_1080p && !strcmp(path, AA_MARKER_WIRELESS_1080P)) ||
-           (daynight && !strcmp(path, AA_MARKER_DAYNIGHT)) || (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
+           (legacy && !strcmp(path, AA_MARKER_UICONFIG_LEGACY)) ||
            (turncard_off && !strcmp(path, AA_MARKER_TURNCARD_OFF)) || (rgd_off && !strcmp(path, AA_MARKER_RGD_OFF)) ||
            (rgd_off_tmp && !strcmp(path, AA_MARKER_RGD_OFF_TMP));
 }
@@ -166,10 +168,12 @@ int main(void) {
 
     /* Day/night record from Java (fixed 6 bytes), honoured only with the opt-in marker. */
     unlink(AA_THEME_PATH);
-    daynight = 0;
+    unlink(AA_MARKER_DAYNIGHT);
     put(AA_THEME_PATH, "day  \n");
     assert(aa_theme_state() == UI_THEME_DARK);   /* no marker */
-    daynight = 1;
+    put(AA_MARKER_DAYNIGHT, "");   /* GEM */
+    assert(aa_theme_state() == UI_THEME_LIGHT);
+    put(AA_MARKER_DAYNIGHT, "\n");   /* MMI */
     assert(aa_theme_state() == UI_THEME_LIGHT);
     put(AA_THEME_PATH, "night\n");
     assert(aa_theme_state() == UI_THEME_DARK);
@@ -177,7 +181,13 @@ int main(void) {
     assert(aa_theme_state() == UI_THEME_DARK);   /* mid-write */
     unlink(AA_THEME_PATH);
     assert(aa_theme_state() == UI_THEME_DARK);   /* no record */
-    daynight = 0;
+    put(AA_MARKER_DAYNIGHT, "day\n");
+    assert(aa_theme_state() == UI_THEME_LIGHT);
+    put(AA_MARKER_DAYNIGHT, "auto\n");
+    assert(aa_theme_state() == UI_THEME_AUTO && !strcmp(theme_name(UI_THEME_AUTO), "auto"));
+    put(AA_MARKER_DAYNIGHT, "auto-bad\n");
+    assert(aa_theme_state() == UI_THEME_DARK);
+    unlink(AA_MARKER_DAYNIGHT);
 
     /* View record from Java; missing or garbled = unknown. The 8-byte record of a jar before
      * 1.5 has no geometry: the B9 values. */
@@ -394,7 +404,7 @@ int main(void) {
         wr(sink, 8, 0x1234u);                 /* router (opaque to the fake) */
         conn_view = 0;
         conn_theme = UI_THEME_DARK;           /* connected at night */
-        daynight = 1;
+        put(AA_MARKER_DAYNIGHT, "\n");
         put(AA_VIEW_PATH, "full   \n");
         put(AA_THEME_PATH, "day  \n");       /* MMI switched to day */
         queued = 0;
@@ -408,7 +418,7 @@ int main(void) {
         assert(queued == 1 && queued_channel == 64);
         assert(queued_msg[0] == 0x80 && queued_msg[1] == 0x09);
         assert(queued_msg[queued_len - 2] == 0x20 && queued_msg[queued_len - 1] == UI_THEME_DARK);
-        daynight = 0;
+        unlink(AA_MARKER_DAYNIGHT);
         unlink(AA_THEME_PATH);
 
         /* Issue #56: route guidance switched on mid-session (the session connected with it off)
@@ -462,6 +472,36 @@ int main(void) {
         geo_y = 26;
     }
     unlink(AA_VIEW_PATH);
+
+    /* #129: send an explicit UiConfig field 4 = 0. Changing the preference to Day
+     * must leave that zero in later view updates until the phone reconnects. */
+    {
+        unsigned char vconf[0x40] = {0}, want[64], sink[16] = {0};
+        unsigned wn;
+        rgd_off = 1;
+        put(AA_MARKER_DAYNIGHT, "auto\n");
+        wr(vconf, 0x28, AA_CODEC_RES_1080P);
+        apply(vconf, "auto");
+        wn = want_body(want, 0, 97, 176, 350, 370, 0);
+        assert(conn_theme == 0 && new_buf[1] == wn && !memcmp(new_buf + 2, want, wn));
+        aa_relayout_tick(sink);   /* channel closed */
+        sink[4] = 1;
+        sink[5] = 64;
+        wr(sink, 8, 0x1234u);
+        put(AA_MARKER_DAYNIGHT, "day\n");
+        put(AA_VIEW_PATH, "classic\n");
+        queued = 0;
+        aa_relayout_tick(sink);
+        aa_relayout_tick(sink);
+        assert(queued == 1 && queued_msg[queued_len - 2] == 0x20 && queued_msg[queued_len - 1] == 0);
+        memset(vconf, 0, sizeof(vconf));
+        wr(vconf, 0x28, AA_CODEC_RES_1080P);
+        apply(vconf, "day");
+        wn = want_body(want, 0, 97, 176, 510, 510, 1);
+        assert(conn_theme == 1 && new_buf[1] == wn && !memcmp(new_buf + 2, want, wn));
+        unlink(AA_MARKER_DAYNIGHT);
+        unlink(AA_VIEW_PATH);
+    }
 
     /* Stream geometry: 1080p over USB, 720p over wireless (or with aa_cluster.720p), 1080p
      * kept on wireless by aa_cluster.wireless_1080p; the record for altscreen_render follows. */
@@ -553,7 +593,7 @@ int main(void) {
 
     printf("aa_uiconfig_test: full/classic/sport 0x8009 bytes (margins + viewport insets, legacy encoding), connect "
            "UiConfig, view record with layout geometry (Q7, #53), density, frame rate, 720p geometry, insets file, "
-           "day/night theme, no "
+           "Night/Day/Follow MMI/Automatic (#129), no "
            "mid-session theme change (#19), turn-card flag with route guidance, opt-out, at connect only (#56) PASS\n");
     return 0;
 }
