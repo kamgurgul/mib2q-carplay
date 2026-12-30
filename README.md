@@ -144,10 +144,12 @@ CarPlay or Android Auto automatically.
 Developed and tested on an **Audi A5 (F5) with MU1329** (`MHI2Q_ER_AUG22_P5152`) firmware. Check
 [Supported units](#supported-units) before installing on anything else.
 
-**Experimental Android Auto map for analogue dials** ([#122](https://github.com/kamgurgul/mib2q-carplay/issues/122)).
-This change needs a colour display that already shows the Audi navigation map over MOST.
-It selects an 800×298 map automatically and still needs in-car testing. If the screen stays
-blank, switch *Android Auto cluster map* off and reconnect the phone. See the
+**Experimental CarPlay and Android Auto maps for analogue dials** ([#122](https://github.com/kamgurgul/mib2q-carplay/issues/122)).
+From 1.9, a colour display that already shows the Audi navigation map over MOST automatically
+gets an 800×298 phone map. Enable *Cluster video (AltScreen)* for CarPlay or *Android Auto
+cluster map* for Android Auto. Try *Route guidance OFF* first. On an A4 B9 with wired Android
+Auto, enabling guidance showed arrows and ETA instead of the map. CarPlay still needs an
+in-car test. See the
 [test and logging steps](docs/android-auto/overview.md#analogue-dials-with-a-colour-most-map).
 
 ## Supported units
@@ -155,11 +157,11 @@ blank, switch *Android Auto cluster map* off and reconnect the phone. See the
 Units the mod has been run on, one row per firmware train with every car reported on it.
 
 > [!WARNING]
-> Releases contain HMI classes built against `MHI2Q_ER_AUG22_P5152`. On firmware whose classes
-> differ, the MMI can get stuck on the boot logo. This was reported with release 1.1 on `P4171`
-> ([#73]) and `P4246` ([#1]). The car in #1 worked after an update to P5087. If your firmware
-> isn't listed, update the MMI to the latest one for your region first, and have the
-> [rescue card](#recovery-head-unit-stuck-on-the-boot-logo) ready.
+> A release replaces HMI classes. On firmware whose own classes differ, the MMI can get stuck on
+> the boot logo. This was reported with release 1.1 on `P4171` ([#73]) and `P4246` ([#1]). The car
+> in #1 worked after an update to P5087. From 1.9 the installer reads the firmware and
+> [stops on versions that weren't checked](#firmware-check). Update the MMI to the latest firmware
+> for your region first, and have the [rescue card](#recovery-head-unit-stuck-on-the-boot-logo) ready.
 
 Cluster geometry may need calibration on other cluster layouts.
 
@@ -169,6 +171,21 @@ Cluster geometry may need calibration on other cluster layouts.
 | `MHI2Q_ER_AUG22_P5092` | MU1329 | Audi A4 (B9) 2017 [#35][#35-a4], 2018 [#44], 2019 [#26]; Audi A5 (F5/B9, 2017) [#35], A5 45 TFSI (Australia, 2019) [#128]; Audi Q5 (FY, 2018) [#54]; model not given [#5] | releases 1.1 to 1.4.1; CarPlay wired and wireless (Baseus, Carlinkit, AAWireless TWO+, Ottocast Mini), Android Auto wired and via AAWireless TWO+ or Ottocast Mini, both with the cluster map (Google Maps, Waze); wide and classic layouts, wheel map zoom, Waze ETA. On 1.3.1 the Android Auto cluster map freezes for about 90 s at a time ([#44]) and Waze ETA needs the switch toggled after a reconnect ([#35]); 1.4 fixes both. On 1.8, a Galaxy S25 Ultra worked with wired and built-in wireless Android Auto. Waze appeared on the cluster over USB, and light and dark map modes worked on both connections ([#128]) |
 | `MHI2Q_US_AUG22_P5087` | MU1316 | Audi A5 Sportback (B9, US, 2018) [#21], [#39]; Audi Q7 (4M, US) 2018 [#27], [#43], 2019 [#64]; Audi S5 Sportback (B9, US, 2019) [#41]; Audi RS5 Sportback (B9, Canada, 2019) [#34], [#45] | releases 1.1 to 1.3.1; wired CarPlay and Android Auto, both with the cluster map (Apple Maps, Google Maps, Waze; the wide and classic layouts fit the cluster), turn card, VC, Sport layout and HUD arrows, long-press switch to the Audi map, Siri on short press, CarPlay-RGI menu. Waze map zoom does not resize the map, and Waze shows no speed limit on the cluster map with the switch ON (Apple Maps does, [#64]). On 1.3.1 Apple Maps without a route keeps falling back to the Audi map ([#39]); 1.4 fixes it |
 | `MHI2Q_JP_AUG22_P1017` | MU1017 | Audi S4 (B9, 2018) [#74] | release 1.5 plus the Android Auto profile that is built in from 1.6; Android Auto wired and via Ottocast Mini, both with the cluster map (Google Maps). CarPlay not reported |
+
+### Firmware check
+
+From 1.9 the installer picks the HMI classes that match your firmware:
+
+| Firmware | Installer |
+| --- | --- |
+| `MHI2Q_ER_AUG22_P5152`, `MHI2Q_ER_AUG22_P5092`, `MHI2Q_US_AUG22_P5087`, `MHI2Q_JP_AUG22_P1017`, `MHI2Q_KR_AUG22_P1201` | installs `carplay_hook.jar` |
+| `MHI2Q_CN_AUG22_K1004`, `MHI2Q_CN_AUG22_P1301`, `MHI2Q_CN_AUG22_P1404` | installs `carplay_hook_cn.jar`. **Experimental:** checked on a computer against the classes of these versions, not yet tested in a car ([#127]) |
+| another version for these regions, such as `P4171` or `MHI2Q_CN_AUG22_P1002` | stops and changes nothing. Running it again before a reboot installs anyway, at your own risk |
+| another region or brand, or a version that can't be read | stops and changes nothing |
+
+**Android Auto on CN** still needs in-car testing. The K1004 receiver hash reported in [#127]
+matches the [existing Android Auto profile](docs/android-auto/firmware-porting.md). Wireless
+pairing and the Virtual Cockpit map remain unverified. We haven't checked the P1002 HMI or receiver.
 
 [#1]: https://github.com/kamgurgul/mib2q-carplay/issues/1
 [#5]: https://github.com/kamgurgul/mib2q-carplay/issues/5
@@ -187,6 +204,7 @@ Cluster geometry may need calibration on other cluster layouts.
 [#64]: https://github.com/kamgurgul/mib2q-carplay/issues/64
 [#73]: https://github.com/kamgurgul/mib2q-carplay/issues/73
 [#74]: https://github.com/kamgurgul/mib2q-carplay/issues/74
+[#127]: https://github.com/kamgurgul/mib2q-carplay/issues/127
 [#128]: https://github.com/kamgurgul/mib2q-carplay/issues/128
 
 ## Tested wireless adapters
@@ -220,8 +238,9 @@ The release is ready to copy to an SD card. You don't need to build anything.
 
 1. **Check your firmware.** The Green Engineering Menu (GEM) and M.I.B. show it, for example
    `MHI2Q_ER_AUG22_P5092`. If it isn't under [Supported units](#supported-units), update the MMI
-   to the latest firmware for your region first. The installer doesn't check the version, and
-   release 1.1 left cars with `P4171` ([#73]) and `P4246` ([#1]) stuck on the boot logo.
+   to the latest firmware for your region first. The installer
+   [stops on versions that weren't checked](#firmware-check): release 1.1 left cars with
+   `P4171` ([#73]) and `P4246` ([#1]) stuck on the boot logo.
 2. **Set up M.I.B.** Follow the
    [M.I.B. guide](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash/wiki/Prepare-M.I.B-SD-card-&-install-M.I.B)
    until **M.I.B.** opens in the GEM
@@ -317,7 +336,10 @@ Settings are in *Connection Manager → Options → CarPlay settings* and in the
 | `!!!  all done  !!!` and nothing else | You ran the empty script that comes with M.I.B. 3.8.0. Copy `mod/` again and replace files with the same name |
 | `Nothing to do!` or `custom.sh is not found!` | `mod/` isn't in the card root, or the card isn't in SD1. Copy the folders themselves, not `SD-CARD` |
 | `FAILED: …/carplay/ not found` | `carplay/` isn't in the card root next to `mod/` |
-| `FAILED release incomplete, missing in …` | Some files weren't copied. Copy `carplay/` again |
+| `FAILED release incomplete, missing in …` or `FAILED empty HMI jar …` | Copy the complete `carplay/` folder again. A CN unit needs `carplay_hook_cn.jar` |
+| `STOPPED: this release was not checked against …` | Your firmware isn't in the [firmware check](#firmware-check) list. Nothing was changed. Update the MMI first. Running the script again installs anyway and can leave the MMI on the boot logo |
+| `FAILED: could not read the firmware version` | Nothing was changed. Reboot the unit and run the script again |
+| `FAILED: no HMI classes for region …` or `… for Audi MHI2Q firmware only` | This release has no files for your unit. Nothing was changed |
 | `FAILED (install): nothing was replaced on the unit.` | The unit is unchanged. Fix the problem named above this line and run the script again |
 | `FAILED (install): partly installed.` | **Don't reboot yet.** Run the installer again, or uninstall |
 | `WARN wireless CarPlay skipped (…)` | Your firmware doesn't support built-in wireless. USB and adapters work |
@@ -333,6 +355,9 @@ your firmware version, M.I.B. version and a photo of the installer output.
 ### Update
 
 Follow steps 1 to 5 with the new release. From 1.6 on, updates keep your pairings.
+
+**Upgrading from 1.8 or earlier?** Run the full setup with both `carplay/` and `mod/`.
+The older menu skips the firmware check and would install the wrong JAR on CN.
 
 For a quick update, copy only the new `carplay/` folder and select **GEM → CarPlay-RGI →
 CarPlay_installation → Install / update CarPlay**. This leaves the menu itself at the old
@@ -565,6 +590,9 @@ The Java patch compiles against your firmware's own classes (`de.audi.*`,
    ```
 3. Put the two public OSGi jars in `stock/libs/` (`org.osgi.framework-1.10.0.jar`,
    `org.osgi.util.tracker-1.5.4.jar`, both on Maven Central).
+4. Optional, for Chinese firmware: convert an `lsd.jxe` from `K1004` the same way into
+   `stock/trains/cn/CN_MU1003_lsd.jar`. Without it only `carplay_hook.jar` is built, and the
+   installer refuses Chinese units. `build_release.sh` needs both.
 
 `stock/` is gitignored because it holds proprietary firmware code. The full layout,
 including the optional test JDK, is in [`stock/README.md`](stock/README.md).
@@ -607,7 +635,7 @@ The individual builds write to `build/`:
 ```sh
 ./scripts/build_hook.sh                 # → build/libcarplay_hook.so, build/libcarplay_apac.so
 ./scripts/build_renderers.sh            # → build/maneuver_render
-./scripts/build_java.sh                 # → build/carplay_hook.jar and build/VERSION
+./scripts/build_java.sh                 # → build/carplay_hook.jar, build/carplay_hook_cn.jar and build/VERSION
 # optional: AltScreen (CarPlay map video on the cluster)
 bash scripts/build_altscreen_render.sh  # → build/altscreen_render
 ./scripts/build_altscreen_hook.sh       # → build/libaltscreen111_mhi2q.so
@@ -622,7 +650,7 @@ bash scripts/build_altscreen_render.sh  # → build/altscreen_render
 | `libcarplay_hook.so` | `LD_PRELOAD` in `dio_manager` | everything (route guidance, cover art) |
 | `libcarplay_apac.so` + `scene_masknet_c.bin` | loaded by the hook on demand | Spatial Audio / UpMix only (external amplifier) |
 | `maneuver_render` | cluster overlay process | maneuver arrow on the cluster |
-| `carplay_hook.jar` | on the HMI's J9 boot classpath | cluster/HUD/BAP bridge, PDC, touchpad |
+| `carplay_hook.jar`, or `carplay_hook_cn.jar` on Chinese firmware | on the HMI's J9 boot classpath | cluster/HUD/BAP bridge, PDC, touchpad |
 | `altscreen_render` | cluster video process | AltScreen only |
 | `libaltscreen111_mhi2q.so` | second `LD_PRELOAD` in `dio_manager` | AltScreen only |
 | `libaa_cluster_hook.so` + `aa_startup.sh` | `LD_PRELOAD` in `gal` / its SI launcher | Android Auto map video only |
@@ -665,6 +693,8 @@ bash scripts/test_route_info.sh        # Java route guidance / BAP bridge agains
 bash scripts/test_java_transports.sh   # Java bus, renderer sockets, touchpad, PDC, sound profiles
 bash scripts/test_mmi_settings.sh      # MMI CarPlay settings, translations, cover-art clear
 bash scripts/test_maneuver_native.sh   # renderer engine (ASan/UBSan)
+bash scripts/test_java_cn.sh           # the Java suites with the CN jar on a CN HMI
+bash scripts/audit_java_variants.sh    # both jars link against every stock HMI in stock/
 ```
 
 The Java suites need `stock/base.jar` and a host JDK 8 in `stock/jdk/` (or set `JDK=`).
@@ -701,6 +731,7 @@ directly (clang-format 16 or newer).
 | `hook/` | `libcarplay_hook.so`: route guidance (iAP2 → BAP), cover art, runtime Identify patch, Spatial Audio / UpMix (`hook/audio/`) |
 | `apac_decoder/`, `models/` | APAC decoder port (`libcarplay_apac.so`) and the UpMix mask net, from luka-dev ([audio](docs/audio/README.md)) |
 | `java_patch/`, `java_resources/` | Java patch for the HMI and its packed resources |
+| [`java_patch_cn/`](java_patch_cn/README.md) | the differences for Chinese firmware |
 | `maneuver_render/`, `common/` | GLES maneuver renderer and shared QNX Screen/GL code |
 | `altscreen_hook/` | AltScreen hook: `/info` advertisement, stream-111 receiver, decrypt, local tee |
 | `altscreen_render/` | cluster video renderer (CarPlay AltScreen and Android Auto): H.264 decode → displayable 99 |

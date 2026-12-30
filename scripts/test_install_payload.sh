@@ -13,6 +13,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The unit's firmware train (MHI2Q_ER_AUG22_P5152) as RCC's E2P read prints it.
+export E2P_TRAIN_READ="echo 0x03A0 4D 48 49 32 51 5F 45 52 5F 41 55 47 32 32 5F 50 35 31 35 32"
 fail() { echo "FAIL ($1): $2"; exit 1; }
 
 # GNU first: GNU `stat -f` succeeds too, printing file-system info instead of the mode.
@@ -47,7 +49,7 @@ ASSETS="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh ca
 gen() {   # $1 layout dir: the installer with /mnt redirected into it
     S=$T/$1; mkdir -p "$S/mod/carplay" "$S/mnt/system/etc/eso/production"
     sed -e "s#/mnt/#$S/mnt/#g" -e "s#\"/\\\${f\#./}\"#\"$S/\\\${f\#./}\"#" \
-        -e 's#^\( *\)mount -uw#\1: mount -uw#' \
+        -e 's#^\( *\)mount -uw#\1: mount -uw#' -e 's/do sleep 1; i=/do sleep 0.1; i=/' \
         "$ROOT/mods/install_MoreIncredibleBash/mod/custom.sh" > "$S/mod/custom.sh"
 }
 run() {   # $1 shell, $2 layout (flat|tree), $3 action

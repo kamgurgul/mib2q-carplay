@@ -266,6 +266,12 @@ sh scripts/test_install_wireless.sh
 printf '%-32s ' install_audio_test
 sh scripts/test_install_audio.sh
 
+printf '%-32s ' install_firmware_test
+sh scripts/test_install_firmware.sh
+
+printf '%-32s ' java_variants_test
+bash scripts/test_java_variants.sh
+
 printf '%-32s ' altscreen_view_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ialtscreen_render \
     tests/altscreen_view_test.c altscreen_render/view.c -lm -o "$OUT/altscreen_view"

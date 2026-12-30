@@ -166,7 +166,7 @@ public final class AltScreenModule implements Module {
             String text = read(liveFile);
             /* A tee can be live before Java identifies the MOST cluster. Keep
              * stock until the renderer has posted to the matching window. */
-            if ((field(text, "most=") == 1L) != ScreenModule.isMostAndroidAuto()) return false;
+            if ((field(text, "most=") == 1L) != ScreenModule.isMostMap()) return false;
             long seq = field(text, "seq=");
             if (seq >= 0L) {
                 if (seq != lastSeq) {

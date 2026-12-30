@@ -278,27 +278,29 @@ a route. Compare wired and wireless on the same phone if the channel stays close
 
 ## Analogue dials with a colour MOST map
 
-Experimental for [#122](https://github.com/kamgurgul/mib2q-carplay/issues/122), pending an
-in-car test on the A4 B9 P5092. The cluster must already show a moving Audi navigation map.
-Install the matching `carplay_hook.jar` and `altscreen_render` together. This change only
-affects Android Auto and requires no new setting.
+Experimental for [#122](https://github.com/kamgurgul/mib2q-carplay/issues/122). The cluster
+must already show a moving Audi navigation map. Install the matching HMI JAR and
+`altscreen_render` together. On the A4 B9 P5092, the wired Android Auto trial showed a
+moving map with *Route guidance OFF* and restored the Audi map after disconnect. With
+guidance on, the cluster showed arrows and ETA even though video was live. CarPlay support
+starts in 1.9 and still needs an in-car test.
 
 On a MOST map cluster (`Util.isClusterMapMOST`, normally `sysConst(541)=1`), Java writes
-`/tmp/aa_cluster_most` for the boot. The renderer scales the whole AA viewport into window
-99 at 800×298. That size is an estimate based on the reported boot windows and a
-[colour DIS on an older MHI2 A4](https://github.com/mib2h/mib2h-cluster-map/issues/304).
+`/tmp/aa_cluster_most` for the boot. Both sources use this marker. The renderer scales the
+centred AA viewport or the whole CarPlay AltScreen frame into window 99 at 800×298.
 Java waits for `most=1` in the renderer heartbeat, then requests context 81 at 10 fps.
 Guidance stays on BAP. The Virtual Cockpit maneuver overlay and its backgrounds are absent.
 Losing video or selecting the Audi map returns control to stock.
 
 To test while parked, enable verbose logging before connecting the phone. Check the Audi map
-first, then the AA map with guidance off, during a route and after ending the route. Disconnect
+first. Enable *Cluster video (AltScreen)* for CarPlay or *Android Auto cluster map* for Android Auto.
+Connect over USB, select Map and try the same route with *Route guidance OFF* and then *ON*. Disconnect
 and check that the Audi map returns. If the screen stays blank, use *Save logs to SD* before
-rebooting. Look for `Android Auto MOST map` in `carplay_java.log`, `window 99 800x298` in
+rebooting. Look for `CarPlay MOST map` or `Android Auto MOST map` in `carplay_java.log`, `window 99 800x298` in
 `altscreen_render.log` and `cluster -> ctx 81` in the Java log. If shell access is available,
 capture `dmdt gs`, `dmdt gd` and `dmdt gc` with the Audi map visible and again while blank.
 Compare displayable 33's size with 99 and check which context the cluster actually uses.
-To disable the trial, switch *Android Auto cluster map* off and reconnect.
+To disable the trial, switch the corresponding video setting off and reconnect.
 
 ## Wireless: 720p cluster stream
 

@@ -8,15 +8,17 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$ROOT/mods/install_MoreIncredibleBash/mod/custom.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 { echo 'set -u'; echo 'RES=$2; ROOT=$RES/root; HOOKS=/h; JARS=/j'
+  echo 'ACTION=install; JAVA_JAR=carplay_hook.jar'
   sed -n '/^flat_dest()/,/^}/p' "$SRC"; sed -n '/^FLAT_ASSETS=/,/"$/p' "$SRC"
   sed -n '/^OPTIONAL_ASSETS=/p' "$SRC"
   sed -n '/^list_payload()/,/^}/p' "$SRC"; echo 'list_payload "$1"'; } > "$T/h.sh"
 ASSETS=$(sed -n '/^FLAT_ASSETS=/,/"$/p' "$SRC" | tr -d '"' | sed 's/^FLAT_ASSETS=//')
-mkdir -p "$T/bin" "$T/tree/root/a" "$T/flat"
-: > "$T/tree/root/a/one"; : > "$T/tree/root/a/two"
+ASSETS="$ASSETS carplay_hook.jar"
+mkdir -p "$T/bin" "$T/tree/root/a" "$T/tree/root/j" "$T/flat"
+: > "$T/tree/root/a/one"; echo jar > "$T/tree/root/j/carplay_hook.jar"
 stub() {   # stub <stderr line or empty> <print files 0|1>
     { echo '#!/bin/sh'
-      [ "$2" = 1 ] && echo 'echo ./a/one; echo ./a/two'
+      [ "$2" = 1 ] && echo 'echo ./a/one; echo ./j/carplay_hook.jar'
       [ -n "$1" ] && echo "echo '$1' >&2; exit 1"
       echo 'exit 0'; } > "$T/bin/find"
     chmod +x "$T/bin/find"
@@ -34,7 +36,7 @@ for sh in $shells; do
     [ ! -e "$T/list" ] || fail "$sh" "list left after failure"
     # flat: complete release, no find at all (stub find would fail)
     stub "find: must not run" 0
-    for a in $ASSETS; do : > "$T/flat/$a"; done
+    for a in $ASSETS; do echo "$a" > "$T/flat/$a"; done
     run flat > /dev/null || fail "$sh" "complete release rejected"
     [ "$(wc -l < "$T/list")" -eq "$(echo $ASSETS | wc -w)" ] || fail "$sh" "flat list wrong"
     grep -q '/flat/carplay_monitor.sh|/h/carplay_monitor.sh$' "$T/list" || fail "$sh" "monitor not listed"

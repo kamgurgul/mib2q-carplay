@@ -18,6 +18,8 @@
 # No CRC gymnastics, no lock dir. All or nothing: every file is copied next to its
 # destination and both configs are edited into temporary files first; only when all of
 # that worked does anything go live, by renames. A failure before that replaces nothing.
+# The HMI jar replaces whole stock classes, so each firmware family has its own. The unit's
+# firmware train (RCC E2P) selects it; a train that cannot be read or has no jar installs nothing.
 # Upgrade-safe: each edited config keeps a stock backup so uninstall restores the
 # original; it is taken again whenever the live config is stock (a firmware update or a
 # manual restore put it back), never from a config an earlier install patched.
@@ -48,7 +50,7 @@ flat_dest() {
     case $1 in
         libcarplay_hook.so|maneuver_render|flag_atlas.rgba) echo "$HOOKS/$1" ;;
         carplay_startup.sh|carplay_monitor.sh|carplay_processes.sh|carplay_cleanup.sh) echo "$HOOKS/$1" ;;
-        carplay_hook.jar) echo "$JARS/$1" ;;
+        carplay_hook.jar|carplay_hook_cn.jar) echo "$JARS/$1" ;;         # one per firmware family
         libaltscreen111_mhi2q.so|altscreen_render) echo "$HOOKS/$1" ;;  # optional AltScreen
         libaa_cluster_hook.so|aa_startup.sh) echo "$HOOKS/$1" ;;          # optional Android Auto
         nav_boost) echo "$HOOKS/$1" ;;                                   # optional power-on navigation boost
@@ -91,8 +93,9 @@ backup_fresh() {
 
 # The release assets, dropped flat into carplay/.  All or nothing: a partly copied
 # release would pair a new carplay_startup.sh with an old monitor, so it stops here.
+# JAVA_JAR is added only on install. Uninstall removes both variants without reading E2P.
 FLAT_ASSETS="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh
-carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar"
+carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh"
 
 # Payload as "source|destination" lines into $1.  Flat assets are checked by name,
 # never by walking the card.  The optional root/ tree needs find: QNX fs-dos cannot
@@ -102,7 +105,7 @@ carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar"
 list_payload() {
     : > "$1" || { echo "FAILED create $1"; return 1; }
     missing=
-    for a in $FLAT_ASSETS; do
+    for a in $FLAT_ASSETS $JAVA_JAR; do
         if [ -f "$RES/$a" ]; then printf '%s|%s\n' "$RES/$a" "$(flat_dest "$a")" >> "$1"
         else missing="$missing $a"; fi
     done
@@ -122,12 +125,27 @@ list_payload() {
             echo "FAILED listing payload"; cat "$1.err"; rm -f "$1" "$1.tree" "$1.err"; return 1
         fi
         while IFS= read -r f; do
-            case $f in */._*|*/.DS_Store) continue ;; esac   # macOS junk from a Mac-written card
+            case $f in
+                */._*|*/.DS_Store) continue ;;   # macOS junk from a Mac-written card
+                */carplay_hook.jar|*/carplay_hook_cn.jar)
+                    [ "/${f#./}" = "$JARS/$JAVA_JAR" ] || continue ;;
+            esac
             printf '%s|%s\n' "$ROOT/${f#./}" "/${f#./}"
         done < "$1.tree" >> "$1"
         rm -f "$1.tree" "$1.err"
     fi
     [ -s "$1" ] || { echo "no payload in $RES (release files or root/ tree)"; rm -f "$1"; return 1; }
+    # A tree can override the flat copy. Check the actual source J9 will get before
+    # removing a previous installation's jar, even if the tree has no jars at all.
+    if [ "$ACTION" = install ]; then
+        jar_src=
+        while IFS='|' read -r src dest; do
+            [ "$dest" != "$JARS/$JAVA_JAR" ] || jar_src=$src
+        done < "$1"
+        [ -n "$jar_src" ] || {
+            echo "FAILED release incomplete, missing in $ROOT: $JAVA_JAR"; rm -f "$1"; return 1; }
+        [ -s "$jar_src" ] || { echo "FAILED empty HMI jar $jar_src"; rm -f "$1"; return 1; }
+    fi
     # Stage metadata with the payload. A VERSION file alone is never a release.
     if [ -s "$RES/VERSION" ]; then
         printf '%s|%s\n' "$RES/VERSION" "$HOOKS/carplay.version" >> "$1" || return 1
@@ -801,9 +819,19 @@ e2p_bytes() {
     $1 > "$out" 2>/dev/null &
     p=$!; i=0
     while kill -0 $p 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
-    kill $p 2>/dev/null
-    while read -r addr rest; do
+    if kill -0 "$p" 2>/dev/null; then
+        kill "$p" 2>/dev/null
+        rm -f "$out"; return 1
+    fi
+    wait "$p" 2>/dev/null || { rm -f "$out"; return 1; }
+    first=1
+    while read -r addr rest || [ -n "$addr" ]; do
         case $addr in 0x*|0X*) ;; *) continue ;; esac
+        if [ "$first" = 1 ] && [ -n "${2:-}" ]; then
+            address=${addr%:}; address=${address#??}
+            while [ "${address#0}" != "$address" ]; do address=${address#0}; done
+            case $address in $2) first=0 ;; *) break ;; esac
+        fi
         for tok in $rest; do
             while [ -n "$tok" ]; do
                 b=${tok%"${tok#??}"}; tok=${tok#??}
@@ -819,6 +847,72 @@ E2P_AMP_READ=${E2P_AMP_READ:-"on -f rcc /usr/apps/modifyE2P r FC 1"}
 read_amp() {
     set -- $(e2p_bytes "$E2P_AMP_READ")
     case ${1:-} in 02) AMP=external ;; 01) AMP=internal ;; *) AMP=unknown ;; esac
+}
+
+# ---- firmware train: which HMI jar fits this unit ------------------------------
+# E2P 0x3A0 holds the train as ASCII, e.g. MHI2Q_CN_AUG22_K1004 (platform_region_brand_version).
+E2P_TRAIN_READ=${E2P_TRAIN_READ:-"on -f rcc /usr/apps/modifyE2P r 3A0 19"}
+FW_MARK=/tmp/carplay_unlisted_fw
+hex_digit() {   # $1 = one hex digit -> HEX (pdksh and dash share no hex arithmetic syntax)
+    case $1 in
+        [0-9]) HEX=$1 ;; [aA]) HEX=10 ;; [bB]) HEX=11 ;; [cC]) HEX=12 ;;
+        [dD]) HEX=13 ;; [eE]) HEX=14 ;; *) HEX=15 ;;
+    esac
+}
+read_train() {   # TRAIN, empty when it cannot be read
+    TRAIN=
+    for byte in $(e2p_bytes "$E2P_TRAIN_READ" '3[aA]0'); do
+        hex_digit "${byte%?}"; code=$((HEX*16)); hex_digit "${byte#?}"; code=$((code+HEX))
+        if { [ $code -ge 48 ] && [ $code -le 57 ]; } || { [ $code -ge 65 ] && [ $code -le 90 ]; } \
+            || { [ $code -ge 97 ] && [ $code -le 122 ]; } || [ $code = 95 ]; then
+            TRAIN=$TRAIN$(printf "\\$((code/64))$((code/8%8))$((code%8))")
+        elif [ -n "$TRAIN" ]; then break
+        fi
+    done
+}
+# Region -> jar. The stock classes we replace are the same on ER, US, JP and KR; CN differs.
+# Keep in step with scripts/audit_java_variants.sh.
+java_jar() {
+    case $1 in
+        ER|US|JP|KR) echo carplay_hook.jar ;;
+        CN)          echo carplay_hook_cn.jar ;;
+    esac
+}
+# Trains whose HMI classes were compared with the jar's, or that already run it in cars.
+train_checked() {
+    case $TRAIN in
+        MHI2Q_ER_AUG22_P5152|MHI2Q_ER_AUG22_P5092|MHI2Q_US_AUG22_P5087|MHI2Q_JP_AUG22_P1017) return 0 ;;
+        MHI2Q_KR_AUG22_P1201|MHI2Q_CN_AUG22_K1004|MHI2Q_CN_AUG22_P1301|MHI2Q_CN_AUG22_P1404) return 0 ;;
+    esac
+    return 1
+}
+# Sets JAVA_JAR. A jar built for another HMI leaves the MMI on the boot logo, so: no train or
+# no jar for it = no install; a train nobody checked = a second run to confirm.
+check_firmware() {
+    read_train
+    [ -n "$TRAIN" ] || {
+        echo "FAILED: could not read the firmware version. Nothing was changed; reboot and try again."; return 1; }
+    echo "Firmware: $TRAIN"
+    # A partial read must never become an unlisted train that a retry can confirm.
+    case $TRAIN in
+        MHI2Q_[A-Z][A-Z]_AU[A-Z][0-9][0-9]_[A-Z][0-9][0-9][0-9][0-9]) ;;
+        *) echo "FAILED: this release is for Audi MHI2Q firmware only. Nothing was changed."; return 1 ;;
+    esac
+    region=${TRAIN#MHI2Q_}; region=${region%%_*}
+    JAVA_JAR=$(java_jar "$region")
+    [ -n "$JAVA_JAR" ] || {
+        echo "FAILED: no HMI classes for region $region in this release. Nothing was changed."; return 1; }
+    if train_checked; then
+        [ "$region" != CN ] || echo "  NOTE: support for Chinese firmware is experimental, not yet tested in a car"
+        return 0
+    fi
+    [ "$(cat "$FW_MARK" 2>/dev/null)" = "$TRAIN" ] && { echo "  WARN unlisted firmware, confirmed by the second run"; return 0; }
+    echo "$TRAIN" > "$FW_MARK"
+    echo "STOPPED: this release was not checked against $TRAIN. Nothing was changed."
+    echo "  If its HMI differs, the MMI stays on the boot logo and needs the rescue card."
+    echo "  Update the MMI to the latest firmware for your region first (see Supported units)."
+    echo "  To install anyway, run the install again before the next reboot."
+    return 1
 }
 
 # Left on RCC by upstream's amp_upgrade_SWUP (B&O J525 5.1.2 firmware).
@@ -1048,15 +1142,17 @@ if [ "$audio_mode" != 0 ]; then
 fi
 
 echo "custom.sh: CarPlay $ACTION"
-echo "Remounting app and system read-write..."
-mount -uw /mnt/app    2>/dev/null || true
-mount -uw /mnt/system 2>/dev/null || true
+JAVA_JAR=
+[ "$ACTION" != install ] || check_firmware || exit 1
 
 # Payload as "source|destination" lines (/tmp is /dev/shmem: no directories there).
 LIST=/tmp/carplay_files.$$
 # Staged files as "temporary|destination" lines.
 STAGE=/tmp/carplay_staged.$$
 list_payload "$LIST" || exit 1
+echo "Remounting app and system read-write..."
+mount -uw /mnt/app    2>/dev/null || true
+mount -uw /mnt/system 2>/dev/null || true
 
 # Before anything went live: remove what was staged and prepared. The unit is as it was.
 abort_install() {
@@ -1103,7 +1199,12 @@ install)
     else
         restore_audio || { echo "FAILED restore stock audio"; abort_install; }
     fi
-    # 3. Go live: renames only.
+    # 3. Go live: renames only. First the jar of another firmware family: j9 would load both.
+    for j in carplay_hook.jar carplay_hook_cn.jar; do
+        [ "$j" != "$JAVA_JAR" ] && [ -e "$JARS/$j" ] || continue
+        rm -f "$JARS/$j" || { echo "FAILED remove $JARS/$j"; abort_install; }
+        echo "  removed $JARS/$j (for other firmware)"
+    done
     has_version=0
     while IFS='|' read -r tmp dest; do
         mv -f "$tmp" "$dest" || { echo "FAILED activate $dest"; partial_install; }
@@ -1210,6 +1311,8 @@ uninstall)
     rm -f "$LIST"
     # Audio: also what an earlier release installed when this one does not carry it.
     rm -f "$HOOKS/carplay.version" $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
+    rm -f "$JARS/carplay_hook.jar" "$JARS/carplay_hook_cn.jar" || {
+        echo "FAILED (uninstall): could not remove HMI jars"; exit 1; }
     # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.
     uninstall_wireless_status=0
     if [ -e "$SI_BIN.carplay-stock" ]; then

@@ -54,7 +54,7 @@ public final class AltScreenLivenessTest {
         check(!((Boolean) videoLive.invoke(m, new Object[0])).booleanValue(), "bad pid");
         check(AltScreenModule.field("pid=42\nseq=7\n", "seq=") == 7L, "field parse");
         check(AltScreenModule.field("seq=\n", "seq=") == -1L, "empty field");
-        java.lang.reflect.Field most = ScreenModule.class.getDeclaredField("mostAndroidAuto");
+        java.lang.reflect.Field most = ScreenModule.class.getDeclaredField("mostMap");
         most.setAccessible(true);
         most.setBoolean(null, true);
         write(live, pid + "seq=13\n");
@@ -64,7 +64,7 @@ public final class AltScreenLivenessTest {
         write(live, pid + "seq=15\nmost=1\n");
         check((Boolean) videoLive.invoke(m), "MOST window ready");
         most.setBoolean(null, false);
-        check(!(Boolean) videoLive.invoke(m), "previous AA window leaked into CarPlay");
+        check(!(Boolean) videoLive.invoke(m), "MOST window accepted on a Virtual Cockpit");
         System.out.println(
                 "AltScreenLivenessTest: seq heartbeat independent of the wall clock, "
                         + "1 s stale limit, mtime fallback, bad pid PASS");

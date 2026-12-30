@@ -1,5 +1,31 @@
 # mib2q-carplay 1.9 (unreleased)
 
+## Analogue dials with a colour map display (experimental)
+
+If the display between the dials already shows a moving Audi navigation map over MOST,
+1.9 can scale CarPlay AltScreen or the Android Auto map to 800×298. Try *Route guidance OFF*
+first. On the A4 B9 in [#122](https://github.com/kamgurgul/mib2q-carplay/issues/122),
+wired Android Auto showed the map with guidance off and arrows and ETA with guidance on.
+CarPlay still needs an in-car test. The earlier Android Auto test ZIP lacks this CarPlay change.
+
+## Chinese firmware (experimental)
+
+1.9 adds HMI classes for the Chinese versions `MHI2Q_CN_AUG22_K1004`, `P1301` and `P1404`.
+The Java tests passed against these three stock HMIs. Wireless Android Auto and the Virtual
+Cockpit map still need in-car testing. P1002 remains unverified. For a CN trial, use the
+full setup below (the menu button of an older release doesn't know these files), back up the
+unit, prepare the
+[rescue card](https://github.com/kamgurgul/mib2q-carplay#recovery-head-unit-stuck-on-the-boot-logo)
+and report the result in [#127](https://github.com/kamgurgul/mib2q-carplay/issues/127).
+
+## Firmware check before installing
+
+The installer now reads your firmware version and installs the matching files. On a version that
+wasn't checked it stops without changing anything, because the MMI could get stuck on the boot
+logo. Update the MMI to the latest firmware for your region first. If you still want to install,
+run it again before the next reboot. See the
+[list of versions](https://github.com/kamgurgul/mib2q-carplay#firmware-check).
+
 ## DAB cache fix
 
 If your DAB-equipped head unit slows down or reboots repeatedly and you can still open

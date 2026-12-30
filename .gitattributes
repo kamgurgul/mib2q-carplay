@@ -8,6 +8,8 @@
 *.c             text eol=lf
 *.h             text eol=lf
 *.java          text eol=lf
+# Context lines of a patch may end in a space.
+*.patch         text eol=lf -whitespace
 *.py            text eol=lf
 *.map           text eol=lf
 Makefile        text eol=lf

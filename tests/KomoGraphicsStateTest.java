@@ -104,7 +104,7 @@ public final class KomoGraphicsStateTest {
         }
         // #122: a live MOST map must survive teardown of the unrelated maneuver renderer.
         variant[0] = 1;
-        Field most = ScreenModule.class.getDeclaredField("mostAndroidAuto");
+        Field most = ScreenModule.class.getDeclaredField("mostMap");
         most.setAccessible(true);
         most.setBoolean(null, true);
         set(view, "dataRate", 2);
@@ -116,6 +116,6 @@ public final class KomoGraphicsStateTest {
             check(field(view, "gfxAvailable").getBoolean(view), "MOST map disabled");
             check(service.rates.isEmpty(), "MOST map rate overridden");
         }
-        System.out.println("KomoGraphicsStateTest: FPK and AA MOST leave stock graphics state untouched PASS");
+        System.out.println("KomoGraphicsStateTest: FPK and MOST phone maps leave stock graphics state untouched PASS");
     }
 }

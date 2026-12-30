@@ -32,6 +32,12 @@ another try without a reboot.
 | `MHI2Q_KR_AUG22_P1201` MU1201 | identical to MU0918 (gal `e35627a0…` differs) | built in from the unit's files (`P1201`, [issue #33](https://github.com/kamgurgul/mib2q-carplay/issues/33)); car test pending |
 | `MHI2Q_JP_AUG22_P1017` MU1017 | identical to MU0918 (gal `4ec25b5b…` differs) | built in from the unit's files (`MU1017`, [issue #74](https://github.com/kamgurgul/mib2q-carplay/issues/74)); validated on the car by the reporter (Audi S4 B9) |
 
+The [issue #127 report](https://github.com/kamgurgul/mib2q-carplay/issues/127) for
+`MHI2Q_CN_AUG22_K1004` (MU1003) gives the same receiver SHA-256 as MU0918 and reports
+an unpinned `gal`. Keep the existing unpinned safeguards until a car test confirms the map.
+The [CN Java checks](../../java_patch_cn/README.md) cover the HMI only. For P1002 we still
+need its own `lsd.jxe`, `gal` and `libautoreceiver.so` to check compatibility.
+
 ## 1. Get the files and the fingerprint
 
 1. Install a release built with `ANDROID_AUTO=1` (the default of `build_all.sh`), reboot, and

@@ -15,6 +15,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The unit's firmware train (MHI2Q_ER_AUG22_P5152) as RCC's E2P read prints it.
+export E2P_TRAIN_READ="echo 0x03A0 4D 48 49 32 51 5F 45 52 5F 41 55 47 32 32 5F 50 35 31 35 32"
 S=$T/none
 fail() { echo "FAIL ($1): $2"; [ -f "$S/out.log" ] && cat "$S/out.log"; exit 1; }
 
@@ -55,7 +57,7 @@ unit() {   # $1 sandbox: a stock unit + a release with the audio stage on the ca
     echo "# binpatch.py" > "$S/mod/carplay/binpatch.py"
     for m in install uninstall; do
         mkdir -p "$S/$m"
-        sed -e "s#/mnt/#$S/mnt/#g" -e 's#^\( *\)mount -uw#\1: mount -uw#' \
+        sed -e "s#/mnt/#$S/mnt/#g" -e 's#^\( *\)mount -uw#\1: mount -uw#' -e 's/do sleep 1; i=/do sleep 0.1; i=/' \
             "$ROOT/mods/${m}_MoreIncredibleBash/mod/custom.sh" > "$S/$m/custom.sh"
     done
     cp -R "$S/mod/carplay" "$S/install/carplay"

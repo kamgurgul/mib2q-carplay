@@ -1,6 +1,6 @@
 /*
  * altscreen_render view geometry: the Android Auto 1920x1080 picture shows its
- * centred 1440x540 viewport 1:1; CarPlay's window-sized picture passes through.
+ * centred 1440x540 viewport; CarPlay shows the whole picture. Both scale on MOST.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -105,17 +105,27 @@ int main(void) {
      * The next session must still validate against the original cockpit geometry. */
     {
         altr_view_t defaults = {1920, 1080, 240, 270, 1440, 540, 1440, 540}, v;
-        CHECK(altr_aa_view("1920 1080 1440 540", &defaults, 1, &v) && v.crop_x == 240 && v.crop_y == 270 &&
+        CHECK(altr_cluster_view("1920 1080 1440 540", &defaults, 1, &v) && v.crop_x == 240 && v.crop_y == 270 &&
                   v.view_w == 1440 && v.view_h == 540 && altr_view_out_w(&v) == 800 && altr_view_out_h(&v) == 298,
               "MOST wired crop and window");
-        CHECK(altr_aa_view("1280 720 1280 480", &defaults, 1, &v) && v.crop_x == 0 && v.crop_y == 120 &&
+        CHECK(altr_cluster_view("1280 720 1280 480", &defaults, 1, &v) && v.crop_x == 0 && v.crop_y == 120 &&
                   v.view_w == 1280 && v.view_h == 480 && v.out_w == 800 && v.out_h == 298,
               "MOST wireless");
-        CHECK(!altr_aa_view("1280 720 1280 540", &defaults, 1, &v) && v.crop_x == 240 && v.view_w == 1440 &&
+        CHECK(!altr_cluster_view("1280 720 1280 540", &defaults, 1, &v) && v.crop_x == 240 && v.view_w == 1440 &&
                   v.out_w == 800 && v.out_h == 298,
               "MOST invalid record fallback");
-        CHECK(altr_aa_view("1280 720 1280 480", &defaults, 0, &v) && v.out_w == 1440 && v.out_h == 540,
+        CHECK(altr_cluster_view("1280 720 1280 480", &defaults, 0, &v) && v.out_w == 1440 && v.out_h == 540,
               "FPK window changed");
+        /* Switching from AA must not carry the centred crop over to CarPlay. */
+        altr_cluster_view(NULL, &cp, 1, &v);
+        CHECK(v.stream_w == 1440 && v.stream_h == 540 && v.crop_x == 0 && v.crop_y == 0 && v.view_w == 1440 &&
+                  v.view_h == 540 && v.out_w == 800 && v.out_h == 298,
+              "MOST CarPlay must scale the entire AltScreen frame");
+        in = frame(1440, 540);
+        CHECK(!altr_frame_crop(&in, &v, &out) && out.y == Y && out.width == 1440 && out.height == 540,
+              "MOST CarPlay software path cropped the frame");
+        altr_cluster_view(NULL, &cp, 0, &v);
+        CHECK(altr_view_out_w(&v) == 1440 && altr_view_out_h(&v) == 540, "CarPlay FPK window changed");
     }
 
     /* A smaller picture than the view (phone fell back to 720p) is shown whole. */

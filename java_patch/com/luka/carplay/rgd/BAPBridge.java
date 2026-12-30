@@ -2427,9 +2427,9 @@ public class BAPBridge {
      * updateGfxState, which replays the cached rate when enabled.
      */
     private void forceGfxAvailable(boolean available) {
-        /* MOST Android Auto uses no maneuver plane. Leave the actual sink state
+        /* MOST phone maps use no maneuver plane. Leave the actual sink state
          * to stock: stopping the arrow renderer must not turn off map video. */
-        if (com.luka.carplay.core.ScreenModule.isMostAndroidAuto()) return;
+        if (com.luka.carplay.core.ScreenModule.isMostMap()) return;
         /* KOMO gfxAvailable/dataRate gate the stock view modes only on a MOST cluster map
          * (Util.isClusterMapMOST).  On this FPK cluster (sysConst 541 == 2) the whole chain is a
          * no-op EXCEPT one side effect: ClusterViewMode.setDataRate -> refreshMapVisibility ->

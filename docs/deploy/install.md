@@ -46,7 +46,7 @@ The installer stops before changing anything if one of these eight is missing.
 | `maneuver_render` | `build/` (`build_renderers.sh`) | `/mnt/app/root/hooks/` | 755 |
 | `flag_atlas.rgba` | `maneuver_render/resources/` | `/mnt/app/root/hooks/` (read from there by `maneuver_render`) | 644 |
 | `carplay_startup.sh`, `carplay_monitor.sh`, `carplay_processes.sh`, `carplay_cleanup.sh` | `deploy/smartphone_integrator/` | `/mnt/app/root/hooks/` | 755 |
-| `carplay_hook.jar` | `build/` (`build_java.sh`) | `/mnt/app/eso/hmi/lsd/jars/` | 644 |
+| `carplay_hook.jar`, or `carplay_hook_cn.jar` on Chinese firmware | `build/` (`build_java.sh`) | `/mnt/app/eso/hmi/lsd/jars/` (only one of them) | 644 |
 | `VERSION` (optional) | `build/` or the packaged release | `/mnt/app/root/hooks/carplay.version` | 644 |
 | `carplay_child.json` | `deploy/smartphone_integrator/` | not a file on the unit: spliced into `smartphone_integrator.json` as `children.carplay` | - |
 | `dio_manager.json` | not staged | `/mnt/system/etc/eso/production/`, iAP2 message IDs added in place | - |
@@ -109,15 +109,24 @@ flowchart TB
 **Compatibility.** Requirements:
 
 - an MHI2Q unit with a fully digital instrument cluster (Audi virtual cockpit). The
-  [experimental Android Auto map](../android-auto/overview.md#analogue-dials-with-a-colour-most-map)
-  also targets analogue clusters with a colour display that already shows the Audi map over MOST.
+  [experimental CarPlay and Android Auto maps](../android-auto/overview.md#analogue-dials-with-a-colour-most-map)
+  also target analogue clusters with a colour display that already shows the Audi map over MOST.
 - the latest firmware available for the unit, flashed before installing.
 
-**The installer doesn't check the firmware train.** Release jars contain HMI classes built against
-`MHI2Q_ER_AUG22_P5152`. On `P4171` ([#73](https://github.com/kamgurgul/mib2q-carplay/issues/73)) and
-`P4246` ([#1](https://github.com/kamgurgul/mib2q-carplay/issues/1)) release 1.1 installed, and the
-unit then stayed on the boot logo. See the [supported units](../../README.md#supported-units). On other firmware, build the jar against the
-unit's own `lsd.jxe` ([README - Build](../../README.md#build)) and have the
+**The installer checks the firmware train (from 1.9).** The jar replaces HMI classes, and on
+firmware whose classes differ the unit stays on the boot logo. This happened with release 1.1 on
+`P4171` ([#73](https://github.com/kamgurgul/mib2q-carplay/issues/73)) and `P4246`
+([#1](https://github.com/kamgurgul/mib2q-carplay/issues/1)). Before it changes anything, the installer
+reads the train from the RCC (`modifyE2P r 3A0 19`) and picks the jar by region:
+
+- `ER`, `US`, `JP` and `KR` get `carplay_hook.jar`, `CN` gets `carplay_hook_cn.jar`
+  ([how the CN jar differs](../../java_patch_cn/README.md)). The other jar is removed if it's there.
+- The [listed versions](../../README.md#firmware-check) install right away.
+- Another version of these regions stops the first run. A second run before the next reboot installs.
+- Another region or brand, or a train that can't be read, never installs.
+
+On other firmware, build the jar against the unit's own `lsd.jxe`
+([README - Build](../../README.md#build)) and have the
 [rescue card](../../mods/rescue_MoreIncredibleBash/README.md) ready.
 
 ## 💾 Install with M.I.B. (recommended)
@@ -323,13 +332,18 @@ mkdir -p /mnt/app/root/hooks
 
 ### 2. Copy the files
 
+Check the [firmware table](../../README.md#firmware-check) first. Manual copying skips the
+installer's firmware check. Set `JAR` below to match the unit and make sure the other JAR
+is absent from `/mnt/app/eso/hmi/lsd/jars/`. J9 loads both if you leave both there.
+
 ```bash
 cp libcarplay_hook.so maneuver_render flag_atlas.rgba /mnt/app/root/hooks/
 cp carplay_startup.sh carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh /mnt/app/root/hooks/
 chmod 755 /mnt/app/root/hooks/libcarplay_hook.so /mnt/app/root/hooks/maneuver_render /mnt/app/root/hooks/carplay_*.sh
 chmod 644 /mnt/app/root/hooks/flag_atlas.rgba
-cp carplay_hook.jar /mnt/app/eso/hmi/lsd/jars/
-chmod 644 /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
+JAR=carplay_hook.jar      # Chinese firmware (MHI2Q_CN_...): JAR=carplay_hook_cn.jar
+cp $JAR /mnt/app/eso/hmi/lsd/jars/
+chmod 644 /mnt/app/eso/hmi/lsd/jars/$JAR
 if [ -s VERSION ]; then
     cp VERSION /mnt/app/root/hooks/carplay.version
     chmod 644 /mnt/app/root/hooks/carplay.version
@@ -501,7 +515,7 @@ On the unit, the three edits must be visible:
 ```bash
 grep carplay_startup.sh /mnt/system/etc/eso/production/smartphone_integrator.json
 grep -o '"0x520[0-4]"' /mnt/system/etc/eso/production/dio_manager.json   # all five IDs
-ls -l /mnt/app/root/hooks/ /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
+ls -l /mnt/app/root/hooks/ /mnt/app/eso/hmi/lsd/jars/carplay_hook*.jar
 ```
 
 Then connect the phone and start a route in Apple Maps: the maneuver panel must appear on the cluster
@@ -542,7 +556,7 @@ F=/mnt/system/etc/eso/production
 mv $F/smartphone_integrator.json.carplay-stock $F/smartphone_integrator.json
 mv $F/dio_manager.json.carplay-stock $F/dio_manager.json
 cd /mnt/app/root/hooks && rm -f libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh
-rm -f /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar
+rm -f /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar /mnt/app/eso/hmi/lsd/jars/carplay_hook_cn.jar
 rm -f /mnt/app/root/hooks/carplay.version
 rm -rf /mnt/persist/var/app/luka_carplay_maneuver
 sync

@@ -63,6 +63,8 @@ FILES=(
     "$PROJECT_DIR/deploy/smartphone_integrator/carplay_cleanup.sh"
     "$PROJECT_DIR/deploy/smartphone_integrator/carplay_child.json"
 )
+# Chinese firmware: only when build_java.sh had a CN stock jar to compile against.
+[ -e "$B/carplay_hook_cn.jar" ] && FILES+=("$B/carplay_hook_cn.jar")
 [ "$ALTSCREEN" = 1 ] && FILES+=("$B/altscreen_render" "$B/libaltscreen111_mhi2q.so")
 [ "$ANDROID_AUTO" = 1 ] && FILES+=("$B/libaa_cluster_hook.so"
     "$PROJECT_DIR/deploy/smartphone_integrator/aa_startup.sh"

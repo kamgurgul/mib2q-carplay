@@ -49,7 +49,7 @@
 
 struct altr_hwdec {
     int width, height;          /* coded stream size: decoder ports + hidden decode window */
-    altr_view_t view;           /* shown rectangle, blitted 1:1 into window 99 */
+    altr_view_t view;           /* shown rectangle, scaled into window 99 */
     int disp_id;                /* displayable of window 99 */
     cluster_surface_t *cs;      /* visible RGBA window 99 (composited + captured) */
     screen_window_t win;
@@ -238,8 +238,8 @@ static OMX_ERRORTYPE on_fill_done(OMX_HANDLETYPE h, void *app, OMX_BUFFERHEADERT
          * buffer is no longer read when it is handed back below. Only this callback
          * thread touches the screen while the decoder runs. */
         /* The source rectangle is the view's crop of the coded picture (the whole
-         * picture for CarPlay). The destination is the whole window: 1:1 for CarPlay
-         * and the 1080p Android Auto stream, enlarged by the blitter for the 720p one
+         * picture for CarPlay). The destination is the whole window, including
+         * downscaling to 800x298 for the colour MOST display
          * (a blitter that refuses to scale fails here -> software path, which scales
          * in GL). */
         screen_buffer_t dst[4] = {NULL, NULL, NULL, NULL};

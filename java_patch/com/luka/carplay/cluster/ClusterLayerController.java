@@ -341,7 +341,7 @@ public final class ClusterLayerController {
         boolean stockVisible;
         int stockOpacity;
         Geometry geometry;
-        boolean most = ScreenModule.isMostAndroidAuto();
+        boolean most = ScreenModule.isMostMap();
         synchronized (LOCK) {
             if (lastDm == null || (!most && !haveLayout)) return;
             dm = lastDm;
@@ -355,6 +355,8 @@ public final class ClusterLayerController {
              * layout offsets, maneuver plane or stock KDK backgrounds here. */
             try {
                 boolean shown = ScreenModule.isConnected() && ScreenModule.isAltScreenShown();
+                if (com.luka.carplay.core.CarPlayApp.isActive()) sendAltViewArea(shown, true, false);
+                else lastZoneSent = -1;
                 if (shown) dm.setPosition(VIDEO, terminal, 0, 0);
                 dm.setOpacity(VIDEO, terminal, shown ? 100 : 0);
                 errorLogged = false;
@@ -514,6 +516,8 @@ public final class ClusterLayerController {
                 layoutKnown = haveLayout;
             }
             if (com.luka.carplay.core.CarPlayApp.isAndroidAutoActive()) return;
+            // MOST always shows the whole AltScreen frame, even with no VC layout or a cached small stage.
+            if (ScreenModule.isMostMap()) popup = true;
             /* Without the stock layout the small map's skin is a guess: leave the hook's wide default. */
             if (!popup && !layoutKnown) {
                 Log.i("ClusterLayers", "AltScreen view area for the new session: layout unknown, hook keeps wide (0)");

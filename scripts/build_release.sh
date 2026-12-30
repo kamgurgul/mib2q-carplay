@@ -12,7 +12,7 @@
 #   SD-CARD/mod/custom.sh, command.sh   one-run setup (CarPlay + Green Engineering Menu)
 #   SD-CARD/mod/install/                CarPlay installer (install mod), reads ../../carplay
 #   SD-CARD/mod/menu/                   GEM menu installer (menu_install mod)
-#   SD-CARD/carplay/                    the release incl. carplay_hook.jar, + VERSION
+#   SD-CARD/carplay/                    the release incl. carplay_hook.jar and carplay_hook_cn.jar, + VERSION
 #   extras/MIB-mods/<name>/mod/         single M.I.B. scripts for use without the menu
 #   RELEASE_NOTES.md, THIRD_PARTY_NOTICES.md, LICENSE, licenses/, SHA256SUMS.txt, VERSION
 set -euo pipefail
@@ -57,7 +57,7 @@ if [ "${NO_BUILD:-0}" != 1 ]; then
 fi
 
 RELEASE_FILES="libcarplay_hook.so maneuver_render flag_atlas.rgba carplay_startup.sh
-carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar
+carplay_monitor.sh carplay_processes.sh carplay_cleanup.sh carplay_hook.jar carplay_hook_cn.jar
 carplay_child.json altscreen_render libaltscreen111_mhi2q.so
 libaa_cluster_hook.so aa_startup.sh aa_child.json nav_boost 2199999.png audio.mode"
 for f in $RELEASE_FILES; do

@@ -84,6 +84,20 @@ public final class ScreenClusterHandbackTest {
         return new FrameworkRef(proxy(IContext.class, "getFramework", fw));
     }
 
+    static FrameworkRef mostFramework(IDisplayManager dm) {
+        IFrameworkAccess base = framework(dm).framework();
+        IFrameworkAccess access =
+                (IFrameworkAccess)
+                        Proxy.newProxyInstance(
+                                IFrameworkAccess.class.getClassLoader(),
+                                new Class<?>[] {IFrameworkAccess.class},
+                                (p, method, args) -> {
+                                    if (method.getName().equals("getSysConst") && (Integer) args[0] == 541) return 1;
+                                    return method.invoke(base, args);
+                                });
+        return new FrameworkRef(proxy(IContext.class, "getFramework", access));
+    }
+
     static void staticField(String name, Object value) throws Exception {
         Field f = ScreenModule.class.getDeclaredField(name);
         f.setAccessible(true);
@@ -229,12 +243,23 @@ public final class ScreenClusterHandbackTest {
             check(
                     ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_ANDROID_AUTO) == (variant == 1),
                     "wrong AA profile for sysConst 541=" + variant);
-            check(!ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_CARPLAY), "AA profile applied to CarPlay");
+            check(
+                    ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_CARPLAY) == (variant == 1),
+                    "wrong CarPlay profile for sysConst 541=" + variant);
+            check(!ScreenModule.usesMostMap(platform, CarPlayApp.OWNER_NONE), "MOST enabled without a session");
         }
         staticField("stockCtxRequest", Integer.valueOf(-1));
         staticField("stockRateRequest", Integer.valueOf(-1));
-        check(screen.start(fw), "screen start (MOST)");
-        staticField("mostAndroidAuto", Boolean.TRUE);
+        File marker = new File(dir, "cluster_most");
+        System.setProperty("carplay.cluster.mostFile", marker.getPath());
+        Field owner = CarPlayApp.class.getDeclaredField("owner");
+        Field active = CarPlayApp.class.getDeclaredField("active");
+        owner.setAccessible(true);
+        active.setAccessible(true);
+        owner.setInt(null, CarPlayApp.OWNER_CARPLAY);
+        active.setBoolean(null, true);
+        check(screen.start(mostFramework(recorder())), "CarPlay screen start (MOST)");
+        check(ScreenModule.isMostMap() && marker.isFile(), "CarPlay did not request the MOST window");
         ScreenModule.setNavActive(true);
         expect("guidance without video claimed MOST");
         ScreenModule.setAltScreenActive(true);
@@ -255,8 +280,10 @@ public final class ScreenClusterHandbackTest {
         screen.stop();
         expect("MOST hand-back", "fps 0", "ctx 76", "fps 1");
         check(VcMapViewGate.onStockGalState(null, true), "MOST gate leaked after disconnect");
-        check(screen.start(fw) && !ScreenModule.isMostAndroidAuto(), "MOST profile survived owner change");
+        check(screen.start(fw) && !ScreenModule.isMostMap(), "MOST profile leaked into Virtual Cockpit");
         screen.stop();
+        active.setBoolean(null, false);
+        owner.setInt(null, CarPlayApp.OWNER_NONE);
 
         System.out.println(
                 "ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "

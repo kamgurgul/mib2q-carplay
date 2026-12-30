@@ -20,7 +20,6 @@ import de.audi.app.terminalmode.device.*;
 import de.audi.app.terminalmode.diagnosis.*;
 import de.audi.app.terminalmode.interapp.HighPriorityResourceTracker;
 import de.audi.app.terminalmode.osgi.IServiceManager;
-import de.audi.app.terminalmode.smartphone.IDSISmartphoneManager;
 import de.audi.app.terminalmode.statemachine.*;
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.*;
@@ -94,6 +93,20 @@ public final class PdcResourcePolicyTest {
 
     interface Call {
         Object call(String name, Object[] args) throws Exception;
+    }
+
+    /** False on Chinese firmware: no ISmartphoneProperties, the last constructor argument of ER/US/JP/KR. */
+    static final boolean MU_PROPERTIES =
+            HighPriorityResourceTracker.class.getConstructors()[0].getParameterTypes().length == 8;
+
+    /** The public constructor of a replaced class; ISmartphoneProperties is added where the firmware has it. */
+    static <T> T create(Class<T> type, Call smartphoneProperties, Object... args) throws Exception {
+        Constructor<?> c = type.getConstructors()[0];
+        Class<?>[] types = c.getParameterTypes();
+        check(types.length - args.length == (MU_PROPERTIES ? 1 : 0), type + " takes " + types.length + " arguments");
+        Object[] all = Arrays.copyOf(args, types.length);
+        if (MU_PROPERTIES) all[args.length] = proxy(types[args.length], smartphoneProperties);
+        return type.cast(c.newInstance(all));
     }
 
     static <T> T proxy(Class<T> type, final Call call) {
@@ -536,20 +549,19 @@ public final class PdcResourcePolicyTest {
                                 throw new AssertionError("unexpected state call " + name);
                             });
             tracker =
-                    new HighPriorityResourceTracker(
+                    create(
+                            HighPriorityResourceTracker.class,
+                            (n, a) -> {
+                                if (n.equals("getPropertyMURVCActive")) return muRvc;
+                                throw new AssertionError("unexpected smartphone property " + n);
+                            },
                             proxy(IServiceManager.class, (n, a) -> null),
                             LOG,
                             new ImmediateCommands(),
                             context,
                             proxy(IDiagnosisManager.class, (n, a) -> null),
                             handler,
-                            props,
-                            proxy(
-                                    IDSISmartphoneManager.ISmartphoneProperties.class,
-                                    (n, a) -> {
-                                        if (n.equals("getPropertyMURVCActive")) return muRvc;
-                                        throw new AssertionError("unexpected smartphone property " + n);
-                                    }));
+                            props);
             tracker.init();
         }
 
@@ -624,7 +636,10 @@ public final class PdcResourcePolicyTest {
         f.target(4, 2);
         f.tracker.processMsg(108);
         check(
-                f.wizard.writes == 1 && f.restricted() && f.blocked.value == 3 && Boolean.TRUE.equals(f.muRvc.get()),
+                f.wizard.writes == 1
+                        && f.restricted()
+                        && f.blocked.value == 3
+                        && Boolean.valueOf(MU_PROPERTIES).equals(f.muRvc.get()),
                 "OPS-to-VPS takeover suppressed");
         check(f.carplay.getSmallStageType() == 1, "camera retained small-stage override");
         f.visible();
@@ -683,7 +698,10 @@ public final class PdcResourcePolicyTest {
         f.visible();
         f.device.accept(new TMDevice(new TMDeviceID("aa", SmartphoneManager.SmartphoneType.ANDROIDAUTO2)));
         f.tracker.processMsg(108);
-        check(f.restricted() && f.blocked.value == 4 && f.wizard.writes == 0, "Android Auto policy changed");
+        // Stock CN has no branch for other phones: parking leaves their screen alone.
+        check(
+                f.restricted() == MU_PROPERTIES && f.blocked.value == (MU_PROPERTIES ? 4 : 0) && f.wizard.writes == 0,
+                "Android Auto policy changed");
 
         // Emergency-call and clamp-S restrictions still run through stock OR/combine and real commands.
         f = new Fixture();

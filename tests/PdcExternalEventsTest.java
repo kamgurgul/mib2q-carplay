@@ -7,7 +7,6 @@ import de.audi.app.terminalmode.device.IDeviceManager;
 import de.audi.app.terminalmode.events.IEventBus;
 import de.audi.app.terminalmode.keyevents.TMKeyEventsHandler;
 import de.audi.app.terminalmode.osgi.IServiceManager;
-import de.audi.app.terminalmode.smartphone.IDSISmartphoneManager;
 import de.audi.app.terminalmode.statemachine.*;
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.*;
@@ -175,11 +174,8 @@ public final class PdcExternalEventsTest {
                                 throw new AssertionError("unexpected state " + n);
                             });
             listener =
-                    new ExternalEventsListener(
-                            context,
-                            stateHandler,
-                            queue,
-                            edge(IDSISmartphoneManager.ISmartphoneProperties.class, (n, a) -> muRvc));
+                    PdcResourcePolicyTest.create(
+                            ExternalEventsListener.class, (n, a) -> muRvc, context, stateHandler, queue);
             listener.init();
             ap(1001);
             drain();

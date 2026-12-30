@@ -11,6 +11,12 @@ the route-guidance overlay. It ports the Škoda `mhi2_altscreen_carplay` GEN2 ho
 adds an on-HU decoder that draws the video into a cluster plane the stock DisplayManager already
 composites. Developed and tested on an Audi A5 (F5) with MU1329.
 
+**Analogue dials with a colour MOST display (experimental from 1.9).** If the display already
+shows the Audi map, CarPlay requests the wide view and the renderer scales the full frame
+to 800×298. Java waits for `most=1` in the renderer heartbeat before selecting context 81
+at 10 fps. The Virtual Cockpit offsets and maneuver overlay described below do not apply.
+See the [in-car test steps](../android-auto/overview.md#analogue-dials-with-a-colour-most-map).
+
 > [!WARNING]
 > Use only on a unit you own, with M.I.B. / SSH access. The installer keeps a `.carplay-stock`
 > copy of every edited config and an uninstall path, but a wrong setting can leave the cluster or

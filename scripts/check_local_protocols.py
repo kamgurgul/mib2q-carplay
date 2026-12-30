@@ -72,12 +72,16 @@ if not jar.exists():
         print("Shipping JAR: skipped (SKIP_JAR_CHECK=1)")
         raise SystemExit(0)
     raise SystemExit("Build Java first to check the shipping class-file target")
-with zipfile.ZipFile(jar) as archive:
-    classes = [name for name in archive.namelist() if name.endswith(".class")]
-    if not classes:
-        raise SystemExit("Empty patch JAR")
-    for name in classes:
-        magic, minor, major = struct.unpack(">IHH", archive.read(name)[:8])
-        if magic != 0xCAFEBABE or (minor, major) != (0, 48):
-            raise SystemExit(f"Unexpected Java 1.4 target: {name} version={major}.{minor}")
-    print(f"Shipping JAR: {len(classes)} classes at Java 1.4 class-file version 48.0")
+for jar in (jar, ROOT / "build/carplay_hook_cn.jar"):
+    if not jar.exists():
+        print(f"{jar.name}: not built (no CN stock jar)")
+        continue
+    with zipfile.ZipFile(jar) as archive:
+        classes = [name for name in archive.namelist() if name.endswith(".class")]
+        if not classes:
+            raise SystemExit(f"Empty patch JAR {jar.name}")
+        for name in classes:
+            magic, minor, major = struct.unpack(">IHH", archive.read(name)[:8])
+            if magic != 0xCAFEBABE or (minor, major) != (0, 48):
+                raise SystemExit(f"Unexpected Java 1.4 target: {jar.name} {name} version={major}.{minor}")
+        print(f"{jar.name}: {len(classes)} classes at Java 1.4 class-file version 48.0")

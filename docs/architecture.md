@@ -38,7 +38,7 @@ byte-identical to stock.
 | Component | Type | Output | Topic |
 |---|---|---|---|
 | `hook/` | C (ARM32 QNX), `LD_PRELOAD` into `dio_manager`; exports exactly 5 interposers | `libcarplay_hook.so` | [iap2-interception](hook/iap2-interception.md) [cover-art](hook/cover-art.md) [integration-seam](hook/integration-seam.md) |
-| `java_patch/` + `java_resources/` | Java 1.4 class overrides loaded by the HMI (`lsd`) + VC glyph table | `carplay_hook.jar` | [rgd-activation](rgd/rgd-activation.md) [display-contexts](cluster/display-contexts.md) [touchpad-dpad](input/touchpad-dpad.md) |
+| `java_patch/` + `java_resources/` | Java 1.4 class overrides loaded by the HMI (`lsd`) + VC glyph table | `carplay_hook.jar`; with [`java_patch_cn/`](../java_patch_cn/README.md) `carplay_hook_cn.jar` | [rgd-activation](rgd/rgd-activation.md) [display-contexts](cluster/display-contexts.md) [touchpad-dpad](input/touchpad-dpad.md) |
 | `maneuver_render/` | C EGL/GLES2 + C++11 scene engine (ARM QNX / macOS) | `maneuver_render` | [maneuver-renderer](cluster/maneuver-renderer.md) [compositing](cluster/compositing.md) |
 | `aa_hook/` | C (ARM32 QNX), `LD_PRELOAD` into `gal` only; exactly 9 interposers | `libaa_cluster_hook.so` | [android-auto overview](android-auto/overview.md) [firmware-porting](android-auto/firmware-porting.md) |
 | `altscreen_render/` | C, OMX/FFmpeg H.264 -> displayable 99; CarPlay :19820 or Android Auto :19821 | `altscreen_render` | [hw-decoder](altscreen/hw-decoder.md) [android-auto overview](android-auto/overview.md) |
@@ -105,7 +105,7 @@ flowchart LR
 ## 🔧 Build & deploy (quickref)
 
 ```sh
-./scripts/build_java.sh        # -> build/carplay_hook.jar    (eclipse-temurin:8 Docker)
+./scripts/build_java.sh        # -> build/carplay_hook.jar, carplay_hook_cn.jar (eclipse-temurin:8 Docker)
 ./scripts/build_hook.sh        # -> build/libcarplay_hook.so   (qnx65-armv7-toolchain Docker)
 ./scripts/build_renderers.sh   # -> build/maneuver_render      (qnx65-armv7-toolchain Docker)
 ```
@@ -132,7 +132,7 @@ python3 tests/test_rgd_native_contract.py   # after build_java.sh: real C parser
 The Java suites need the stock jar and a host JDK 8 in `stock/` (see `stock/README.md`).
 
 Deploy by copying the runtime files to `/mnt/app/root/hooks/`, pointing `smartphone_integrator.json`
-at `carplay_child.json`, and dropping `carplay_hook.jar` into `/mnt/app/eso/hmi/lsd/jars/`.
+at `carplay_child.json`, and dropping `carplay_hook.jar` (`carplay_hook_cn.jar` on Chinese firmware) into `/mnt/app/eso/hmi/lsd/jars/`.
 Separately, the RGD message IDs (0x5200/0x5203 sent, 0x5201/0x5202/0x5204 received) must be registered
 in `dio_manager.json` (`MessagesSentByAccessory` / `MessagesReceivedFromDevice`). Then reboot - there
 is no one-shot flasher. Runtime integration + install paths: [supervisor-lifecycle](deploy/supervisor-lifecycle.md).

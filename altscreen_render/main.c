@@ -4,13 +4,13 @@
  *
  * Pipeline:
  *   loopback Annex-B H.264 tee, one of:
- *     - CarPlay AltScreen hook (dio_manager)   127.0.0.1:19820, picture = window
+ *     - CarPlay AltScreen hook (dio_manager)   127.0.0.1:19820, whole picture
  *     - Android Auto cluster hook (gal)        127.0.0.1:19821, 1920x1080 picture
  *       whose centred 1440x540 viewport is the cockpit terminal
- *     -> hw_decode.c (Qualcomm OMX, blit of the view 1:1)   [QNX, default]
+ *     -> hw_decode.c (Qualcomm OMX, blit to the cluster window) [QNX, default]
  *        or decode.c (libavcodec) + video_gles.c          [host-tested / QNX]
  *     -> cluster_surface managed window, displayable 99   [QNX]
- *     -> DisplayManager composites ctx 81/82 -> MOST/LVDS -> Virtual Cockpit
+ *     -> DisplayManager composites ctx 81/82 -> Virtual Cockpit or colour MOST display
  *
  * Only one phone session exists at a time, so this one process owns window 99
  * for both: while idle it tries the CarPlay tee, then the Android Auto tee.
@@ -169,7 +169,9 @@ static uint64_t now_ms(void) {
 struct source {
     const char *name;           /* status/log name */
     int port;
+    altr_view_t default_view;   /* startup geometry, independent of the last window size */
     altr_view_t view;           /* what this stream shows in window 99 */
+    const char *stream_file;    /* Android Auto only. CarPlay always uses the whole picture. */
     int live_timeout_ms;        /* .live removed this long after the last shown picture; 0 = never while connected */
     const char *hw_off_marker;  /* persistent "hardware decode off" switch */
     const char *hw_off_boot;    /* the same for this boot (/tmp) */
@@ -892,26 +894,21 @@ static void omx_probe_poll(const struct app *a) {
 #endif
 }
 
-/* Android Auto stream geometry. The gal hook picks it per phone session (1080p over USB,
- * 720p over wireless) and writes it before its tee listens; without a usable record the
- * source keeps the start-up view (environment / 1920x1080). Returns 1 when the view
- * changed: a decoder or frozen picture of the old geometry must go first. */
-static altr_view_t g_aa_default_view;
+/* ScreenModule identifies the cluster once per boot. Keep the original marker name
+ * for the Android Auto trial. Either tee can connect before Java identifies it. */
+#define MOST_MARKER "/tmp/aa_cluster_most"
 
-/* Boot-local hardware identification from ScreenModule, independent of AA playback.
- * A tee may already be connected when Java first identifies the cluster. */
-#define AA_MOST_MARKER "/tmp/aa_cluster_most"
-
-static int aa_view_refresh(struct source *s, int most) {
-    const char *path = env_s("ALTR_AA_STREAM_FILE", "/tmp/aa_cluster_stream");
+/* Rebuild from the source defaults on every connection. A changed geometry
+ * invalidates a suspended decoder or frozen picture from the previous connection. */
+static int view_refresh(struct source *s, int most) {
     altr_view_t v;
     char line[64] = {0};
-    FILE *f = fopen(path, "r");
+    FILE *f = s->stream_file ? fopen(s->stream_file, "r") : NULL;
     if (f) {
         if (!fgets(line, sizeof(line), f)) line[0] = 0;
         fclose(f);
     }
-    if (!altr_aa_view(line, &g_aa_default_view, most, &v) && line[0])
+    if (!altr_cluster_view(line[0] ? line : NULL, &s->default_view, most, &v) && line[0])
         fprintf(stderr, "altscreen_render: %s stream record '%.40s' not usable; default view\n", s->name, line);
     if (!memcmp(&v, &s->view, sizeof(v))) return 0;
     s->view = v;
@@ -926,12 +923,14 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
     *nsrc = 0;
 
     src[*nsrc].name = "carplay";
+    src[*nsrc].stream_file = NULL;
     src[*nsrc].port = env_i("ALTR_TEE_PORT", 19820);
     src[*nsrc].view.stream_w = src[*nsrc].view.view_w = surface_w;
     src[*nsrc].view.stream_h = src[*nsrc].view.view_h = surface_h;
     src[*nsrc].view.crop_x = src[*nsrc].view.crop_y = 0;
     src[*nsrc].view.out_w = surface_w;
     src[*nsrc].view.out_h = surface_h;
+    src[*nsrc].default_view = src[*nsrc].view;
     src[*nsrc].live_timeout_ms = env_i("ALTR_LIVE_TIMEOUT_MS", 0);
     src[*nsrc].hw_off_marker = ALTR_HWDEC_OFF_MARKER;
     src[*nsrc].hw_off_boot = ALTR_HWDEC_OFF_BOOT;
@@ -954,6 +953,7 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
         return;
     }
     src[*nsrc].name = "android-auto";
+    src[*nsrc].stream_file = env_s("ALTR_AA_STREAM_FILE", "/tmp/aa_cluster_stream");
     src[*nsrc].port = env_i("ALTR_AA_TEE_PORT", 19821);
     src[*nsrc].view.stream_w = sw;
     src[*nsrc].view.stream_h = sh;
@@ -969,7 +969,7 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
         src[*nsrc].view.crop_y = (sh - surface_h) / 2;
     src[*nsrc].view.out_w = surface_w;
     src[*nsrc].view.out_h = surface_h;
-    g_aa_default_view = src[*nsrc].view;
+    src[*nsrc].default_view = src[*nsrc].view;
     src[*nsrc].live_timeout_ms = env_i("ALTR_AA_LIVE_TIMEOUT_MS", 0);
     src[*nsrc].hw_off_marker = ALTR_AA_HWDEC_OFF_MARKER;
     src[*nsrc].hw_off_boot = ALTR_AA_HWDEC_OFF_BOOT;
@@ -1091,10 +1091,10 @@ int main(void) {
 
     uint8_t buf[32768];
     while (!g_stop) {
-        const struct source *s = NULL;
+        struct source *s = NULL;
         int fd = -1;
-        int view_changed = 0;       /* Android Auto: this session's stream has another geometry */
-        int most = 0;
+        int view_changed;
+        int most;
         uint64_t next_most_check = 0;
         int upgrade = 0;            /* planned reconnect from software to hardware decode */
         int dropped = 0;            /* waiting: stream discarded or decoder state lost, resume needs a reconnect */
@@ -1117,11 +1117,8 @@ int main(void) {
             sleep(1);
             continue;
         }
-        /* src[1] is Android Auto: its hook says which stream this phone session sends. */
-        if (s - src == 1) {
-            most = access(AA_MOST_MARKER, F_OK) == 0;
-            view_changed = aa_view_refresh(&src[1], most);
-        }
+        most = access(MOST_MARKER, F_OK) == 0;
+        view_changed = view_refresh(s, most);
         (void)view_changed;
 #ifdef PLATFORM_QNX
         /* A connection is not a new stream yet: the frozen picture of the same source stays
@@ -1138,8 +1135,7 @@ int main(void) {
             a.live_hold_until_ms = 0;
             set_live(0);
         }
-        /* Hardware creates its own window from s->view. Resize the software
-         * fallback too, including a return to CarPlay after a MOST AA session. */
+        /* Hardware creates its own window from s->view. Resize the software fallback too. */
         if (a.surface_w != altr_view_out_w(&s->view) || a.surface_h != altr_view_out_h(&s->view)) {
             gl_shutdown(&a);
             a.surface_w = altr_view_out_w(&s->view);
@@ -1180,10 +1176,10 @@ int main(void) {
             omx_probe_poll(&a);
             /* Late Java startup: reconnect once for a fresh keyframe and window.
              * Never mutate the view under the decoder callback. */
-            if (s - src == 1 && !most && now_ms() >= next_most_check) {
+            if (!most && now_ms() >= next_most_check) {
                 next_most_check = now_ms() + 1000u;
-                if (access(AA_MOST_MARKER, F_OK) == 0) {
-                    fprintf(stderr, "altscreen_render: MOST cluster detected, reopening AA tee\n");
+                if (access(MOST_MARKER, F_OK) == 0) {
+                    fprintf(stderr, "altscreen_render: MOST cluster detected, reopening %s tee\n", s->name);
                     break;
                 }
             }

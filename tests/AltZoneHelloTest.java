@@ -1,6 +1,7 @@
 package com.luka.carplay.cluster;
 
 import com.luka.carplay.bus.CarplayBus;
+import com.luka.carplay.core.ScreenModule;
 
 import java.io.DataInputStream;
 import java.lang.reflect.Constructor;
@@ -97,6 +98,13 @@ public final class AltZoneHelloTest {
         expectZone(in, 2, "VC small map, classic skin");
         state(true, false, true, true, -476);
         expectZone(in, 1, "VC small map, Sport skin (small-stage offset)");
+        Field most = ScreenModule.class.getDeclaredField("mostMap");
+        most.setAccessible(true);
+        most.setBoolean(null, true);
+        expectZone(in, 0, "MOST ignores cached Sport stage");
+        state(false, false, false, false, 0);
+        expectZone(in, 0, "MOST without a VC layout uses the whole frame");
+        most.setBoolean(null, false);
         state(false, true, false, true, -476);
         expectZone(in, 1, "no FctID 54 yet: the stock stage decides");
         state(true, true, false, false, -476);

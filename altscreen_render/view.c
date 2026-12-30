@@ -9,7 +9,7 @@
 
 #include <stdio.h>
 
-int altr_aa_view(const char *text, const altr_view_t *defaults, int most, altr_view_t *v) {
+int altr_cluster_view(const char *text, const altr_view_t *defaults, int most, altr_view_t *v) {
     int valid = altr_view_from_record(text, defaults->out_w, defaults->out_h, v);
     if (!valid) *v = *defaults;
     /* Window 33 on the colour DIS is expected to be 800x298 (#122). Keep the

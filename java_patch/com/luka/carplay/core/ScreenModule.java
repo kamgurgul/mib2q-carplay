@@ -2,7 +2,7 @@
  * ScreenModule — instrument-cluster (LVDS2 / terminal 1) CONTEXT MANAGER.
  *
  * Virtual Cockpit can composite a maneuver over either map (80/82). A colour MOST
- * cluster has no KDK backings 101/102. Android Auto there only takes terminal 1
+ * cluster has no KDK backings 101/102. Both phone types only take terminal 1 there
  * for live phone video (81), leaving BAP guidance independent of the picture.
  *
  * Terminal 1 belongs to stock until a session needs one of OUR contexts (80/81/82), and is
@@ -146,7 +146,7 @@ public final class ScreenModule implements Module {
     private static volatile boolean routeGuidanceActive = false;
     private static volatile boolean altScreenActive = false; /* altscreen_render live video */
     /* Retain the profile through stop() for the asynchronous stock hand-back. */
-    private static volatile boolean mostAndroidAuto;
+    private static volatile boolean mostMap;
     private static boolean navHidePending;
     /* Driver's long-press choice survives phone sessions and car restarts. Loaded once so
      * reconnecting while a save is pending cannot replace the latest choice with stale disk state. */
@@ -169,8 +169,8 @@ public final class ScreenModule implements Module {
         synchronized (LOCK) {
             if (connected && isAltScreenShown()) {
                 /* The phone map is live. Only the VC can composite a maneuver over it. */
-                desiredCtx = navActive && !mostAndroidAuto ? CTX_CLUSTER_VIDEO_NAV : CTX_CLUSTER_VIDEO;
-            } else if (connected && navActive && !mostAndroidAuto) {
+                desiredCtx = navActive && !mostMap ? CTX_CLUSTER_VIDEO_NAV : CTX_CLUSTER_VIDEO;
+            } else if (connected && navActive && !mostMap) {
                 desiredCtx = CTX_CLUSTER; /* stock map + maneuver overlay */
             } else {
                 desiredCtx = CTX_STOCK_CLUSTER;
@@ -182,12 +182,11 @@ public final class ScreenModule implements Module {
         }
         /* On MOST a saved Audi map can stay on stock throughout guidance, with
          * no context switch to update the GAL gate at route end or disconnect. */
-        if (mostAndroidAuto && !ownsTerminal)
-            com.luka.carplay.aa.VcMapViewGate.onClusterVideoShown(keepMostMapVisible());
+        if (mostMap && !ownsTerminal) com.luka.carplay.aa.VcMapViewGate.onClusterVideoShown(keepMostMapVisible());
     }
 
     private static boolean keepMostMapVisible() {
-        return mostAndroidAuto && connected && mapPreference.isStockMap() && (navActive || altScreenActive);
+        return mostMap && connected && mapPreference.isStockMap() && (navActive || altScreenActive);
     }
 
     /**
@@ -261,7 +260,8 @@ public final class ScreenModule implements Module {
             if (altScreenActive == active) return;
             altScreenActive = active;
         }
-        Log.i(TAG, "altScreen video " + (active ? "live -> ctx 81/82" : "stopped -> ctx 74/80"));
+        if (mostMap) Log.i(TAG, "MOST video " + (active ? "live" : "stopped"));
+        else Log.i(TAG, "altScreen video " + (active ? "live -> ctx 81/82" : "stopped -> ctx 74/80"));
         republish();
     }
 
@@ -274,12 +274,12 @@ public final class ScreenModule implements Module {
         return altScreenActive && !mapPreference.isStockMap();
     }
 
-    public static boolean isMostAndroidAuto() {
-        return mostAndroidAuto;
+    public static boolean isMostMap() {
+        return mostMap;
     }
 
     static boolean usesMostMap(FrameworkRef fw, int owner) {
-        if (owner != CarPlayApp.OWNER_ANDROID_AUTO) return false;
+        if (owner != CarPlayApp.OWNER_ANDROID_AUTO && owner != CarPlayApp.OWNER_CARPLAY) return false;
         try {
             return de.audi.tghu.navi.app.util.Util.isClusterMapMOST(fw.framework());
         } catch (Throwable t) {
@@ -290,10 +290,13 @@ public final class ScreenModule implements Module {
 
     /* Runs on the module startup worker. The cluster hardware is fixed for the
      * boot. Keep the RAM marker across reconnects, including renderer restarts. */
-    private static void publishMostWindow() {
+    private static void publishMostWindow(int owner) {
         try {
-            new java.io.FileOutputStream("/tmp/aa_cluster_most").close();
-            Log.i(TAG, "Android Auto MOST map: window 99 800x298, ctx 81, 10 fps");
+            // Both renderer sources read the original Android Auto trial marker.
+            new java.io.FileOutputStream(System.getProperty("carplay.cluster.mostFile", "/tmp/aa_cluster_most"))
+                    .close();
+            String source = owner == CarPlayApp.OWNER_CARPLAY ? "CarPlay" : "Android Auto";
+            Log.i(TAG, source + " MOST map: window 99 800x298, ctx 81, 10 fps");
         } catch (Throwable t) {
             Log.w(TAG, "MOST window marker failed, keeping Audi map: " + t);
         }
@@ -353,10 +356,7 @@ public final class ScreenModule implements Module {
     public static void setNavActive(boolean active) {
         synchronized (LOCK) {
             navHidePending =
-                    !mostAndroidAuto
-                            && !active
-                            && navActive
-                            && com.luka.carplay.cluster.ClusterLayerController.isKdkVisible();
+                    !mostMap && !active && navActive && com.luka.carplay.cluster.ClusterLayerController.isKdkVisible();
             navActive = active || navHidePending;
         }
         republish();
@@ -502,8 +502,8 @@ public final class ScreenModule implements Module {
         int owner = CarPlayApp.sessionOwner();
         boolean most = usesMostMap(fw, owner);
         if (most) {
-            publishMostWindow();
-            com.luka.carplay.aa.AaClusterView.publish(true, "MOST", 0, 0);
+            publishMostWindow(owner);
+            if (owner == CarPlayApp.OWNER_ANDROID_AUTO) com.luka.carplay.aa.AaClusterView.publish(true, "MOST", 0, 0);
         }
         if (d instanceof IDisplayManagerKombiControl) {
             com.luka.carplay.cluster.ClusterLayerController.bind((IDisplayManagerKombiControl) d, TERMINAL_CLUSTER);
@@ -522,7 +522,7 @@ public final class ScreenModule implements Module {
                 stockRateBlocked = false;
             }
             sessionOwner = owner;
-            mostAndroidAuto = most;
+            mostMap = most;
             connected = true;
             navActive = false;
             routeGuidanceActive = false;
@@ -662,7 +662,7 @@ public final class ScreenModule implements Module {
 
     private static int stockContext() {
         int c = stockCtxRequest;
-        return c >= 0 ? c : (mostAndroidAuto ? CTX_BOUNCE : CTX_STOCK_CLUSTER);
+        return c >= 0 ? c : (mostMap ? CTX_BOUNCE : CTX_STOCK_CLUSTER);
     }
 
     private static int stockRate() {
@@ -775,7 +775,7 @@ public final class ScreenModule implements Module {
                     }
                 }
                 d.switchContext(ctx, TERMINAL_CLUSTER, null);
-                d.setUpdateRate(TERMINAL_CLUSTER, mostAndroidAuto ? STOCK_CLUSTER_FPS : CLUSTER_FPS);
+                d.setUpdateRate(TERMINAL_CLUSTER, mostMap ? STOCK_CLUSTER_FPS : CLUSTER_FPS);
                 clusterActive = true;
             } else {
                 /* Hand terminal 1 back to stock (issue #75): the context and rate stock last

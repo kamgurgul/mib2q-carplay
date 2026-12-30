@@ -59,7 +59,7 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
         field("connected", Boolean.TRUE);
         field("navActive", Boolean.TRUE);
         ClusterLayerController.bind(dm, 1);
-        field("mostAndroidAuto", Boolean.TRUE);
+        field("mostMap", Boolean.TRUE);
         field("altScreenActive", Boolean.TRUE);
         field("smallScreenViewArea", Boolean.TRUE);
         ClusterLayerController.reapply();
@@ -68,7 +68,7 @@ public final class ClusterKdkSyncTest implements InvocationHandler {
         field("altScreenActive", Boolean.FALSE);
         ClusterLayerController.reapply();
         check(capture.opacity.size() == 1 && capture.opacity(99) == 0, "MOST video not hidden");
-        field("mostAndroidAuto", Boolean.FALSE);
+        field("mostMap", Boolean.FALSE);
         field("smallScreenViewArea", Boolean.FALSE);
         capture.opacity.clear();
         ClusterLayerController.onVcPresentation(true);
