@@ -110,6 +110,29 @@ static int lanes_of(const buf *step, char *text) {
     }
     return aa_nav_state_lanes(st.b, st.n, text);
 }
+static int maneuver_of(int type, int exitn, int angle, int out[3]) {
+    buf m = {{0}, 0}, step = {{0}, 0}, st = {{0}, 0};
+    if (type >= 0) tagv(&m, 1, (uint64_t)type);
+    if (exitn >= 0) tagv(&m, 2, (uint64_t)exitn);
+    if (angle >= 0) tagv(&m, 3, (uint64_t)angle);
+    tagb(&step, 1, &m);
+    tagb(&st, 1, &step);
+    tagb(&st, 1, &step);
+    return aa_nav_state_maneuver(st.b, st.n, out);
+}
+static void maneuvers(void) {
+    int o[3];
+    /* the raw values survive although legacy_event() maps both 0 and unlisted types to event 0 */
+    assert(maneuver_of(0, -1, -1, o) && o[0] == 0 && o[1] == -1 && o[2] == -1);
+    assert(maneuver_of(43, -1, -1, o) && o[0] == 43 && o[1] == -1 && o[2] == -1);
+    assert(legacy_event(0) == 0 && legacy_event(43) == 0);
+    assert(maneuver_of(32, 3, -1, o) && o[0] == 32 && o[1] == 3 && o[2] == -1);
+    assert(maneuver_of(33, 2, 180, o) && o[0] == 33 && o[1] == 2 && o[2] == 180);
+    assert(maneuver_of(-1, -1, -1, o) && o[0] == -1);
+    assert(!aa_nav_state_maneuver((const unsigned char *)"", 0, o));
+    /* truncated maneuver: no read past the end */
+    assert(aa_nav_state_maneuver((const unsigned char *)"\x0a\x04\x0a\x02\x08\xff", 6, o) && o[0] == -1);
+}
 static void lanes(void) {
     char text[NAV_LANES_BODY], rec[NAV_LANES_REC];
     unsigned char out[512];
@@ -305,6 +328,7 @@ int main(void) {
         L = parse(exact, n);
         assert(L.f[2] == 0);
     }
+    maneuvers();
     lanes();
     puts("aa_navxlate_test: PASS navxlate 0x8006->0x8004 (turn, roundabout exit/angle, depart fallback road, "
          "destination side), "
