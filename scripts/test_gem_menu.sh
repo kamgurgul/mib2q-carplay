@@ -27,10 +27,14 @@ awk '
             if (screen != "\"CarPlay_diagnostics\"") exit 1
             dab++
         }
+        if ($NF ~ /\/aa_park_mlan0[.]sh"$/) {
+            if (screen != "\"Android_Auto_controls\"" || (getline label) != 1 || label !~ /default ON/) exit 1
+            park++
+        }
         rows++
         total++
     }
-    END { if (pages != 11 || main_buttons != 2 || total != 43 || dab != 2 || !rows) exit 1 }
+    END { if (pages != 11 || main_buttons != 2 || total != 44 || dab != 2 || park != 1 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -115,6 +119,16 @@ for sh in $shells; do
     echo 2.3.4 > "$T/st/root/hooks/carplay.version"
     # Exercise the installed switch on a temporary filesystem without mounting the HU.
     sed -e "s|/mnt/app/|$T/st/|g" -e 's/^ *mount -uw .*$/    :/' -e 's/; sync/; :/' -e 's/^ *sync$/        :/' "$R" > "$T/toggle.sh"
+    grep -q 'run.sh aa_park_mlan0$' "$G/scripts/carplay/aa_park_mlan0.sh" || fail "$sh" "AA Wi-Fi button"
+    off=$T/st/root/aa_wireless.park_mlan0_off
+    CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+    grep -q 'pause idle Wi-Fi client ON' "$T/out" || fail "$sh" "AA Wi-Fi default"
+    "$sh" "$T/toggle.sh" aa_park_mlan0 > "$T/out" && grep -q 'client OFF' "$T/out" \
+        && [ -f "$off" ] && [ ! -e "$T/st/root/aa_wireless.off" ] || fail "$sh" "AA Wi-Fi opt-out"
+    CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+    grep -q 'pause idle Wi-Fi client OFF' "$T/out" || fail "$sh" "AA Wi-Fi opt-out status"
+    "$sh" "$T/toggle.sh" aa_park_mlan0 > "$T/out" && grep -q 'client ON' "$T/out" \
+        && [ ! -e "$off" ] || fail "$sh" "AA Wi-Fi restore default"
     grep -q '/aa_voice_short.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_voice_short$' "$G/scripts/carplay/aa_voice_short.sh" || fail "$sh" "AA voice button"
     "$sh" "$T/toggle.sh" aa_voice_short > "$T/out" && grep -q 'Assistant while Android Auto' "$T/out" \

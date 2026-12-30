@@ -37,7 +37,7 @@ if [ -r "$H/libaa_cluster_hook.so" ] && [ ! -e "$AA_OFF_MARKER" ]; then AA_VIDEO
 if [ -x "$H/carplay_monitor.sh" ] && [ -r "$H/carplay_processes.sh" ]; then
     OWNER_STAGE=${OWNER_FILE}.${GAL_PID}
     if echo "$GAL_PID" > "$OWNER_STAGE" && mv "$OWNER_STAGE" "$OWNER_FILE"; then
-        MON_VIDEO=$AA_VIDEO LD_PRELOAD= LD_LIBRARY_PATH=$RENDER_LD_LIBRARY_PATH H=$H WLOG=$WLOG OWNER_FILE=$OWNER_FILE \
+        MON_PROCESS=gal MON_VIDEO=$AA_VIDEO LD_PRELOAD= LD_LIBRARY_PATH=$RENDER_LD_LIBRARY_PATH H=$H WLOG=$WLOG OWNER_FILE=$OWNER_FILE \
             "$H/carplay_monitor.sh" "$GAL_PID" </dev/null >>"$WLOG" 2>&1 &
         echo "[aa-startup] monitor=$!" >> "$WLOG"
     else

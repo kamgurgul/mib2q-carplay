@@ -1,5 +1,12 @@
 # mib2q-carplay 1.9 (unreleased)
 
+## Wireless Android Auto
+
+The MMI now pauses its idle Wi-Fi client by default during wireless Android Auto to
+reduce interference from network scans. The hotspot stays on. If you need the MMI to
+join another network, turn off **GEM → CarPlay-RGI → Android_Auto_controls → Pause idle
+Wi-Fi client**. The setting persists across reboots. [Details and limitations](../wireless/README.md#pause-idle-wi-fi-client).
+
 ## Android Auto cluster map theme
 
 Open *CarPlay settings → Android Auto maps → Map theme* and reconnect the phone after

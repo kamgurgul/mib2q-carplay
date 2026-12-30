@@ -108,7 +108,7 @@ cluster_switch() {
     fi
 }
 
-# Opt-in marker switch: $1 = file, $2 = text when ON, $3 = text when OFF.
+# Marker switch: $1 = file, $2 = text when created, $3 = text when removed.
 marker_toggle() {
     mount -uw /mnt/app 2>/dev/null
     if [ -e "$1" ]; then
@@ -191,6 +191,9 @@ status_page() {
     else
         echo "Android Auto audio probe OFF for next connection"
     fi
+    pause_client=ON
+    [ ! -e "$RD/aa_wireless.park_mlan0_off" ] || pause_client=OFF
+    echo "Wireless Android Auto: pause idle Wi-Fi client $pause_client"
     # Java (ClusterMapPreference) reads this once at MMI start; anything but "audi" = phone.
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
@@ -403,6 +406,11 @@ case $ACT in
             "Cluster map paused while the cockpit hides it (opt-in, test). The last picture stays until the phone map is back." \
             "Cluster map keeps streaming while hidden (default)."
         ;;
+    aa_park_mlan0)
+        marker_toggle /mnt/app/root/aa_wireless.park_mlan0_off \
+            "Pause idle Wi-Fi client OFF. A paused client normally resumes in about 6 seconds." \
+            "Pause idle Wi-Fi client ON (default). Wireless Android Auto can pause the unused client while Car Wi-Fi Internet is off."
+        ;;
     aa_refocus)
         # Android Auto, default ON from 1.6 (issue #79): when the cluster map renderer needs a key
         # frame the tee no longer holds (every switch between Android Auto and the MMI), bounce
@@ -499,7 +507,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_park_mlan0|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

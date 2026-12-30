@@ -25,6 +25,9 @@ for sh in $shells; do
     export CP_CORE_DIR=$T/core CP_ERRDUMP_DIR=$T/errdump CP_HOGS_WAIT=0 CP_PIDIN_WAIT=0
     # CPU capture (#hogs): stand-in hogs (runs until killed, like the unit's) and pidin.
     mkdir -p "$T/bin"
+    printf '#!/bin/sh\n[ "$*" = "-i uap0 getlog" ] && echo "radio counters"\n' > "$T/bin/uaputl"
+    chmod 755 "$T/bin/uaputl"
+    sed "s|uaputl -i uap0|$T/bin/uaputl -i uap0|g" "$ROOT/mods/logging_MoreIncredibleBash/mod/custom.sh" > "$T/card/mod/custom.sh"
     printf '#!/bin/sh\necho "hogs-stub $*"\nwhile :; do sleep 1; done\n' > "$T/bin/hogs"
     cat > "$T/bin/pidin" <<'EOF'
 #!/bin/sh
@@ -47,6 +50,7 @@ EOF
     CP_ON=$T/bin/on CP_LOG_SRC=$T/src CP_HOGS=$T/bin/hogs CP_PIDIN=$T/bin/pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 1"
     CP_LOG_SRC=$T/src CP_HOGS=$T/bin/no-hogs CP_PIDIN=$T/bin/no-pidin "$sh" "$T/card/mod/custom.sh" > /dev/null || fail "$sh" "run 2"
     L=$T/card/carplay_logs
+    grep -qx 'radio counters' "$L/001/wireless/uap0_state.txt" || fail "$sh" "missing uap0 counters"
     A=$L/001/audio
     cmp "$T/amp.txt" "$A/amplifier.txt" || fail "$sh" "amplifier hardware inventory"
     printf '%s\n' AUDIO_AMP_MODE=external_512 AUDIO_SPATIAL_ATMOS=1 AUDIO_SPATIAL_ATMOS_MODE=passthrough |

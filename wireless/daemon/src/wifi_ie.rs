@@ -5,6 +5,9 @@ pub const IE_MASK_REQUIRED_FRAMES: u16 = 0x12a;
 
 const CONTROL_STOPPED: &str = "wifi control stopped:";
 
+#[cfg(any(test, target_os = "nto"))]
+mod aa_mlan;
+
 // A marker is acquired before spawning, and removed only after the child
 // completes. A timeout, parent crash or failed cleanup keeps subsequent
 // daemon generations from issuing another ioctl into an uncertain driver.
@@ -1249,6 +1252,16 @@ fn uaputl_capture_error(args: &[&str], errno: i32, output: &[u8]) -> String {
 
 #[cfg(target_os = "nto")]
 pub fn run_uaputl_command(binary: &str, args: &[&str]) -> Result<String, String> {
+    run_wifi_control(binary, args, uaputl_capture_error)
+}
+
+// Both utilities share the same bounded child capture and pending-ioctl guard.
+#[cfg(target_os = "nto")]
+fn run_wifi_control(
+    binary: &str,
+    args: &[&str],
+    failure: fn(&[&str], i32, &[u8]) -> String,
+) -> Result<String, String> {
     use std::ffi::{CString, c_char};
 
     unsafe extern "C" {
@@ -1260,11 +1273,11 @@ pub fn run_uaputl_command(binary: &str, args: &[&str]) -> Result<String, String>
             incomplete: *mut i32,
         ) -> i32;
     }
-    let path = CString::new(binary).map_err(|_| "uaputl path contains NUL")?;
+    let path = CString::new(binary).map_err(|_| "Wi-Fi utility path contains NUL")?;
     let mut values = Vec::with_capacity(args.len() + 1);
     values.push(path.clone());
     for arg in args {
-        values.push(CString::new(*arg).map_err(|_| "uaputl argument contains NUL")?);
+        values.push(CString::new(*arg).map_err(|_| "Wi-Fi utility argument contains NUL")?);
     }
     let mut argv = values
         .iter()
@@ -1293,7 +1306,7 @@ pub fn run_uaputl_command(binary: &str, args: &[&str]) -> Result<String, String>
     }
     lease.complete()?;
     if length < 0 {
-        return Err(uaputl_capture_error(args, -length, &output));
+        return Err(failure(args, -length, &output));
     }
     Ok(String::from_utf8_lossy(&output[..length as usize]).into_owned())
 }
@@ -1444,6 +1457,7 @@ pub fn monitor_on_qnx_with_signals(
     let mut internet_next_retry_tick: u64 = 0;
     let poll_bss_stop = bss_stop_monitor_enabled(std::env::var("CP_BSS_MONITOR").ok().as_deref());
     let mut watcher = PassiveUapWatcher::new(initial_snapshot);
+    let mut mlan = aa_mlan::Monitor::new(standby);
     let mut ticks: u64 = 0;
     while active.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1454,7 +1468,14 @@ pub fn monitor_on_qnx_with_signals(
         let media_active_now = wifi_session_busy();
         let snap = capture_passive_uap_snapshot(standby, standby_wake_epoch);
         let mut force_bss_check = false;
-        match watcher.observe(snap, ticks, media_active_now) {
+        let observation = watcher.observe(snap, ticks, media_active_now);
+        mlan.tick(
+            matches!(observation, PassiveUapAction::Steady { .. })
+                && snap.iface.is_some_and(|iface| iface.up)
+                && bss_ready.is_some_and(|flag| flag.load(Ordering::Acquire)),
+            active,
+        )?;
+        match observation {
             PassiveUapAction::Steady { cfg_updated } => {
                 if cfg_updated {
                     warn_if_hidden_ssid_on_qnx();

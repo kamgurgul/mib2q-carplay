@@ -351,7 +351,7 @@ monitor_main()
     done
 
     if monitor_owns_generation; then
-        echo "[monitor] dio_manager pid=$DIO_PID exited; renderer remains persistent" >> "$WLOG"
+        echo "[monitor] ${MON_PROCESS:-dio_manager} pid=$DIO_PID exited; renderer remains persistent" >> "$WLOG"
     else
         echo "[monitor] generation=$DIO_PID superseded" >> "$WLOG"
     fi

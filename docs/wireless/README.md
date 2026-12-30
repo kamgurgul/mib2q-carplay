@@ -140,6 +140,35 @@ Logs: the logging mod saves `wireless/` (patched-file listing, daemon and SI env
 access point state with the passphrase redacted, binary hashes) next to the usual files;
 `/tmp/carplay_wrapper.log` records `mode=wireless` for each wireless dio_manager generation.
 
+## Wireless Android Auto drops during a drive
+
+In [#133](https://github.com/kamgurgul/mib2q-carplay/issues/133) on P5092, four drops
+started with a Wi-Fi deauthentication before Bluetooth reconnected. GAL closed several
+seconds later. A fifth event started with Bluetooth and may be the reported manual restart.
+The old `aa_wrapper.log` called the Android Auto process `dio_manager` on exit. Match its
+PID to the earlier `exec gal` line. The Wi-Fi events alone don't identify the cause.
+
+### Pause idle Wi-Fi client
+
+**ON by default from 1.9.** The MMI's Wi-Fi client (`mlan0`) and hotspot (`uap0`) share a
+radio. During native wireless Android Auto, the daemon pauses the unused client to reduce
+interference from network scans. This adapts [Luka's CarPlay change](https://github.com/luka-dev/mib2q-carplay-rgi/commit/b5e182afbe9c9c93a7a9207cb3fc879073192f77).
+Its effect on the drops in #133 still needs in-car testing.
+
+The daemon waits for GAL and a ready hotspot. It leaves the client alone if *Car Wi-Fi
+Internet* is on or the client has a network, SSID or IPv4 address. The hotspot stays on.
+While paused, the MMI cannot join another Wi-Fi network.
+
+To opt out, select **GEM → CarPlay-RGI → Android_Auto_controls → Pause idle Wi-Fi client**
+once. OFF creates `/mnt/app/root/aa_wireless.park_mlan0_off`. Selecting ON removes the file.
+The setting survives reboots and upgrades. No phone reconnect is needed. The daemon normally
+restores a client it paused about six seconds after you select OFF or end projection.
+
+Check the setting on the GEM status page. After a drop, use **CarPlay-RGI → Save logs to SD**.
+Look for `[aa-wifi] parked idle mlan0` and `[aa-wifi] restored mlan0` in
+`tmp/carplay_wireless.log`. Compare the `getlog` counters in `wireless/uap0_state.txt`
+between saves from the same boot.
+
 ## Check a reconnect
 
 With the car parked and USB unplugged, let a saved iPhone connect to the MMI hotspot. If CarPlay

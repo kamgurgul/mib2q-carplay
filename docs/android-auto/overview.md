@@ -234,14 +234,15 @@ and the hook scales the value for the active cockpit view, as before.
 
 ### Marker files
 
-They apply on the next phone connection, except the first row, which needs a reboot, and the
-two focus switches (pause while hidden, key frame on demand), which are read live.
+They apply on the next phone connection, except the first row, which needs a reboot.
+Pause idle Wi-Fi client, pause while hidden and key frame on demand are read live.
 *Connection manager → Options → CarPlay settings → Android Auto maps* and GEM share
 the files for the cluster map and map theme. The MMI offers two extra theme choices from 1.9.
 
 | File | Effect |
 |---|---|
 | `/mnt/app/carplay_aa.disabled` (or `/tmp/...`) | Java bridge off: Android Auto completely stock (read when the HMI starts) |
+| `/mnt/app/root/aa_wireless.park_mlan0_off` | Disable [Pause idle Wi-Fi client](../wireless/README.md#pause-idle-wi-fi-client) during wireless Android Auto (GEM, default ON). |
 | `/mnt/app/root/aa_cluster.off` | no cluster display (M.I.B./GEM: *Android Auto cluster map OFF*) |
 | `/mnt/app/root/aa_cluster.abi_trial` | run the hook on a receiver without a profile (testing only; `gal` may crash) |
 | `/mnt/app/root/aa_cluster.navxlate_off` / `.relayout_off` | leave new nav messages alone / no layout updates |

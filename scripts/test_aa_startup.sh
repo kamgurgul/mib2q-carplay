@@ -21,7 +21,7 @@ EOF
     cat > "$T/s/hooks/carplay_monitor.sh" <<'EOF'
 #!/bin/sh
 { echo "gen=$1"; echo "owner=$(cat "$OWNER_FILE")"; echo "preload=${LD_PRELOAD:-}"
-  echo "ldpath=$LD_LIBRARY_PATH"; echo "video=$MON_VIDEO"; } > "$MON.tmp"
+  echo "process=$MON_PROCESS"; echo "ldpath=$LD_LIBRARY_PATH"; echo "video=$MON_VIDEO"; } > "$MON.tmp"
 mv "$MON.tmp" "$MON"
 EOF
     : > "$T/s/hooks/carplay_processes.sh"
@@ -82,6 +82,7 @@ for sh in $shells; do
     grep -q "^hook=$" "$T/out" || fail "$sh" "AA_CLUSTER_HOOK set although cluster off in wireless mode"
     wait_mon
     grep -q '^video=0$' "$T/mon" || fail "$sh" "monitor video: wireless off"
+    grep -q '^process=gal$' "$T/mon" || fail "$sh" "monitor must identify gal even with cluster off"
     rm -f "$T/s/aa_cluster.off" "$T/out" "$T/mon"
     ( cd /
       OUT=$T/out MON=$T/mon GALDIR=$T/s/apps H=$T/s/hooks WLOG=$T/s/wlog \

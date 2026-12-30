@@ -237,7 +237,14 @@ for MON_VIDEO in 0 1; do
             sleep() { ALIVE=0; }
             : > "$NAV_READY"
             ALIVE=1
+            echo "$DIO_PID" > "$OWNER_FILE"
+            unset MON_PROCESS
+            if [ "$MON_VIDEO" = 0 ]; then MON_PROCESS=gal; fi
             monitor_main
+            if [ "$ALIVE" = 0 ]; then
+                tail -1 "$WLOG" | grep -Fq "[monitor] ${MON_PROCESS:-dio_manager} pid=$DIO_PID exited" ||
+                    gate_fail "wrong process in monitor exit log"
+            fi
         ) > "$TEST_DIR/starts"
         for phase in initial restart; do
             video=0; arrows=off

@@ -72,6 +72,9 @@ fn phone_still_connected(stream: &TcpStream) -> bool {
 
 static WIRELESS_AA_ENABLED: AtomicBool = AtomicBool::new(true);
 static AA_TCP_SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
+// The TCP flag also covers SI admission and the USB mode check. Radio changes
+// must wait until GAL has actually attached to the wireless transport.
+pub(crate) static AA_RELAY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static AA_SI_LINK_GEN: AtomicU32 = AtomicU32::new(1);
 static AA_SI_BUSY_COUNT: AtomicU32 = AtomicU32::new(0);
 static AA_SI_DENIED_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -1226,7 +1229,9 @@ fn bridge_loop(
                         String::new()
                     }
                 );
+                AA_RELAY_ACTIVE.store(true, Ordering::Release);
                 let summary = relay_streams(phone_stream, gal, &first, &stop);
+                AA_RELAY_ACTIVE.store(false, Ordering::Release);
                 eprintln!("[aa-wireless] AAP wireless session ended {summary}");
             }
             GalTransport::PhoneGone { checks } => {

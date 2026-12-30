@@ -171,6 +171,7 @@ run wireless/btstack_mem.txt pidin -p btstack mem
 {
     echo "=== bss_status ==="; uaputl -i uap0 bss_status 2>&1 || true
     echo "=== sta_list ==="; uaputl -i uap0 sta_list 2>&1 || true
+    echo "=== getlog ==="; uaputl -i uap0 getlog 2>&1 || true
     echo "=== sys_cfg_custom_ie ==="; uaputl -i uap0 sys_cfg_custom_ie 2>&1 || true
     echo "=== sys_config (PSK redacted) ==="
     uaputl -i uap0 sys_config 2>&1 | sed -e 's/\([Pp]ass[^=]*=\).*/\1<redacted>/' -e 's/\(PSK[^=]*=\).*/\1<redacted>/' -e 's/\(KEY[^=]*=\).*/\1<redacted>/' || true

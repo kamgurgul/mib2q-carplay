@@ -13,6 +13,13 @@ for upgrade instructions.
   already show the Audi map. The wired Android Auto trial worked with route guidance off.
   CarPlay needs in-car validation.
 
+## Wireless Android Auto
+
+- **Wi-Fi disconnect investigation** ([#133](https://github.com/kamgurgul/mib2q-carplay/issues/133)).
+  Save Logs now includes hotspot counters, and the monitor identifies Android Auto exits
+  as `gal`. [Pause idle Wi-Fi client](../wireless/README.md#pause-idle-wi-fi-client)
+  is on by default during wireless Android Auto. Turn it off under **Android_Auto_controls** in GEM.
+
 ## Green Engineering Menu
 
 - **[DAB cache fix](../deploy/install.md#dab-cache-fix)** under **CarPlay-RGI → CarPlay_diagnostics**

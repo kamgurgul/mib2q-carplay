@@ -91,6 +91,7 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         echo stale > "$S/mnt/app/root/hooks/carplay.version"
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus"; : > "$S/mnt/app/root/aa_cluster.turncard"
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus_off"
+        : > "$S/mnt/app/root/aa_wireless.park_mlan0_off"
 
         run "$sh" "$layout" install
         H=$S/mnt/app/root/hooks
@@ -110,6 +111,7 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         [ ! -e "$S/mnt/app/root/aa_cluster.keyframe_refocus" ] && [ ! -e "$S/mnt/app/root/aa_cluster.turncard" ] \
             || fail "$sh $layout" "1.5 settings file not removed"
         [ -e "$S/mnt/app/root/aa_cluster.keyframe_refocus_off" ] || fail "$sh $layout" "1.6 opt-out removed"
+        [ -e "$S/mnt/app/root/aa_wireless.park_mlan0_off" ] || fail "$sh $layout" "Wi-Fi client opt-out removed"
         [ "$(cat "$P/smartphone_integrator.json.carplay-stock")" = "$stock_si" ] || fail "$sh $layout" "stale SI backup kept"
         [ "$(cat "$P/dio_manager.json.carplay-stock")" = "$stock_dio" ] || fail "$sh $layout" "stale dio backup kept"
         grep -q 'DONE (install)\. Reboot' "$S/out.log" || fail "$sh $layout" "no DONE line"
