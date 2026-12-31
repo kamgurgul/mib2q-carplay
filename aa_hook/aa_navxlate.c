@@ -180,6 +180,25 @@ int aa_nav_state_to_legacy(const unsigned char *in, unsigned n, unsigned char *o
     return (int)o;
 }
 
+/* 0x8006 steps[0].maneuver as sent by the phone: ManeuverType, roundabout exit number and exit angle, -1 = field
+ * absent. Diagnostics only: types unknown to legacy_event() all become event 0. Returns 0 without a step. */
+static int nav_state_maneuver(const unsigned char *in, unsigned n, int out[3]) {
+    pb b = {in, in + n}, s, x, y;
+    unsigned f, w;
+    uint64_t v;
+    out[0] = out[1] = out[2] = -1;
+    while (pb_next(&b, &f, &w, &v, &s)) {
+        if (f != 1 || w != 2) continue;                       /* steps: first one only */
+        while (pb_next(&s, &f, &w, &v, &x)) {
+            if (f != 1 || w != 2) continue;                   /* maneuver */
+            while (pb_next(&x, &f, &w, &v, &y))
+                if (w == 0 && f >= 1 && f <= 3) out[f - 1] = v <= 0x7fffffff ? (int)v : 0x7fffffff;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* 0x8006 steps[0].lanes -> "shape,hl[,shape,hl...]|..." (NavigationLane.LaneDirection: shape 0..9, other
  * values -> 0 UNKNOWN; hl = is_highlighted 0/1), lanes in the order sent, at most NAV_LANE_DIRS_MAX
  * directions per lane. Returns the lane count; 0 (out = "") for no step, no lanes, more than
@@ -346,6 +365,8 @@ static unsigned logged;
 static char lanes_last[NAV_LANES_BODY];
 static int lanes_last_n = -1;
 static unsigned lanes_seq, lanes_logged;
+static int maneuver_last[3] = {-2, -2, -2};
+static unsigned maneuver_logged;
 
 /* steps[0].lanes of a 0x8006 body -> /tmp/aa_lanes, only when they changed (lanes=0 when none).
  * open(O_CREAT) + one pwrite at offset 0, never truncated; a failed write is retried on the next 0x8006. */
@@ -363,6 +384,16 @@ static void lanes_publish(const unsigned char *body, unsigned n) {
         if (lanes_logged++ < 64) aa_debug("navxlate.lanes seq=%u lanes=%d %s", lanes_seq, k, text);
     }
     close(fd);
+}
+
+/* The phone's own maneuver values, only when they changed. No road names: this log is attached to public issues. */
+static void maneuver_log(const unsigned char *body, unsigned n) {
+    int m[3];
+    if (!aa_verbose || !nav_state_maneuver(body, n, m) || !memcmp(m, maneuver_last, sizeof(m))) return;
+    memcpy(maneuver_last, m, sizeof(m));
+    if (maneuver_logged++ < 128)
+        aa_debug("navxlate.maneuver type=%d exit=%d angle=%d -> event=%d", m[0], m[1], m[2],
+                 legacy_event(m[0] < 0 ? 0 : (unsigned)m[0]));
 }
 
 /* Called for every routed message before gal sees it. shared = shared_ptr<IoBuffer>: +4 -> IoBuffer
@@ -388,6 +419,7 @@ void aa_nav_translate(unsigned char ch, const void *shared) {
     aa_trip_update(id, p + 2, n - 2);
     if (id == 0x8003) return;                         /* status still reaches stock unchanged */
     if (id == 0x8006) lanes_publish(p + 2, n - 2);    /* reads the body before the rewrite below */
+    if (id == 0x8006) maneuver_log(p + 2, n - 2);
     if (id == 0x8007)
         m = aa_nav_position_to_legacy(p + 2, n - 2, tmp, sizeof(tmp), current_road, sizeof(current_road));
     else
