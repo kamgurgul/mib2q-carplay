@@ -1,7 +1,8 @@
-# mib2q-carplay 1.9 - changelog (unreleased)
+# mib2q-carplay 1.9 - changelog
 
-Changes since [1.8](CHANGELOG-1.8.md). See the [1.9 release notes](RELEASE_NOTES-1.9.md)
-for upgrade instructions.
+Changes since [1.8](CHANGELOG-1.8.md). The [1.9 release notes](RELEASE_NOTES-1.9.md) cover
+installation and upgrading. Host tests pass for every feature below. In-car testing is still
+pending unless noted.
 
 ## Cluster maps
 

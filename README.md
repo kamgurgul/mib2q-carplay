@@ -13,7 +13,7 @@ on the cluster (CarPlay AltScreen and the Android Auto cluster display).
 
 **[Download the latest release](https://github.com/kamgurgul/mib2q-carplay/releases/latest) · [Install it](#install)**
 
-[1.9 changelog (unreleased)](docs/release/CHANGELOG-1.9.md) · [Release notes for 1.8](docs/release/RELEASE_NOTES-1.8.md) · [1.8 changelog](docs/release/CHANGELOG-1.8.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md) · [1.6 changelog](docs/release/CHANGELOG-1.6.md)
+[Release notes for 1.9](docs/release/RELEASE_NOTES-1.9.md) · [1.9 changelog](docs/release/CHANGELOG-1.9.md) · [1.8 changelog](docs/release/CHANGELOG-1.8.md) · [1.7 changelog](docs/release/CHANGELOG-1.7.md)
 
 ## Contents
 
