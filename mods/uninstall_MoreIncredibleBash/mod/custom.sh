@@ -25,6 +25,7 @@ OWNED="/mnt/app/root/hooks/libcarplay_hook.so
 /mnt/app/root/hooks/flag_atlas.rgba
 /mnt/app/root/hooks/carplay_startup.sh
 /mnt/app/root/hooks/carplay.version
+/mnt/app/root/hooks/vehicle_name
 /mnt/app/root/hooks/carplay_monitor.sh
 /mnt/app/root/hooks/carplay_processes.sh
 /mnt/app/root/hooks/carplay_cleanup.sh
@@ -52,10 +53,86 @@ OWNED="/mnt/app/root/hooks/libcarplay_hook.so
 /mnt/app/root/hooks/wireless_si_runtime.sh
 /mnt/app/root/hooks/pf_reload_wireless.sh"
 
+# BEGIN shared run lock (both mods must work from custom.sh alone)
+# One install or uninstall at a time: clean_leftovers would delete the other one's files. The lock
+# is a directory in RAM, so a power cut never leaves it behind. Not /tmp: that is /dev/shmem on the
+# unit, which has no directories. The unit has no rmdir either. Without a RAM disk there is no lock
+# and no cleanup, and the run goes on as before.
+RUN_DIR=${CARPLAY_RUN_DIR:-/ramdisk}
+RUN_LOCK=$RUN_DIR/carplay_installer.lock
+RUN_LOCKED=0
+RUN_RECLAIM=0
+run_unlock() {
+    [ "$RUN_RECLAIM" = 1 ] && rm -rf "$RUN_LOCK.reclaim"
+    [ "$RUN_LOCKED" = 1 ] && rm -rf "$RUN_LOCK"
+    RUN_RECLAIM=0; RUN_LOCKED=0
+}
+run_busy() {
+    echo "FAILED: another CarPlay install or uninstall is still running. Nothing was changed."
+    echo "If none is, restart the unit and run this again."
+    return 1
+}
+single_run() {
+    [ -d "$RUN_DIR" ] && [ -w "$RUN_DIR" ] || return 0
+    trap 'run_unlock' 0
+    trap 'run_unlock; exit 129' 1
+    trap 'run_unlock; exit 130' 2
+    trap 'run_unlock; exit 143' 15
+    run_try=0
+    while ! mkdir "$RUN_LOCK" 2>/dev/null; do
+        [ -d "$RUN_LOCK" ] || return 0
+        run_pid=$(cat "$RUN_LOCK/pid" 2>/dev/null)
+        if [ -n "$run_pid" ]; then
+            kill -0 "$run_pid" 2>/dev/null && { run_busy; return 1; }
+            # Left by a killed run. Only one waiting run may take it over.
+            if mkdir "$RUN_LOCK.reclaim" 2>/dev/null; then
+                RUN_RECLAIM=1
+                [ "$(cat "$RUN_LOCK/pid" 2>/dev/null)" = "$run_pid" ] && rm -rf "$RUN_LOCK"
+                rm -rf "$RUN_LOCK.reclaim"
+                RUN_RECLAIM=0
+            fi
+        fi
+        run_try=$((run_try+1))
+        [ "$run_try" -lt 5 ] || { run_busy; return 1; }
+        sleep 1
+    done
+    RUN_LOCKED=1
+    echo $$ > "$RUN_LOCK/pid" || { run_unlock; return 0; }
+}
+# Temporary files of a run that lost power: they carry our own suffixes, and no installed file or
+# stock backup does. The previous copy of an audio file goes only while a file is live in its place.
+# A left Wi-Fi driver lock would fail every later install.
+clean_leftovers() {
+    [ "$RUN_LOCKED" = 1 ] || return 0
+    for d in /mnt/app/root /mnt/app/root/hooks /mnt/app/root/si-wireless /mnt/app/eso/bin/apps \
+             /mnt/app/eso/hmi/lsd/jars /mnt/app/eso/hmi/lsd/images /mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh \
+             /mnt/app/armle/lib/dll /mnt/system/etc /mnt/system/etc/boot /mnt/system/etc/eso/production \
+             /mnt/system/etc/acdb/mmx2_8064; do
+        for left in "$d"/*.carplay-new "$d"/*.carplay-new.* "$d"/*.carplay-gal.* "$d"/*.carplay-tmp.* "$d"/*.carplay-rescue.* \
+                    "$d"/*.carplay-clean.* "$d"/*.carplay-block.* "$d"/*.carplay-check.* "$d"/*.carplay-scaf.* \
+                    "$d"/*.audio-new.*; do
+            [ -f "$left" ] || continue
+            rm -f "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+        for left in "$d"/*.audio-prev.*; do
+            [ -f "$left" ] && [ -s "${left%.audio-prev.*}" ] || continue
+            rm -f "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+        for left in "$d"/*.carplay-install-lock; do
+            [ -d "$left" ] || continue
+            rm -rf "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+    done
+    return 0
+}
+# END shared run lock
+
 echo "custom.sh: CarPlay uninstall"
+single_run || exit 1
 echo "Remounting app and system read-write..."
 mount -uw /mnt/app    2>/dev/null || true
 mount -uw /mnt/system 2>/dev/null || true
+clean_leftovers
 
 # 0. Wireless CarPlay: take the autostart out of rc.local and boot.sh (restores boot.sh, and
 #    removes an rc.local the install created) and stop the daemon.
@@ -111,14 +188,21 @@ audio_id() {
 
 # 0 = installed by us with the corresponding backup, 2 = unowned/replaced,
 # 1 = our patch is still live but we cannot safely recover it.
+# The receipt is renamed before the file it describes. A power cut in between leaves the file of
+# the previous receipt live, so that one stays as .carplay-audio-prev until both are in place.
 audio_owned() {
     [ -f "$1.carplay-audio" ] || return 2
-    read -r variant installed original < "$1.carplay-audio" || return 1
-    case $1:$variant in
-        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
-        *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
-    esac
-    current=$(audio_id "$1") || return 1
+    current=
+    for receipt in "$1.carplay-audio" "$1.carplay-audio-prev"; do
+        [ -f "$receipt" ] || continue
+        read -r variant installed original < "$receipt" || return 1
+        case $1:$variant in
+            "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
+            *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
+        esac
+        current=$(audio_id "$1") || return 1
+        [ "$current" != "$installed" ] || break
+    done
     [ "$current" = "$installed" ] || return 2
     saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$original" ] || {
         echo "FAILED missing or changed audio backup for $1"; return 1
@@ -141,6 +225,7 @@ audio_cancel() {
 }
 audio_commit() {
     applied=
+    [ -z "$audio_targets" ] || sync   # the copies are on disk before any rename
     for dest in $audio_targets; do
         if ! mv -f "$dest.audio-new.$$" "$dest"; then
             echo "FAILED activate $dest; rolling back audio"
@@ -163,14 +248,20 @@ audio_commit() {
     return 0
 }
 
+# A run cut short after it put the file back, or before it patched it: the backup is the live file.
+audio_drop_stock() {
+    if [ -e "$1.carplay-stock" ]; then
+        saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$(audio_id "$1")" ] || return 1
+    fi
+    audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio $1.carplay-audio-prev"
+}
 audio_stage_restore() {
     audio_owned "$1"; owned=$?
     case $owned in
         0) audio_stage "$1.carplay-stock" "$1" "$2" || return 1
-           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio" ;;
-        2) if [ -e "$1.carplay-stock" ]; then
-               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched"
-           fi ;;
+           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio $1.carplay-audio-prev" ;;
+        2) audio_drop_stock "$1" ||
+               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched" ;;
         *) return 1 ;;
     esac
     return 0

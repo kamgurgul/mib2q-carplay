@@ -11,11 +11,20 @@
 
 int media_nav_test_dispatch(int (*real_fn)(void *, const void *, void *, void *),
                             void *(*cf_str)(void *, const char *, unsigned int),
-                            int (*cf_equal)(const void *, const void *), void (*cf_release)(const void *),
+                            uint8_t (*cf_equal)(const void *, const void *), void (*cf_release)(const void *),
                             void *session, const void *inURL, void *inCompletion, void *inContext);
+int media_nav_test_dispatch_ex(int (*real_fn)(void *, const void *, void *, void *),
+                               void *(*cf_str)(void *, const char *, unsigned int),
+                               uint8_t (*cf_equal)(const void *, const void *),
+                               uint8_t (*cf_get_cstr)(const void *, char *, int, uint32_t),
+                               void (*cf_release)(const void *), int applinks_state, void *session, const void *inURL,
+                               void *inCompletion, void *inContext);
 size_t media_nav_test_table_count(void);
 const char *media_nav_test_table_bundle(size_t i);
 const char *media_nav_test_table_url(size_t i);
+size_t media_nav_test_app_fallback_count(void);
+const char *media_nav_test_app_fallback_bundle(size_t i);
+const char *media_nav_test_app_fallback_url(size_t i);
 
 /* ---- fake CoreFoundation strings for dispatch testing ---- */
 typedef struct {
@@ -39,11 +48,22 @@ static void *fake_cf_str(void *alloc, const char *s, unsigned int enc) {
     return o;
 }
 
-static int fake_cf_equal(const void *a, const void *b) {
+static uint8_t fake_cf_equal(const void *a, const void *b) {
     const fake_cfstr_t *sa = (const fake_cfstr_t *)a;
     const fake_cfstr_t *sb = (const fake_cfstr_t *)b;
     if (!sa || !sb) return 0;
     return strcmp(sa->text, sb->text) == 0;
+}
+
+static uint8_t fake_cf_get_cstr(const void *obj, char *buf, int cap, uint32_t enc) {
+    const fake_cfstr_t *s = (const fake_cfstr_t *)obj;
+    size_t len;
+    assert(enc == 0x08000100u);
+    if (!s || !buf || cap <= 0) return 0;
+    len = strlen(s->text);
+    if (len + 1 > (size_t)cap) return 0;
+    memcpy(buf, s->text, len + 1);
+    return 1;
 }
 
 static void fake_cf_release(const void *obj) {
@@ -298,7 +318,110 @@ int main(void) {
     media_nav_get_bundle_id(out, sizeof(out));
     assert(out[0] == '\0');
 
+    /* 5. Enhanced Integration fallback table integrity + resolution + dispatch. */
+    {
+        size_t fb_count = media_nav_test_app_fallback_count();
+        assert(fb_count >= 4);
+        for (i = 0; i < fb_count; i++) {
+            const char *b = media_nav_test_app_fallback_bundle(i);
+            const char *u = media_nav_test_app_fallback_url(i);
+            assert(b && b[0]);
+            assert(u && u[0] && strchr(u, ':') != NULL);
+            assert(strcmp(media_nav_resolve_app_fallback_url(b, 1), u) == 0);
+            for (j = i + 1; j < fb_count; j++) { assert(!ci_eq(b, media_nav_test_app_fallback_bundle(j))); }
+            for (j = 0; j < count; j++) { assert(!ci_eq(b, media_nav_test_table_bundle(j))); }
+        }
+    }
+
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.apple.Maps", 1), "maps:") == 0);
+    assert(media_nav_resolve_app_fallback_url("com.apple.Maps", 0) == NULL);
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.apple.mobilephone", 0), "mobilephone:") == 0);
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.apple.MobileSMS", 0), "messages:") == 0);
+    assert(strcmp(media_nav_resolve_app_fallback_url("COM.APPLE.MOBILESMS", 0), "messages:") == 0);
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.waze.iphone", 0), "waze:") == 0);
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.spotify.client", 0), "spotify:") == 0);
+    assert(strcmp(media_nav_resolve_app_fallback_url("com.qobuz.music", 0), "https://open.qobuz.com/") == 0);
+    assert(media_nav_resolve_app_fallback_url(NULL, 1) == NULL);
+    assert(media_nav_resolve_app_fallback_url("", 1) == NULL);
+    assert(media_nav_resolve_app_fallback_url("net.whatsapp.WhatsApp", 1) == NULL);
+
+    {
+        fake_cfstr_t app_sms = {"app:com.apple.MobileSMS", 1};
+        fake_cfstr_t app_sms_slashes = {"app://com.apple.MobileSMS", 1};
+        fake_cfstr_t app_sms_upper = {"APP://COM.APPLE.MOBILESMS", 1};
+        fake_cfstr_t app_maps = {"app:com.apple.Maps", 1};
+        fake_cfstr_t app_phone = {"app:com.apple.mobilephone", 1};
+        fake_cfstr_t app_waze = {"app:com.waze.iphone", 1};
+        fake_cfstr_t app_spotify = {"app:com.spotify.client", 1};
+        fake_cfstr_t app_qobuz = {"app:com.qobuz.music", 1};
+        fake_cfstr_t app_whatsapp = {"app:net.whatsapp.WhatsApp", 1};
+        fake_cfstr_t app_empty = {"app:", 1};
+        fake_cfstr_t app_empty_slashes = {"app://", 1};
+
+        /* EI=2 (available): pass through native app:<bundle> unchanged. */
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 2, &dummy_session, &app_sms, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:com.apple.MobileSMS") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 2, &dummy_session, &app_spotify, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:com.spotify.client") == 0);
+
+        /* EI=-1 (unknown / pre-0xAD01): exact-app schemes fall back, category-ambiguous
+         * com.apple.Maps passes through so startup race cannot divert Apple Maps to Waze. */
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, -1, &dummy_session, &app_maps, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:com.apple.Maps") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, -1, &dummy_session, &app_sms, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "messages:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, -1, &dummy_session, &app_spotify, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "spotify:") == 0);
+
+        /* EI=0 / EI=1: rewrite known bundles (including app:// and com.apple.Maps -> maps:). */
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_sms, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "messages:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_sms_slashes, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "messages:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_sms_upper, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "messages:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 1, &dummy_session, &app_maps, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "maps:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_phone, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "mobilephone:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_waze, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "waze:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_spotify, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "spotify:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 1, &dummy_session, &app_qobuz, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "https://open.qobuz.com/") == 0);
+
+        /* EI=0 with unknown bundle or empty app:/app:// passes through untouched (never nowplaying:). */
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_whatsapp, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:net.whatsapp.WhatsApp") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_empty, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:") == 0);
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, fake_cf_get_cstr,
+                                          fake_cf_release, 0, &dummy_session, &app_empty_slashes, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app://") == 0);
+
+        /* NULL cf_get_cstr degrades safely without crash or leak. */
+        assert(media_nav_test_dispatch_ex(fake_real_request_ui, fake_cf_str, fake_cf_equal, NULL, fake_cf_release, 0,
+                                          &dummy_session, &app_sms, NULL, NULL) == 42);
+        assert(strcmp(g_last_url, "app:com.apple.MobileSMS") == 0);
+    }
+
     assert(g_cf_allocs == g_cf_releases);
-    printf("media_nav_hook: %zu apps, 0x5001 extract, rewrite & lifecycle PASS\n", count);
+    printf("media_nav_hook: %zu apps, 0x5001 extract, rewrite, app: fallback & lifecycle PASS\n", count);
     return 0;
 }

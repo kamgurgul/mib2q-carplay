@@ -85,6 +85,13 @@ so a per-process fallback re-sent the rejected component every time (upstream c8
 (all `on`) and `IAP2_VEHICLE_ENGINE` (`gasoline`; one word `gasoline` / `diesel` / `electric` /
 `cng` in `/mnt/app/root/carplay_vehicle_engine` overrides it).
 
+**Car name** (upstream #237). `CP_VEHICLE_DISPLAY_NAME` is the name the iPhone shows for the car,
+over USB and Wi-Fi. `carplay_startup.sh` and `wireless_si_runtime.sh` take it from
+`/mnt/app/root/carplay_vehicle_name` (one line, yours, kept by installs and uninstalls), else from
+`hooks/vehicle_name`. The installer writes the second file: it reads the 5F coding at E2P 0xF1 (three
+bytes: brand, class and generation, derivate and S/RS) and maps it to a model. If the coding can't be
+read, the name from an earlier install stays. An unlisted car, or no file, gives "Audi".
+
 ## 🎙️ Siri on a short press
 
 **Opt-in** (our change; upstream has it always on). With the marker `/mnt/app/carplay_siri_short.on`

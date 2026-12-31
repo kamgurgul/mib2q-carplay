@@ -14,11 +14,15 @@ CHECKED=/tmp/carplay_dab_checked
 
 fail() { echo "FAILED: $1"; exit 1; }
 
-# An empty directory in RAM gives a single confirmation per successful
-# check. Consume it before any work, including a failed mount or retry.
+# An empty file in RAM gives a single confirmation per successful check.
+# Not a directory: /tmp is /dev/shmem on the unit and holds none, and there
+# is no rmdir. Consume it before any work, including a failed mount or retry.
 case ${1:-} in
-    dab_check) rmdir "$CHECKED" 2>/dev/null || : ;;
-    dab_clear) rmdir "$CHECKED" 2>/dev/null || fail "Run DAB cache fix (1/2) first." ;;
+    dab_check) rm -f "$CHECKED" ;;
+    dab_clear)
+        [ -f "$CHECKED" ] || fail "Run DAB cache fix (1/2) first."
+        rm -f "$CHECKED" && [ ! -e "$CHECKED" ] || fail "Cannot consume the confirmation. No files deleted."
+        ;;
     *) echo "usage: custom.sh dab_check|dab_clear"; exit 2 ;;
 esac
 
@@ -35,7 +39,7 @@ if [ "$1" = dab_check ]; then
     echo "Back up first. Step 2 permanently deletes these files."
     echo "RCC irc/* and persistence/* including subfolders"
     echo "RCC core/* files and MMX /mnt/ols/rcc/epg/*"
-    mkdir "$CHECKED" || fail "Cannot enable confirmation."
+    : > "$CHECKED" || fail "Cannot enable confirmation."
     echo "To proceed, select DAB cache fix (2/2) before reboot."
     exit 0
 fi

@@ -26,5 +26,6 @@ cc $CFLAGS "$PROJECT_DIR/tests/lane_guidance_e2e.c" "$OUT/bus.o" \
 [ "${SKIP_JAVA_BUILD:-0}" = 1 ] && [ -f "$PATCH_JAR" ] || bash "$PROJECT_DIR/scripts/build_java.sh" > /dev/null
 CP="$PATCH_JAR:$STOCK_JAR:$OSGI_LIBS"
 "$JDK/bin/javac" -nowarn -encoding UTF-8 -cp "$CP" -d "$OUT/classes" \
-    "$PROJECT_DIR/tests/LaneGuidanceLifecycleTest.java" "$PROJECT_DIR/tests/LaneGuidanceE2ETest.java" 2> /dev/null
+    "$PROJECT_DIR/tests/LaneGuidanceLifecycleTest.java" "$PROJECT_DIR/tests/LaneGuidanceE2ETest.java" 2> "$OUT/javac.log" ||
+    { cat "$OUT/javac.log" >&2; exit 1; }
 "$JDK/bin/java" -Xverify:none -cp "$OUT/classes:$CP" com.luka.carplay.rgd.LaneGuidanceE2ETest "$OUT/frames"

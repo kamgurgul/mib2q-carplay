@@ -4,6 +4,7 @@ import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.core.CarPlayApp;
 
 import de.audi.atip.interapp.combi.bap.phone.CombiBAPServicePhone;
+import de.audi.atip.interapp.combi.bap.phone.data.CallStartTime;
 import de.audi.atip.interapp.combi.bap.phone.data.CombiBAPCallState;
 import de.audi.atip.interapp.combi.bap.phone.data.FsgSetup;
 
@@ -38,7 +39,19 @@ public final class GatedPhoneCallsTest {
                 "wireless listener");
     }
 
+    /* The stock CallStartTime packs the hours in 4 bits: a longer call stays at 15:59:59 instead of wrapping to 0. */
+    static void callTime(long hours, int wantHours, int wantMinutes) throws Exception {
+        Method m = GatedPhoneService.class.getDeclaredMethod("elapsed", new Class[] {Long.TYPE});
+        m.setAccessible(true);
+        CallStartTime t = (CallStartTime) m.invoke(null, new Object[] {new Long(hours * 3600L * 1000L)});
+        check(t.getHours() == wantHours && t.getMinutes() == wantMinutes, hours + " h call shown as " + t);
+    }
+
     public static void main(String[] args) throws Exception {
+        callTime(2, 2, 0);
+        callTime(15, 15, 0);
+        callTime(16, 15, 59);
+        callTime(20, 15, 59);
         CombiBAPServicePhone real =
                 (CombiBAPServicePhone)
                         Proxy.newProxyInstance(

@@ -16,6 +16,27 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar" com.luka.carplay.bus.CarplayBusTransportTest
 "$TEST_JDK/bin/java" -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar" com.luka.carplay.rgd.RendererServerTransportTest
 
+# Timers, sockets and phone takeover (luka-dev 2026-12): settings replay and bind retry, BT profiles
+# restored to the right phone, and the car's own route stopped only by the phone that took over.
+"$TEST_JDK/bin/javac" -nowarn -encoding UTF-8 -cp "$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+    -d "$TEST_DIR" "$PROJECT_DIR/tests/CarPlaySettingsSocketTest.java" \
+    "$PROJECT_DIR/tests/CarPlayBtProfileGuardTest.java" "$PROJECT_DIR/tests/NativeRouteStopTest.java" \
+    "$PROJECT_DIR/tests/AppLinksPersistenceTest.java"
+for t in com.luka.carplay.bus.CarPlaySettingsSocketTest CarPlayBtProfileGuardTest com.luka.carplay.rgd.NativeRouteStopTest; do
+    "$TEST_JDK/bin/java" -Xverify:none \
+        -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" "$t"
+done
+# App shortcuts reach the disk in order: slow writes, a failed write, an HMI restart, a hook swap.
+for sample in normal slow retry handover; do
+    mkdir -p "$TEST_DIR/applinks/$sample"
+    for run in "$sample" restart; do
+        [ "$run" = restart ] && [ "$sample" = handover ] && continue
+        "$TEST_JDK/bin/java" -Xverify:none \
+            -cp "$TEST_DIR:$PROJECT_DIR/build/carplay_hook.jar:$STOCK_JAR:$OSGI_LIBS" \
+            AppLinksPersistenceTest "$TEST_DIR/applinks/$sample" "$run"
+    done
+done
+
 # Spatial Audio / UpMix settings and the Sound processing profiles (luka-dev hook/audio, tone):
 # installer policy, 4 profiles with zero-dropout switches, the OEM submenu, drawer format badges.
 # SoundProcessingProfilesTest reads the badge PNGs from deploy/hmi, relative to the repo root.

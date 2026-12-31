@@ -47,6 +47,7 @@
         carplay_wireless_alt_release;
         carplay_wireless_alt_open;
         AirPlayReceiverServerPlatformCopyProperty;
+        AirPlayReceiverSessionCreate;
         AirTunesServer_EnsureCreated;
         AudioSessionGetSupportedInputFormats;
         AudioSessionGetSupportedOutputFormats;

@@ -15,7 +15,7 @@
 #       * dio_manager.json            - register every iAP2 message ID the hook relies on
 #       * deva-ctrl-qc.so (+ Speaker_cal.acdb for 5.1.2) - multichannel audio driver patch,
 #                                       only with an external amplifier (Spatial Audio stage)
-# No CRC gymnastics, no lock dir. All or nothing: every file is copied next to its
+# No CRC gymnastics. All or nothing: every file is copied next to its
 # destination and both configs are edited into temporary files first; only when all of
 # that worked does anything go live, by renames. A failure before that replaces nothing.
 # The HMI jar replaces whole stock classes, so each firmware family has its own. The unit's
@@ -85,9 +85,10 @@ mode_for() {
 count_char() { n=0; rest=$1; while :; do case $rest in *"$2"*) rest=${rest#*"$2"}; n=$((n+1)) ;; *) break ;; esac; done; echo "$n"; }
 
 backup_once() { [ -e "$2" ] || backup_fresh "$1" "$2"; }
-# backup_fresh <file> <backup>: replace an older backup (temporary file + rename).
+# backup_fresh <file> <backup>: replace an older backup (temporary file + rename). On disk before the
+# rename: a power cut must not leave half a backup, which uninstall would then restore.
 backup_fresh() {
-    cp -p "$1" "$2.carplay-new.$$" && mv -f "$2.carplay-new.$$" "$2" \
+    cp -p "$1" "$2.carplay-new.$$" && sync && mv -f "$2.carplay-new.$$" "$2" \
         || { rm -f "$2.carplay-new.$$"; echo "FAILED backup $2"; return 1; }
 }
 
@@ -721,6 +722,80 @@ prepare_wireless_and_flush() {
 # with the patch.  binpatch.py (upstream's, run under M.I.B.'s MicroPython) finds every patch
 # site by its stock bytes; a driver it does not know stays stock.  Uninstall restores
 # deva-ctrl-qc.so and Speaker_cal.acdb from *.carplay-stock.
+# BEGIN shared run lock (both mods must work from custom.sh alone)
+# One install or uninstall at a time: clean_leftovers would delete the other one's files. The lock
+# is a directory in RAM, so a power cut never leaves it behind. Not /tmp: that is /dev/shmem on the
+# unit, which has no directories. The unit has no rmdir either. Without a RAM disk there is no lock
+# and no cleanup, and the run goes on as before.
+RUN_DIR=${CARPLAY_RUN_DIR:-/ramdisk}
+RUN_LOCK=$RUN_DIR/carplay_installer.lock
+RUN_LOCKED=0
+RUN_RECLAIM=0
+run_unlock() {
+    [ "$RUN_RECLAIM" = 1 ] && rm -rf "$RUN_LOCK.reclaim"
+    [ "$RUN_LOCKED" = 1 ] && rm -rf "$RUN_LOCK"
+    RUN_RECLAIM=0; RUN_LOCKED=0
+}
+run_busy() {
+    echo "FAILED: another CarPlay install or uninstall is still running. Nothing was changed."
+    echo "If none is, restart the unit and run this again."
+    return 1
+}
+single_run() {
+    [ -d "$RUN_DIR" ] && [ -w "$RUN_DIR" ] || return 0
+    trap 'run_unlock' 0
+    trap 'run_unlock; exit 129' 1
+    trap 'run_unlock; exit 130' 2
+    trap 'run_unlock; exit 143' 15
+    run_try=0
+    while ! mkdir "$RUN_LOCK" 2>/dev/null; do
+        [ -d "$RUN_LOCK" ] || return 0
+        run_pid=$(cat "$RUN_LOCK/pid" 2>/dev/null)
+        if [ -n "$run_pid" ]; then
+            kill -0 "$run_pid" 2>/dev/null && { run_busy; return 1; }
+            # Left by a killed run. Only one waiting run may take it over.
+            if mkdir "$RUN_LOCK.reclaim" 2>/dev/null; then
+                RUN_RECLAIM=1
+                [ "$(cat "$RUN_LOCK/pid" 2>/dev/null)" = "$run_pid" ] && rm -rf "$RUN_LOCK"
+                rm -rf "$RUN_LOCK.reclaim"
+                RUN_RECLAIM=0
+            fi
+        fi
+        run_try=$((run_try+1))
+        [ "$run_try" -lt 5 ] || { run_busy; return 1; }
+        sleep 1
+    done
+    RUN_LOCKED=1
+    echo $$ > "$RUN_LOCK/pid" || { run_unlock; return 0; }
+}
+# Temporary files of a run that lost power: they carry our own suffixes, and no installed file or
+# stock backup does. The previous copy of an audio file goes only while a file is live in its place.
+# A left Wi-Fi driver lock would fail every later install.
+clean_leftovers() {
+    [ "$RUN_LOCKED" = 1 ] || return 0
+    for d in /mnt/app/root /mnt/app/root/hooks /mnt/app/root/si-wireless /mnt/app/eso/bin/apps \
+             /mnt/app/eso/hmi/lsd/jars /mnt/app/eso/hmi/lsd/images /mnt/app/eso/hmi/lsd/images/HMIEarlyAppsEvoHigh \
+             /mnt/app/armle/lib/dll /mnt/system/etc /mnt/system/etc/boot /mnt/system/etc/eso/production \
+             /mnt/system/etc/acdb/mmx2_8064; do
+        for left in "$d"/*.carplay-new "$d"/*.carplay-new.* "$d"/*.carplay-gal.* "$d"/*.carplay-tmp.* "$d"/*.carplay-rescue.* \
+                    "$d"/*.carplay-clean.* "$d"/*.carplay-block.* "$d"/*.carplay-check.* "$d"/*.carplay-scaf.* \
+                    "$d"/*.audio-new.*; do
+            [ -f "$left" ] || continue
+            rm -f "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+        for left in "$d"/*.audio-prev.*; do
+            [ -f "$left" ] && [ -s "${left%.audio-prev.*}" ] || continue
+            rm -f "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+        for left in "$d"/*.carplay-install-lock; do
+            [ -d "$left" ] || continue
+            rm -rf "$left" && echo "  removed $left (left by an interrupted run)"
+        done
+    done
+    return 0
+}
+# END shared run lock
+
 # BEGIN shared audio rollback (both mods must work from custom.sh alone)
 DEVA_LIB=/mnt/app/armle/lib/dll/deva-ctrl-qc.so
 ACDB_FILE=/mnt/system/etc/acdb/mmx2_8064/Speaker_cal.acdb
@@ -738,14 +813,21 @@ audio_id() {
 
 # 0 = installed by us with the corresponding backup, 2 = unowned/replaced,
 # 1 = our patch is still live but we cannot safely recover it.
+# The receipt is renamed before the file it describes. A power cut in between leaves the file of
+# the previous receipt live, so that one stays as .carplay-audio-prev until both are in place.
 audio_owned() {
     [ -f "$1.carplay-audio" ] || return 2
-    read -r variant installed original < "$1.carplay-audio" || return 1
-    case $1:$variant in
-        "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
-        *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
-    esac
-    current=$(audio_id "$1") || return 1
+    current=
+    for receipt in "$1.carplay-audio" "$1.carplay-audio-prev"; do
+        [ -f "$receipt" ] || continue
+        read -r variant installed original < "$receipt" || return 1
+        case $1:$variant in
+            "$DEVA_LIB":deva|"$DEVA_LIB":deva_512|"$DEVA_LIB":deva_512_gal|"$ACDB_FILE":acdb_512) ;;
+            *) echo "FAILED invalid audio receipt for $1"; return 1 ;;
+        esac
+        current=$(audio_id "$1") || return 1
+        [ "$current" != "$installed" ] || break
+    done
     [ "$current" = "$installed" ] || return 2
     saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$original" ] || {
         echo "FAILED missing or changed audio backup for $1"; return 1
@@ -768,6 +850,7 @@ audio_cancel() {
 }
 audio_commit() {
     applied=
+    [ -z "$audio_targets" ] || sync   # the copies are on disk before any rename
     for dest in $audio_targets; do
         if ! mv -f "$dest.audio-new.$$" "$dest"; then
             echo "FAILED activate $dest; rolling back audio"
@@ -790,14 +873,20 @@ audio_commit() {
     return 0
 }
 
+# A run cut short after it put the file back, or before it patched it: the backup is the live file.
+audio_drop_stock() {
+    if [ -e "$1.carplay-stock" ]; then
+        saved=$(audio_id "$1.carplay-stock") && [ "$saved" = "$(audio_id "$1")" ] || return 1
+    fi
+    audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio $1.carplay-audio-prev"
+}
 audio_stage_restore() {
     audio_owned "$1"; owned=$?
     case $owned in
         0) audio_stage "$1.carplay-stock" "$1" "$2" || return 1
-           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio" ;;
-        2) if [ -e "$1.carplay-stock" ]; then
-               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched"
-           fi ;;
+           audio_drop="$audio_drop $1.carplay-stock $1.carplay-audio $1.carplay-audio-prev" ;;
+        2) audio_drop_stock "$1" ||
+               echo "  WARN $1 unverified or replaced by firmware; leaving it and its backup untouched" ;;
         *) return 1 ;;
     esac
     return 0
@@ -847,6 +936,70 @@ E2P_AMP_READ=${E2P_AMP_READ:-"on -f rcc /usr/apps/modifyE2P r FC 1"}
 read_amp() {
     set -- $(e2p_bytes "$E2P_AMP_READ")
     case ${1:-} in 02) AMP=external ;; 01) AMP=internal ;; *) AMP=unknown ;; esac
+}
+
+# ---- car name for the iPhone (upstream #237) --------------------------------------
+# 5F coding bytes 0..2 at E2P 0xF1: brand (1 = Audi) | generation, class | supplement (5 = S, 6 = RS),
+# derivate. Fails when it cannot be read. CAR_NAME stays empty for a car not listed: the iPhone then
+# shows "Audi".
+E2P_CAR_READ=${E2P_CAR_READ:-"on -f rcc /usr/apps/modifyE2P r F1 3"}
+CAR_FILE=$HOOKS/vehicle_name
+read_car_name() {
+    CAR_NAME=
+    set -- $(e2p_bytes "$E2P_CAR_READ" '[fF]1')
+    [ $# = 3 ] || return 1
+    [ "${1#?}" = 1 ] || return 0
+    case "${2#?}:${2%?}:${3#?}:${3%?}" in   # class:generation:derivate:supplement
+        2:7:6:5)                         CAR_NAME="Audi SQ2" ;;
+        2:7:6:*)                         CAR_NAME="Audi Q2" ;;
+        3:3:4:5|3:3:5:5)                 CAR_NAME="Audi TTS" ;;
+        3:3:4:6|3:3:5:6)                 CAR_NAME="Audi TT RS" ;;
+        3:3:4:*|3:3:5:*)                 CAR_NAME="Audi TT" ;;
+        3:7:0:5|3:7:1:5|3:7:3:5|3:7:5:5) CAR_NAME="Audi S3" ;;
+        3:7:0:6|3:7:1:6|3:7:3:6|3:7:5:6) CAR_NAME="Audi RS3" ;;
+        3:7:0:*|3:7:1:*|3:7:3:*|3:7:5:*) CAR_NAME="Audi A3" ;;
+        3:*:6:5)                         CAR_NAME="Audi SQ3" ;;
+        3:*:6:6)                         CAR_NAME="Audi RS Q3" ;;
+        3:*:6:*)                         CAR_NAME="Audi Q3" ;;
+        4:2:6:5)                         CAR_NAME="Audi SQ5" ;;
+        4:2:6:*)                         CAR_NAME="Audi Q5" ;;
+        4:9:1:5|4:9:2:5)                 CAR_NAME="Audi S4" ;;
+        4:9:1:6|4:9:2:6)                 CAR_NAME="Audi RS4" ;;
+        4:9:1:*|4:9:2:*)                 CAR_NAME="Audi A4" ;;
+        4:9:3:5|4:9:4:5|4:9:5:5)         CAR_NAME="Audi S5" ;;
+        4:9:3:6|4:9:4:6|4:9:5:6)         CAR_NAME="Audi RS5" ;;
+        4:9:3:*|4:9:4:*|4:9:5:*)         CAR_NAME="Audi A5" ;;
+        5:*:1:5|5:*:2:5)                 CAR_NAME="Audi S6" ;;
+        5:*:1:6|5:*:2:6)                 CAR_NAME="Audi RS6" ;;
+        5:*:1:*|5:*:2:*)                 CAR_NAME="Audi A6" ;;
+        5:*:3:5)                         CAR_NAME="Audi S7" ;;
+        5:*:3:6)                         CAR_NAME="Audi RS7" ;;
+        5:*:3:*)                         CAR_NAME="Audi A7" ;;
+        6:*:*:5)                         CAR_NAME="Audi S8" ;;
+        6:*:*:*)                         CAR_NAME="Audi A8" ;;
+        7:2:4:*|7:2:5:*)                 CAR_NAME="Audi R8" ;;
+        7:3:6:5)                         CAR_NAME="Audi SQ7" ;;
+        7:3:6:*)                         CAR_NAME="Audi Q7" ;;
+        7:3:3:5)                         CAR_NAME="Audi SQ8" ;;
+        7:3:3:6)                         CAR_NAME="Audi RS Q8" ;;
+        7:3:3:*)                         CAR_NAME="Audi Q8" ;;
+    esac
+    return 0
+}
+save_car_name() {   # never fails the install: without the file the name is "Audi"
+    if ! read_car_name; then   # an update keeps the name it read before
+        echo "  car name for the iPhone: coding not readable, left as it was"
+    elif [ -z "$CAR_NAME" ]; then
+        rm -f "$CAR_FILE"
+        echo "  car name for the iPhone: Audi (model not recognized)"
+    elif echo "$CAR_NAME" > "$CAR_FILE.carplay-new.$$" && chmod 644 "$CAR_FILE.carplay-new.$$" &&
+            mv -f "$CAR_FILE.carplay-new.$$" "$CAR_FILE"; then
+        echo "  car name for the iPhone: $CAR_NAME"
+    else
+        rm -f "$CAR_FILE.carplay-new.$$"
+        echo "  WARN could not save the car name"
+    fi
+    return 0
 }
 
 # ---- firmware train: which HMI jar fits this unit ------------------------------
@@ -930,6 +1083,10 @@ swdl_reachable() {
 # this patch to the backup reproduces the entire live file byte for byte.
 audio_receipt() {
     live_id=$(audio_id "$2") && stock_id=$(audio_id "$3") || return 1
+    if audio_owned "$4" && [ "$installed" != "$live_id" ]; then
+        audio_stage "$receipt" "$4.carplay-audio-prev" 644 || return 1
+    fi
+    audio_drop="$audio_drop $4.carplay-audio-prev"
     printf '%s %s %s\n' "$1" "$live_id" "$stock_id" > "$audio_work.id" &&
         audio_stage "$audio_work.id" "$4.carplay-audio" 644
 }
@@ -1091,11 +1248,12 @@ prepare_audio() {
         audio_source "$ACDB_FILE" acdb_512 || return 1
         if [ "$active_variant" = acdb_512 ]; then
             audio_stage "$source_file" "$ACDB_FILE" 644 || return 1
-            audio_drop="$audio_drop $ACDB_FILE.carplay-stock $ACDB_FILE.carplay-audio"
+            audio_drop="$audio_drop $ACDB_FILE.carplay-stock $ACDB_FILE.carplay-audio $ACDB_FILE.carplay-audio-prev"
         elif [ "$driver_live" = deva_512 ]; then
             audio_probe acdb_512 "$ACDB_FILE" || return 1
         fi
     fi
+    audio_drop_stock "$ACDB_FILE" || :   # nothing to drop, or restored above
     stage_audio_mode external
 }
 
@@ -1144,6 +1302,7 @@ fi
 echo "custom.sh: CarPlay $ACTION"
 JAVA_JAR=
 [ "$ACTION" != install ] || check_firmware || exit 1
+single_run || exit 1
 
 # Payload as "source|destination" lines (/tmp is /dev/shmem: no directories there).
 LIST=/tmp/carplay_files.$$
@@ -1153,6 +1312,7 @@ list_payload "$LIST" || exit 1
 echo "Remounting app and system read-write..."
 mount -uw /mnt/app    2>/dev/null || true
 mount -uw /mnt/system 2>/dev/null || true
+clean_leftovers
 
 # Before anything went live: remove what was staged and prepared. The unit is as it was.
 abort_install() {
@@ -1199,6 +1359,7 @@ install)
     else
         restore_audio || { echo "FAILED restore stock audio"; abort_install; }
     fi
+    sync   # the copies are on disk before any rename: a power cut leaves old or new files, never halves
     # 3. Go live: renames only. First the jar of another firmware family: j9 would load both.
     for j in carplay_hook.jar carplay_hook_cn.jar; do
         [ "$j" != "$JAVA_JAR" ] && [ -e "$JARS/$j" ] || continue
@@ -1213,6 +1374,7 @@ install)
     done < "$STAGE"
     rm -f "$STAGE"
     commit_configs || partial_install
+    save_car_name
     # An unversioned build must not inherit the previous release number.
     [ "$has_version" = 1 ] || rm -f "$HOOKS/carplay.version" || partial_install
     # M.I.B.'s "NavActiveIgnore" (navignore_audi/_vw.jar, installed as NavActiveIgnore.jar)
@@ -1310,7 +1472,7 @@ uninstall)
     done < "$LIST"
     rm -f "$LIST"
     # Audio: also what an earlier release installed when this one does not carry it.
-    rm -f "$HOOKS/carplay.version" $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
+    rm -f "$HOOKS/carplay.version" "$CAR_FILE" $AUDIO_FILES "$AUDIO_ENV" "$DEVA_LIB.carplay-new" "$ACDB_FILE.carplay-new"
     rm -f "$JARS/carplay_hook.jar" "$JARS/carplay_hook_cn.jar" || {
         echo "FAILED (uninstall): could not remove HMI jars"; exit 1; }
     # Wireless: the stock SI first (its launcher points into si-wireless), then the rest.

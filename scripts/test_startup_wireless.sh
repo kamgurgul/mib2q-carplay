@@ -7,7 +7,8 @@
 #      Wi-Fi; C2/C3: CP_WIRELESS_ALT=0 or the carplay_wireless_alt.off marker leave it out,
 #      USB sessions keep it), mDNS managed, monitor started;
 #   D  wireless receiver outside SI (no CP_SI_EPOCH): no monitor;
-#   E  wireless without its env file: dio_manager is not started.
+#   E  wireless without its env file: dio_manager is not started;
+#   F  the car's name for the iPhone: the owner's file, else the installer's, else none.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 T=$(mktemp -d)
@@ -19,6 +20,7 @@ mkdir -p "$APP" "$H"
 cat > "$APP/dio_manager" <<'SH'
 #!/bin/sh
 echo "$$|${LD_PRELOAD:-}|${CARPLAY_DIO_OWNER_MODE:-}|${CP_MDNS_MANAGED:-}|${CP_TEST_FROM_ENV:-}|${LD_LIBRARY_PATH:-}|${CP_WIRELESS_ALT:-}|$*" > "$TEST_DIO"
+echo "name=${CP_VEHICLE_DISPLAY_NAME:-none}" > "$TEST_DIO.name"
 SH
 cat > "$H/carplay_monitor.sh" <<'SH'
 #!/bin/sh
@@ -39,7 +41,8 @@ exec /bin/sh "$@"
 SH
 chmod +x "$APP/dio_manager" "$H/carplay_monitor.sh" "$T/dio_owner_exec"
 : > "$H/libcarplay_hook.so"; : > "$H/libaltscreen111_mhi2q.so"; : > "$H/carplay_processes.sh"
-cp "$ROOT/deploy/smartphone_integrator/carplay_startup.sh" "$H/carplay_startup.sh"
+sed "s|/mnt/app/root/carplay_vehicle_name|$T/carplay_vehicle_name|" \
+    "$ROOT/deploy/smartphone_integrator/carplay_startup.sh" > "$H/carplay_startup.sh"
 printf 'CP_TEST_FROM_ENV=1\nexport CP_TEST_FROM_ENV\n' > "$T/wireless_carplay.env"
 TEST_DIO=$T/dio; TEST_MONITOR=$T/monitor; TEST_OWNER_EXEC=$T/owner_exec
 export TEST_DIO TEST_MONITOR TEST_OWNER_EXEC
@@ -114,4 +117,14 @@ rm -f "$T/wireless_carplay.env"
 if start CARPLAY_DIO_OWNER_MODE=wireless CP_SI_EPOCH=7; then fail E "started without the env file"; fi
 [ ! -e "$TEST_DIO" ] || fail E "dio_manager ran"
 
-echo "carplay_startup.sh: wired as before, owner helper for USB and Wi-Fi, AltScreen over Wi-Fi (env/marker off), env, mDNS, monitor, missing env refused PASS"
+# F: the car's name for the iPhone, from the installer or the owner; the name may hold blanks.
+name() { start "$@" || fail F "startup failed"; sed -n 's/^name=//p' "$TEST_DIO.name"; }
+[ "$(name)" = none ] || fail F "name without a file"
+printf 'Audi RS Q3\n' > "$H/vehicle_name"
+[ "$(name)" = "Audi RS Q3" ] || fail F "installer's name: $(name)"
+printf "Anna's  Q3\r" > "$T/carplay_vehicle_name"
+[ "$(name)" = "Anna's  Q3" ] || fail F "owner's name: $(name)"
+: > "$T/carplay_vehicle_name"
+[ "$(name)" = "Audi RS Q3" ] || fail F "empty owner file"
+
+echo "carplay_startup.sh: wired as before, owner helper for USB and Wi-Fi, AltScreen over Wi-Fi (env/marker off), env, mDNS, monitor, missing env refused, car name PASS"

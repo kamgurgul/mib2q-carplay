@@ -295,6 +295,7 @@ public final class CarPlayBtProfileGuard {
     private static TimerTask pendingRecheckTask;
     private static TimerTask pendingRestoreTask;
     private static long nextRecheckAtMs = 0L;
+    private static long nextRestoreAtMs = 0L;
     private static final long RESTORE_DEBOUNCE_MS = 2000L;
     private static int lastPowerState = -1;
     private static boolean powerStandby = false;
@@ -367,6 +368,7 @@ public final class CarPlayBtProfileGuard {
             requireReadyFile = (ready != null);
             wirelessDaemonReady = !requireReadyFile;
             nextRecheckAtMs = 0L;
+            nextRestoreAtMs = 0L;
             if (pendingRecheckTask != null) {
                 try {
                     pendingRecheckTask.cancel();
@@ -628,6 +630,109 @@ public final class CarPlayBtProfileGuard {
         }
     }
 
+    private static TimerTask newRestoreTask(final DSIBluetooth dsi) {
+        return new TimerTask() {
+            public void run() {
+                try {
+                    List restoreOps = null;
+                    synchronized (LOCK) {
+                        if (pendingRestoreTask != this) return;
+                        pendingRestoreTask = null;
+                        nextRestoreAtMs = 0L;
+                        if (activeDsi != dsi) return;
+                        if (!disconnectedDevices.isEmpty()) {
+                            restoreOps = new ArrayList();
+                            collectRestoreOpsLocked(!isCarPlaySessionActive(), restoreOps);
+                        }
+                    }
+                    executeRestoreOps(dsi, restoreOps);
+                } catch (Throwable t) {
+                    Log.w(TAG, "restore timer failed: " + t);
+                }
+            }
+        };
+    }
+
+    /**
+     * Replace a broken/cancelled graceTimer while preserving any armed sibling job (restore vs recheck) so replacing
+     * the shared timer never silently drops the other.
+     */
+    private static boolean replaceGraceTimerLocked(
+            DSIBluetooth dsi, boolean forRestore, long delayMs, long targetAtMs) {
+        long now = System.currentTimeMillis();
+        boolean preserveSibling =
+                forRestore
+                        ? (pendingRecheckTask != null && nextRecheckAtMs > 0L)
+                        : (pendingRestoreTask != null && !disconnectedDevices.isEmpty());
+        long siblingTargetAtMs = forRestore ? nextRecheckAtMs : nextRestoreAtMs;
+        long siblingDelayMs = Math.max(1L, siblingTargetAtMs - now);
+
+        try {
+            if (graceTimer != null) graceTimer.cancel();
+        } catch (Throwable ignored) {
+            /* ignore */
+        }
+        graceTimer = null;
+        pendingRestoreTask = null;
+        nextRestoreAtMs = 0L;
+        pendingRecheckTask = null;
+        nextRecheckAtMs = 0L;
+
+        try {
+            graceTimer = new Timer(true);
+            if (forRestore) {
+                TimerTask retryTask = newRestoreTask(dsi);
+                pendingRestoreTask = retryTask;
+                nextRestoreAtMs = targetAtMs;
+                graceTimer.schedule(retryTask, delayMs);
+            } else {
+                TimerTask retryTask = newRecheckTask(dsi);
+                pendingRecheckTask = retryTask;
+                nextRecheckAtMs = targetAtMs;
+                graceTimer.schedule(retryTask, delayMs);
+            }
+        } catch (Throwable t2) {
+            try {
+                if (graceTimer != null) graceTimer.cancel();
+            } catch (Throwable ignored) {
+                /* ignore */
+            }
+            graceTimer = null;
+            pendingRestoreTask = null;
+            nextRestoreAtMs = 0L;
+            pendingRecheckTask = null;
+            nextRecheckAtMs = 0L;
+            Log.w(TAG, (forRestore ? "scheduleRestore" : "scheduleRecheck") + " failed: " + t2);
+            return false;
+        }
+
+        if (preserveSibling && activeDsi == dsi) {
+            try {
+                if (forRestore) {
+                    TimerTask siblingTask = newRecheckTask(dsi);
+                    pendingRecheckTask = siblingTask;
+                    nextRecheckAtMs = siblingTargetAtMs;
+                    graceTimer.schedule(siblingTask, siblingDelayMs);
+                } else {
+                    TimerTask siblingTask = newRestoreTask(dsi);
+                    pendingRestoreTask = siblingTask;
+                    nextRestoreAtMs = siblingTargetAtMs > 0L ? siblingTargetAtMs : (now + siblingDelayMs);
+                    graceTimer.schedule(siblingTask, siblingDelayMs);
+                }
+            } catch (Throwable t3) {
+                if (forRestore) {
+                    pendingRecheckTask = null;
+                    nextRecheckAtMs = 0L;
+                } else {
+                    pendingRestoreTask = null;
+                    nextRestoreAtMs = 0L;
+                }
+                Log.w(TAG, "rearm sibling graceTimer task failed: " + t3);
+            }
+        }
+        return true;
+    }
+
     private static void scheduleRestoreLocked() {
         if (disconnectedDevices.isEmpty() || activeDsi == null) return;
         final DSIBluetooth dsi = activeDsi;
@@ -638,28 +743,17 @@ public final class CarPlayBtProfileGuard {
                 /* ignore */
             }
             pendingRestoreTask = null;
+            nextRestoreAtMs = 0L;
         }
+        long targetAtMs = System.currentTimeMillis() + RESTORE_DEBOUNCE_MS;
         try {
             if (graceTimer == null) graceTimer = new Timer(true);
-            final TimerTask task =
-                    new TimerTask() {
-                        public void run() {
-                            List restoreOps = null;
-                            synchronized (LOCK) {
-                                if (pendingRestoreTask == this) pendingRestoreTask = null;
-                                if (activeDsi != dsi) return;
-                                if (!disconnectedDevices.isEmpty()) {
-                                    restoreOps = new ArrayList();
-                                    collectRestoreOpsLocked(!isCarPlaySessionActive(), restoreOps);
-                                }
-                            }
-                            executeRestoreOps(dsi, restoreOps);
-                        }
-                    };
+            TimerTask task = newRestoreTask(dsi);
             pendingRestoreTask = task;
+            nextRestoreAtMs = targetAtMs;
             graceTimer.schedule(task, RESTORE_DEBOUNCE_MS);
         } catch (Throwable t) {
-            pendingRestoreTask = null;
+            replaceGraceTimerLocked(dsi, true, RESTORE_DEBOUNCE_MS, targetAtMs);
         }
     }
 
@@ -847,6 +941,7 @@ public final class CarPlayBtProfileGuard {
         lastNewProbeMs.clear();
         lastAaProbeMs.clear();
         nextRecheckAtMs = 0L;
+        nextRestoreAtMs = 0L;
         if (pendingRecheckTask != null) {
             try {
                 pendingRecheckTask.cancel();
@@ -1228,38 +1323,43 @@ public final class CarPlayBtProfileGuard {
                 /* ignore */
             }
             pendingRecheckTask = null;
+            nextRecheckAtMs = 0L;
         }
-        nextRecheckAtMs = target;
         try {
             if (graceTimer == null) {
                 graceTimer = new Timer(true);
             }
-            final TimerTask task =
-                    new TimerTask() {
-                        public void run() {
-                            DSIBluetooth cur;
-                            synchronized (LOCK) {
-                                if (pendingRecheckTask == this) {
-                                    nextRecheckAtMs = 0L;
-                                    pendingRecheckTask = null;
-                                }
-                                cur = activeDsi;
-                                rfcommMtime = Long.MIN_VALUE;
-                                readyMtime = Long.MIN_VALUE;
-                            }
-                            if (cur == dsi) {
-                                evaluateTrustedDevices(cur, null, System.currentTimeMillis());
-                            }
-                        }
-                    };
+            TimerTask task = newRecheckTask(dsi);
+            nextRecheckAtMs = target;
             pendingRecheckTask = task;
             graceTimer.schedule(task, delayMs);
             return true;
         } catch (Throwable t) {
-            nextRecheckAtMs = 0L;
-            pendingRecheckTask = null;
-            return false;
+            return replaceGraceTimerLocked(dsi, false, delayMs, target);
         }
+    }
+
+    private static TimerTask newRecheckTask(final DSIBluetooth dsi) {
+        return new TimerTask() {
+            public void run() {
+                try {
+                    DSIBluetooth cur;
+                    synchronized (LOCK) {
+                        if (pendingRecheckTask != this) return;
+                        nextRecheckAtMs = 0L;
+                        pendingRecheckTask = null;
+                        cur = activeDsi;
+                        rfcommMtime = Long.MIN_VALUE;
+                        readyMtime = Long.MIN_VALUE;
+                    }
+                    if (cur == dsi) {
+                        evaluateTrustedDevices(cur, null, System.currentTimeMillis());
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "recheck timer failed: " + t);
+                }
+            }
+        };
     }
 
     /** Public/testable handler for ATTR_INCOMINGSERVICEREQUEST. */

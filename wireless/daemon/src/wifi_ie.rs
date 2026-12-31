@@ -57,11 +57,11 @@ pub const WMM_AGGRPRIOTBL_ARGS: &[&str] = &[
 pub const WMM_ADDBAPARA_ARGS: &[&str] = &["-i", "uap0", "addbapara", "65535", "32", "32"];
 
 /// MU1316 uaputl `sys_cfg_tx_power [dBm]` (is_input_valid at 0x1118ac accepts
-/// atoi 0..30; the firmware then clamps to the board calibration and the
-/// regulatory domain — 15 dBm on MU1316). The stock AP runs at 9 dBm, which
-/// produced heavy HU->phone Block/TCP ACK failures (+330 ACK failures / 8 s);
-/// raising to calibrated 15 dBm (requesting 18 dBm) drops ACK failures to 0.
-/// 2.4 GHz EIRP is limited to 20 dBm (ETSI), so the tune is capped at 18 dBm.
+/// atoi 0..30; the driver/radio clamps readback to the unit's observed limit —
+/// 15 dBm on US MU1316, 8 dBm on ER/CN units in collected logs). On units
+/// that allow raising above stock 9 dBm, 15 dBm eliminates HU->phone Block/TCP
+/// ACK failures. 2.4 GHz EIRP is limited to 20 dBm (ETSI), so the tune is
+/// capped at 18 dBm.
 pub const TX_POWER_MIN_DBM: u8 = 1;
 pub const TX_POWER_MAX_DBM: u8 = 18;
 pub const DEFAULT_TX_POWER_DBM: u8 = 18;
@@ -625,6 +625,90 @@ fn tune_radio_on_qnx(binary: &str, busy: &dyn Fn() -> bool) -> Result<(), String
     Ok(())
 }
 
+/// Host-testable cache for observed TX power readback caps (#205).
+/// Requires 2 consecutive clamped readbacks at the same value before suppressing
+/// redundant `uaputl sys_cfg_tx_power` writes (so a single transient ConMan
+/// overwrite never latches), expires after `TX_POWER_CAP_TTL_SECS` to revalidate,
+/// clears immediately if a higher value is observed, and resets on radio/BSS stop.
+const TX_POWER_CAP_TTL_SECS: u64 = 600;
+const TX_POWER_CAP_CONFIRM_HITS: u8 = 2;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct TxPowerCapCache {
+    candidate_dbm: Option<i32>,
+    consecutive_hits: u8,
+    confirmed_cap_dbm: Option<i32>,
+    confirmed_at_s: u64,
+}
+
+impl TxPowerCapCache {
+    fn invalidate(&mut self) {
+        *self = Self::default();
+    }
+
+    fn should_skip_write(&mut self, before: i32, wanted: u8, now_s: u64) -> bool {
+        if let Some(cap) = self.confirmed_cap_dbm {
+            if before > cap {
+                self.invalidate();
+                return false;
+            }
+            if now_s.saturating_sub(self.confirmed_at_s) >= TX_POWER_CAP_TTL_SECS {
+                self.confirmed_cap_dbm = None;
+                self.consecutive_hits = 0;
+                return false;
+            }
+            return before == cap && i32::from(wanted) > cap;
+        }
+        false
+    }
+
+    /// Record a post-write readback (`after`) for `wanted` at `now_s`.
+    /// Returns true if `after` was clamped below `wanted`.
+    fn record_readback(&mut self, after: i32, wanted: u8, now_s: u64) -> bool {
+        if after <= 0 || after >= i32::from(wanted) {
+            self.invalidate();
+            return false;
+        }
+        if let Some(cap) = self.confirmed_cap_dbm {
+            if after > cap {
+                self.invalidate();
+            }
+        }
+        if self.candidate_dbm == Some(after) {
+            self.consecutive_hits = self.consecutive_hits.saturating_add(1);
+        } else {
+            self.candidate_dbm = Some(after);
+            self.consecutive_hits = 1;
+            self.confirmed_cap_dbm = None;
+        }
+        if self.consecutive_hits >= TX_POWER_CAP_CONFIRM_HITS {
+            self.confirmed_cap_dbm = Some(after);
+            self.confirmed_at_s = now_s;
+        }
+        true
+    }
+}
+
+#[cfg(target_os = "nto")]
+fn tx_power_cap_cache() -> &'static std::sync::Mutex<TxPowerCapCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<TxPowerCapCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(TxPowerCapCache::default()))
+}
+
+#[cfg(target_os = "nto")]
+fn tx_power_now_s() -> u64 {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_secs()
+}
+
+#[cfg(target_os = "nto")]
+fn invalidate_tx_power_cap_cache() {
+    if let Ok(mut guard) = tx_power_cap_cache().lock() {
+        guard.invalidate();
+    }
+}
+
 /// Opt-in TX power step. Any query/set/readback failure is logged and skipped;
 /// only a stopped control lease propagates.
 #[cfg(target_os = "nto")]
@@ -650,8 +734,15 @@ fn tune_tx_power_on_qnx(binary: &str) -> Result<(), String> {
         return Ok(());
     };
     if before == i32::from(wanted) {
+        invalidate_tx_power_cap_cache();
         verbose_log!("[wifi-ie] TX power already {wanted} dBm");
         return Ok(());
+    }
+    let now_s = tx_power_now_s();
+    if let Ok(mut cache) = tx_power_cap_cache().lock() {
+        if cache.should_skip_write(before, wanted, now_s) {
+            return Ok(());
+        }
     }
     let arg = wanted.to_string();
     match run_uaputl_command(binary, &["-i", "uap0", "sys_cfg_tx_power", &arg]) {
@@ -666,9 +757,20 @@ fn tune_tx_power_on_qnx(binary: &str) -> Result<(), String> {
             return Ok(());
         }
     }
-    // Firmware may clamp to its calibrated range; report what it actually runs.
     match query("readback")? {
-        Some(after) => verbose_log!("[wifi-ie] TX power {before} -> {after} dBm (requested {wanted})"),
+        Some(after) => {
+            let clamped = tx_power_cap_cache()
+                .lock()
+                .map(|mut c| c.record_readback(after, wanted, now_s))
+                .unwrap_or(after < i32::from(wanted));
+            if clamped {
+                eprintln!(
+                    "[wifi-ie] TX power {before} -> {after} dBm (observed readback cap; requested {wanted} dBm)"
+                );
+            } else {
+                verbose_log!("[wifi-ie] TX power {before} -> {after} dBm (requested {wanted})");
+            }
+        }
         None => eprintln!("[wifi-ie] TX power set to {wanted} dBm, readback unavailable"),
     }
     Ok(())
@@ -693,6 +795,36 @@ pub(crate) fn classify_bss_query(result: Result<String, String>) -> Result<BssSt
         }),
         Err(error) if error.starts_with(CONTROL_STOPPED) => Err(error),
         Err(error) => Ok(BssStatus::TransientError(error)),
+    }
+}
+
+/// Back off completed but failed commands. A hung command takes the separate
+/// CONTROL_STOPPED path and must never be retried on a timer.
+#[cfg(any(test, target_os = "nto"))]
+#[derive(Default)]
+struct RadioBackoff {
+    retry_tick: u64,
+    delay_secs: u64,
+}
+
+#[cfg(any(test, target_os = "nto"))]
+impl RadioBackoff {
+    fn pending(&self) -> bool {
+        self.delay_secs != 0
+    }
+
+    fn waiting(&self, ticks: u64, media_active: bool) -> bool {
+        self.pending() && (media_active || ticks < self.retry_tick)
+    }
+
+    fn defer(&mut self, ticks: u64, reason: &str) {
+        self.delay_secs = (self.delay_secs * 2).clamp(30, 300);
+        // Monitor ticks are 500 ms. Time spent inside a command only extends the pause.
+        self.retry_tick = ticks.saturating_add(self.delay_secs * 2);
+        eprintln!(
+            "[wifi-ie] {reason}; allowing reconnect, next idle BSS check in {}s",
+            self.delay_secs
+        );
     }
 }
 
@@ -1424,6 +1556,7 @@ pub fn monitor_on_qnx_with_bss_and_internet(
         initial_snapshot,
         None,
         None,
+        &std::sync::atomic::AtomicBool::new(false),
         wifi_session_busy,
     )
 }
@@ -1439,6 +1572,7 @@ pub fn monitor_on_qnx_with_signals(
     initial_snapshot: PassiveUapSnapshot,
     standby: Option<&std::sync::atomic::AtomicBool>,
     standby_wake_epoch: Option<&std::sync::atomic::AtomicU32>,
+    carplay_streaming: &std::sync::atomic::AtomicBool,
     wifi_session_busy: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
@@ -1451,13 +1585,19 @@ pub fn monitor_on_qnx_with_signals(
     let args_on = uaputl_args(cfg.index, &ie_on)?;
     let mut applied_internet = initial_applied_internet;
     let mut last_error = String::new();
+    // Callers without an external gate still need the same recovery policy.
+    let local_ready = std::sync::atomic::AtomicBool::new(true);
+    let ready_flag = bss_ready.unwrap_or(&local_ready);
+    const MAX_RECOVERY_ERRORS: u8 = 3;
+    // Connection readiness and permission to send radio commands are independent.
+    let mut backoff = RadioBackoff::default();
     let mut transient_bss_errors: u8 = 0;
     let mut post_bss_ie_errors: u8 = 0;
     let mut internet_retry_failures: u8 = 0;
     let mut internet_next_retry_tick: u64 = 0;
     let poll_bss_stop = bss_stop_monitor_enabled(std::env::var("CP_BSS_MONITOR").ok().as_deref());
     let mut watcher = PassiveUapWatcher::new(initial_snapshot);
-    let mut mlan = aa_mlan::Monitor::new(standby);
+    let mut mlan = aa_mlan::Monitor::new(standby, carplay_streaming);
     let mut ticks: u64 = 0;
     while active.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1472,7 +1612,8 @@ pub fn monitor_on_qnx_with_signals(
         mlan.tick(
             matches!(observation, PassiveUapAction::Steady { .. })
                 && snap.iface.is_some_and(|iface| iface.up)
-                && bss_ready.is_some_and(|flag| flag.load(Ordering::Acquire)),
+                && ready_flag.load(Ordering::Acquire)
+                && !backoff.pending(),
             active,
         )?;
         match observation {
@@ -1486,12 +1627,11 @@ pub fn monitor_on_qnx_with_signals(
                 pause_bss,
                 cfg_updated,
             } => {
+                invalidate_tx_power_cap_cache();
                 if cfg_updated {
                     warn_if_hidden_ssid_on_qnx();
                 }
-                if pause_bss
-                    && let Some(ready_flag) = bss_ready
-                {
+                if pause_bss {
                     ready_flag.store(false, Ordering::Release);
                 }
                 transient_bss_errors = 0;
@@ -1503,9 +1643,7 @@ pub fn monitor_on_qnx_with_signals(
                 if cfg_updated {
                     warn_if_hidden_ssid_on_qnx();
                 }
-                if !media_active_now
-                    && let Some(ready_flag) = bss_ready
-                {
+                if !media_active_now {
                     ready_flag.store(false, Ordering::Release);
                 }
                 continue;
@@ -1518,6 +1656,7 @@ pub fn monitor_on_qnx_with_signals(
                     warn_if_hidden_ssid_on_qnx();
                 }
                 if let Some(reason) = reason {
+                    invalidate_tx_power_cap_cache();
                     eprintln!(
                         "[wifi-ie] deferring IE/WMM/TX recovery ({reason}) while wireless media is active"
                     );
@@ -1532,11 +1671,12 @@ pub fn monitor_on_qnx_with_signals(
                     warn_if_hidden_ssid_on_qnx();
                 }
                 if let Some(reason) = reason {
+                    invalidate_tx_power_cap_cache();
                     eprintln!(
                         "[wifi-ie] uap0 reset detected ({reason}); waiting for AP settle before restoring IE/WMM/TX power"
                     );
                 }
-                if let Some(ready_flag) = bss_ready {
+                if !backoff.pending() {
                     ready_flag.store(false, Ordering::Release);
                 }
                 transient_bss_errors = 0;
@@ -1551,6 +1691,7 @@ pub fn monitor_on_qnx_with_signals(
                     warn_if_hidden_ssid_on_qnx();
                 }
                 if let Some(reason) = reason {
+                    invalidate_tx_power_cap_cache();
                     eprintln!(
                         "[wifi-ie] uap0 reset detected ({reason}); restoring IE/WMM/TX power"
                     );
@@ -1559,102 +1700,63 @@ pub fn monitor_on_qnx_with_signals(
                 }
                 transient_bss_errors = 0;
                 post_bss_ie_errors = 0;
-                if let Some(ready_flag) = bss_ready {
-                    ready_flag.store(false, Ordering::Release);
-                    force_bss_check = true;
-                } else {
-                    let wanted_internet = effective_wifi_internet_setting();
-                    let (ie, args) = if wanted_internet {
-                        (&ie_on, &args_on)
-                    } else {
-                        (&ie_off, &args_off)
-                    };
-                    match ensure_on_qnx(&cfg.binary, cfg.index, ie, &owned, args) {
-                        Ok(()) => {
-                            record_applied_internet_flag(
-                                &cfg.binary,
-                                &mut applied_internet,
-                                wanted_internet,
-                            )?;
-                            last_error.clear();
-                        }
-                        Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
-                        Err(error) => {
-                            if error != last_error {
-                                eprintln!("[wifi-ie] {error}");
-                                last_error = error;
-                            }
-                        }
-                    }
-                    tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
-                    continue;
-                }
+                ready_flag.store(backoff.pending(), Ordering::Release);
+                force_bss_check = true;
             }
         }
-        if let Some(ready_flag) = bss_ready
-            && !ready_flag.load(Ordering::Acquire)
-        {
-            if media_active_now {
+        // Keep the reconnect gate open during retries. A passive AP restart can
+        // bring the next attempt forward, but never bypass the media guard.
+        if !force_bss_check && backoff.waiting(ticks, wifi_session_busy()) {
+            continue;
+        }
+        let retrying = backoff.pending();
+        if retrying || !ready_flag.load(Ordering::Acquire) {
+            if wifi_session_busy() {
                 continue;
             }
-            if force_bss_check || ticks % 2 == 0 {
-                match query_bss_started_on_qnx(&cfg.binary) {
-                    Ok(BssStatus::Stopped) => {
+            if retrying || force_bss_check || ticks % 2 == 0 {
+                let mut status = query_bss_started_on_qnx(&cfg.binary)?;
+                if status == BssStatus::Started || (!retrying && status == BssStatus::Unsupported) {
+                    // Let ConMan finish start-ap.sh. A stream can start during this wait.
+                    for _ in 0..2 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        if !active.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                    }
+                    if wifi_session_busy() {
+                        continue;
+                    }
+                    status = query_bss_started_on_qnx(&cfg.binary)?;
+                }
+                // Count one outcome per attempt, including a failed settle recheck.
+                match status {
+                    BssStatus::Stopped | BssStatus::Unsupported if retrying => {
+                        if status == BssStatus::Stopped {
+                            invalidate_tx_power_cap_cache();
+                        }
+                        backoff.defer(ticks, "BSS start not confirmed");
+                    }
+                    BssStatus::Stopped => {
+                        invalidate_tx_power_cap_cache();
                         transient_bss_errors = 0;
                         post_bss_ie_errors = 0;
                     }
-                    Ok(BssStatus::TransientError(error)) => {
+                    BssStatus::TransientError(error) => {
                         transient_bss_errors = transient_bss_errors.saturating_add(1);
                         if error != last_error {
                             eprintln!("[wifi-ie] BSS status transient error: {error}");
                             last_error = error;
                         }
-                        if transient_bss_errors >= 15 {
-                            eprintln!(
-                                "[wifi-ie] uap0 BSS status failed 15x; failing open so wireless is not blocked"
-                            );
-                            tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
+                        if retrying || transient_bss_errors >= MAX_RECOVERY_ERRORS {
+                            backoff.defer(ticks, "BSS status failed");
                             ready_flag.store(true, Ordering::Release);
-                            transient_bss_errors = 0;
-                            post_bss_ie_errors = 0;
                         }
                     }
-                    Ok(BssStatus::Started | BssStatus::Unsupported) => {
-                        // Let stock ConMan finish post-start-ap.sh setup before
-                        // applying WMM TID 4/5 aggregation and TX power tuning.
-                        for _ in 0..2 {
-                            std::thread::sleep(std::time::Duration::from_millis(500));
-                            if !active.load(Ordering::Acquire) {
-                                return Ok(());
-                            }
-                        }
-                        // Re-check that the BSS did not stop or transiently error during the 1s settle.
-                        match query_bss_started_on_qnx(&cfg.binary)? {
-                            BssStatus::Started | BssStatus::Unsupported => {
-                                transient_bss_errors = 0;
-                            }
-                            BssStatus::Stopped => {
-                                transient_bss_errors = 0;
-                                post_bss_ie_errors = 0;
-                                continue;
-                            }
-                            BssStatus::TransientError(error) => {
-                                transient_bss_errors = transient_bss_errors.saturating_add(1);
-                                if error != last_error {
-                                    eprintln!("[wifi-ie] BSS settle recheck transient error: {error}");
-                                    last_error = error;
-                                }
-                                if transient_bss_errors >= 15 {
-                                    eprintln!(
-                                        "[wifi-ie] uap0 BSS status failed 15x; failing open so wireless is not blocked"
-                                    );
-                                    tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
-                                    ready_flag.store(true, Ordering::Release);
-                                    transient_bss_errors = 0;
-                                    post_bss_ie_errors = 0;
-                                }
-                                continue;
-                            }
+                    BssStatus::Started | BssStatus::Unsupported => {
+                        transient_bss_errors = 0;
+                        if wifi_session_busy() {
+                            continue;
                         }
                         let wanted_internet = effective_wifi_internet_setting();
                         let (ie, args) = if wanted_internet {
@@ -1664,13 +1766,15 @@ pub fn monitor_on_qnx_with_signals(
                         };
                         match ensure_on_qnx(&cfg.binary, cfg.index, ie, &owned, args) {
                             Ok(()) => {
+                                if wifi_session_busy() {
+                                    continue;
+                                }
                                 record_applied_internet_flag(
                                     &cfg.binary,
                                     &mut applied_internet,
                                     wanted_internet,
                                 )?;
                                 last_error.clear();
-                                transient_bss_errors = 0;
                                 post_bss_ie_errors = 0;
                             }
                             Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
@@ -1680,39 +1784,27 @@ pub fn monitor_on_qnx_with_signals(
                                     eprintln!("[wifi-ie] {error}");
                                     last_error = error;
                                 }
-                                if post_bss_ie_errors < 15 {
+                                if !retrying && post_bss_ie_errors < MAX_RECOVERY_ERRORS {
                                     continue;
                                 }
-                                eprintln!(
-                                    "[wifi-ie] post-BSS IE reinstall failed 15x; failing open so wireless is not blocked"
-                                );
-                                applied_internet = wanted_internet;
-                                transient_bss_errors = 0;
-                                post_bss_ie_errors = 0;
+                                backoff.defer(ticks, "post-BSS IE reinstall failed");
+                                ready_flag.store(true, Ordering::Release);
+                                continue;
                             }
                         }
+                        backoff = RadioBackoff::default();
                         tune_radio_on_qnx(&cfg.binary, wifi_session_busy)?;
                         ready_flag.store(true, Ordering::Release);
-                        eprintln!(
-                            "[wifi-ie] uap0 BSS started; WMM/TX power attempted and wireless ready"
-                        );
+                        eprintln!("[wifi-ie] uap0 BSS started; wireless ready");
                     }
-                    Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
-                    Err(error) if error != last_error => {
-                        eprintln!("[wifi-ie] {error}");
-                        last_error = error;
-                    }
-                    Err(_) => {}
                 }
             }
             continue;
         }
-        if let Some(ready_flag) = bss_ready
-            && poll_bss_stop
-            && ticks % 10 == 0
-        {
+        if poll_bss_stop && ticks % 10 == 0 && !wifi_session_busy() {
             match query_bss_started_on_qnx(&cfg.binary) {
                 Ok(BssStatus::Stopped) => {
+                    invalidate_tx_power_cap_cache();
                     ready_flag.store(false, Ordering::Release);
                     transient_bss_errors = 0;
                     post_bss_ie_errors = 0;
@@ -1720,11 +1812,16 @@ pub fn monitor_on_qnx_with_signals(
                     last_error.clear();
                     continue;
                 }
-                Ok(BssStatus::Started | BssStatus::Unsupported) => {}
+                Ok(BssStatus::Started | BssStatus::Unsupported) => transient_bss_errors = 0,
                 Ok(BssStatus::TransientError(error)) => {
+                    transient_bss_errors = transient_bss_errors.saturating_add(1);
                     if error != last_error {
                         eprintln!("[wifi-ie] BSS stop poll transient error (keeping ready): {error}");
                         last_error = error;
+                    }
+                    if transient_bss_errors >= MAX_RECOVERY_ERRORS {
+                        backoff.defer(ticks, "BSS stop poll failed");
+                        continue;
                     }
                 }
                 Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
@@ -1912,6 +2009,22 @@ mod tests {
         ] {
             let result = apply_wmm_priority(|| Err(error.clone()), || panic!("unexpected retry"), &|| false);
             assert_eq!(result, Err(error));
+        }
+    }
+
+    #[test]
+    fn radio_backoff_caps_retries_and_waits_for_idle() {
+        let mut backoff = RadioBackoff::default();
+        let mut now = 1;
+        assert!(!backoff.pending());
+        for seconds in [30, 60, 120, 240, 300, 300] {
+            backoff.defer(now, "test failure");
+            now += seconds * 2;
+            assert!(backoff.waiting(now - 1, false));
+            assert!(backoff.waiting(now, true));
+            assert!(backoff.waiting(now + 1, true));
+            assert!(!backoff.waiting(now, false));
+            assert!(backoff.pending());
         }
     }
 
@@ -2406,5 +2519,43 @@ MAC Address: invalid\n";
         let s2 = probe_uaputl_cfg_at(&cfg).expect("stamp after rewrite");
         assert_ne!(s1, s2);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tx_power_cap_cache_confirms_genuine_clamp_and_handles_transients() {
+        let mut c = TxPowerCapCache::default();
+        // Transient single readback (e.g. concurrent ConMan overwrite to 9 dBm) must NOT latch.
+        assert!(!c.should_skip_write(9, 18, 10));
+        assert!(c.record_readback(9, 18, 10));
+        assert!(!c.should_skip_write(9, 18, 20), "single transient clamp must still retry");
+        // Next attempt succeeds at 15 dBm: clears candidate cleanly.
+        assert!(c.record_readback(15, 18, 20));
+        assert!(!c.should_skip_write(15, 18, 30));
+
+        // Two consecutive clamped readbacks at 8 dBm confirm the cap and suppress redundant writes.
+        c.invalidate();
+        assert!(!c.should_skip_write(8, 18, 100));
+        assert!(c.record_readback(8, 18, 100));
+        assert!(!c.should_skip_write(8, 18, 110));
+        assert!(c.record_readback(8, 18, 110));
+        assert!(c.should_skip_write(8, 18, 120), "confirmed 8 dBm cap suppresses repeat write");
+        assert!(!c.should_skip_write(8, 8, 120), "matching wanted never skipped as cap");
+
+        // Higher observed current value immediately invalidates stale cap.
+        assert!(!c.should_skip_write(12, 18, 130));
+        assert_eq!(c.confirmed_cap_dbm, None);
+
+        // TTL expiry revalidates even when still at 8 dBm.
+        assert!(c.record_readback(8, 18, 200));
+        assert!(c.record_readback(8, 18, 210));
+        assert!(c.should_skip_write(8, 18, 210 + TX_POWER_CAP_TTL_SECS - 1));
+        assert!(!c.should_skip_write(8, 18, 210 + TX_POWER_CAP_TTL_SECS));
+
+        // Radio/BSS stop invalidates cache immediately.
+        assert!(c.record_readback(8, 18, 1000));
+        assert!(c.record_readback(8, 18, 1010));
+        assert!(c.should_skip_write(8, 18, 1020));
+        c.invalidate();
+        assert!(!c.should_skip_write(8, 18, 1020));
     }
 }

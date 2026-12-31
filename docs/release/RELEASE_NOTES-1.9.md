@@ -1,9 +1,35 @@
 # mib2q-carplay 1.9 (unreleased)
 
+## CarPlay
+
+- The MMI phone menu opens CarPlay's **Phone** screen.
+- When the phone starts navigating, a running Audi route stops.
+- App presets for common apps also work without Enhanced Integration.
+- The iPhone shows your car's model, such as *Audi S5*. To choose the name yourself, write it on one
+  line in `/mnt/app/root/carplay_vehicle_name`.
+- Wireless CarPlay takes turns between known phones when it reconnects, and comes back when the
+  iPhone's Wi-Fi does.
+- Fixes for a crash on disconnect, sessions that stayed frozen, lost arrows after a reconnect and
+  sound settings that moved from CarPlay to the radio.
+
+Most of these come from [luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi).
+They passed host tests and still need in-car testing.
+
+## Logs you can share
+
+**Save logs to SD** now replaces phone names, addresses, serial numbers and places with placeholders.
+Attach the numbered folders in `carplay_logs`. Keep the `-private` folders: they hold crash dumps and
+the list of placeholders.
+
+## Rescue card in the ZIP
+
+`extras/rescue-card/` has the files for a card that gets an MMI out of a boot loop. Prepare it
+**before** you install, on a second SD card.
+
 ## Wireless Android Auto
 
-The MMI now pauses its idle Wi-Fi client by default during wireless Android Auto to
-reduce interference from network scans. The hotspot stays on. If you need the MMI to
+The MMI now pauses its idle Wi-Fi client by default during wireless Android Auto and wireless
+CarPlay to reduce interference from network scans. The hotspot stays on. If you need the MMI to
 join another network, turn off **GEM → CarPlay-RGI → Android_Auto_controls → Pause idle
 Wi-Fi client**. The setting persists across reboots. [Details and limitations](../wireless/README.md#pause-idle-wi-fi-client).
 

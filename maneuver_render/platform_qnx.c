@@ -41,6 +41,15 @@ static int g_width = 0, g_height = 0;
 static volatile int g_should_close = 0;
 static int g_context_lost = 0;
 
+/* A lost context takes every texture, buffer and program with it, so a new
+ * window cannot help. Leave the loop; the supervisor starts a fresh process. */
+static void note_egl_error(EGLint err, const char *where) {
+    if (err != EGL_CONTEXT_LOST || g_context_lost) return;
+    fprintf(stderr, "platform_qnx: EGL_CONTEXT_LOST in %s — exiting for clean restart\n", where);
+    g_context_lost = 1;
+    g_should_close = 1;
+}
+
 /* The managed cluster window (id 98) — created / probed / recreated by the
  * shared cluster_surface primitive (screen_manage_window + MANAGER_STRING
  * watchdog live there).  We bind the EGL surface to its screen window. */
@@ -132,11 +141,7 @@ static int create_window_and_egl_surface(void) {
             fprintf(stderr, "platform_qnx: eglMakeCurrent FAILED err=0x%x\n", err);
             eglDestroySurface(g_egl_display, g_egl_surface);
             g_egl_surface = EGL_NO_SURFACE;
-            if (err == EGL_CONTEXT_LOST) {
-                fprintf(stderr, "platform_qnx: EGL_CONTEXT_LOST in eglMakeCurrent — exiting for clean restart\n");
-                g_context_lost = 1;
-                g_should_close = 1;
-            }
+            note_egl_error(err, "eglMakeCurrent");
             return -1;
         }
     }
@@ -145,8 +150,11 @@ static int create_window_and_egl_surface(void) {
      * initial creation AND loss/recovery; a recreated surface starts at its
      * driver default. This is output pacing, not a MOST capture phase lock. */
     if (!eglSwapInterval(g_egl_display, 2)) {
-        fprintf(stderr, "platform_qnx: eglSwapInterval(2) FAILED err=0x%x\n", eglGetError());
-        eglMakeCurrent(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        EGLint err = eglGetError();
+        fprintf(stderr, "platform_qnx: eglSwapInterval(2) FAILED err=0x%x\n", err);
+        note_egl_error(err, "eglSwapInterval");
+        if (!eglMakeCurrent(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT))
+            note_egl_error(eglGetError(), "detach");
         eglDestroySurface(g_egl_display, g_egl_surface);
         g_egl_surface = EGL_NO_SURFACE;
         return -1;
@@ -169,9 +177,11 @@ static void platform_recreate_window(const char *reason) {
 
     /* Detach + destroy the EGL surface bound to the dying window. */
     if (g_egl_display != EGL_NO_DISPLAY && g_egl_surface != EGL_NO_SURFACE) {
-        eglMakeCurrent(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (!eglMakeCurrent(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT))
+            note_egl_error(eglGetError(), "detach");
         eglDestroySurface(g_egl_display, g_egl_surface);
         g_egl_surface = EGL_NO_SURFACE;
+        if (g_context_lost) return;
     }
 
     /* Recreate the managed window (backoff-throttled inside cluster_surface).  On
@@ -382,9 +392,7 @@ int platform_swap(void) {
      * since swap drives the loop's frame pacing. */
     EGLint err = eglGetError();
     if (err == EGL_CONTEXT_LOST) {
-        fprintf(stderr, "platform_qnx: eglSwapBuffers EGL_CONTEXT_LOST — exiting for clean restart\n");
-        g_context_lost = 1;
-        g_should_close = 1;
+        note_egl_error(err, "eglSwapBuffers");
         return 0;
     }
     failure_streak++;

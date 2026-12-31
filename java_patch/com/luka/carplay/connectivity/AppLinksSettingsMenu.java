@@ -266,27 +266,52 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
         };
     }
 
+    private TimerTask newRefreshTask() {
+        return new TimerTask() {
+            public void run() {
+                try {
+                    synchronized (refreshLock) {
+                        if (pendingRefreshTask != this) return;
+                        pendingRefreshTask = null;
+                    }
+                    dispatchDebouncedRefresh();
+                } catch (Throwable t) {
+                    Log.w(TAG, "refresh timer failed: " + t);
+                }
+            }
+        };
+    }
+
     public void onAppLinksUpdated() {
         if (!listenerRegistered) return;
         synchronized (refreshLock) {
             if (pendingRefreshTask != null) return;
-            if (refreshTimer == null) refreshTimer = new Timer(true);
-            final TimerTask task =
-                    new TimerTask() {
-                        public void run() {
-                            synchronized (refreshLock) {
-                                if (pendingRefreshTask != this) return;
-                                pendingRefreshTask = null;
-                            }
-                            dispatchDebouncedRefresh();
-                        }
-                    };
-            pendingRefreshTask = task;
             try {
+                if (refreshTimer == null) refreshTimer = new Timer(true);
+                TimerTask task = newRefreshTask();
+                pendingRefreshTask = task;
                 refreshTimer.schedule(task, REFRESH_DEBOUNCE_MS);
-            } catch (IllegalStateException e) {
-                refreshTimer = new Timer(true);
-                refreshTimer.schedule(task, REFRESH_DEBOUNCE_MS);
+            } catch (Throwable e) {
+                try {
+                    if (refreshTimer != null) refreshTimer.cancel();
+                } catch (Throwable ignored) {
+                }
+                refreshTimer = null;
+                pendingRefreshTask = null;
+                try {
+                    refreshTimer = new Timer(true);
+                    TimerTask retryTask = newRefreshTask();
+                    pendingRefreshTask = retryTask;
+                    refreshTimer.schedule(retryTask, REFRESH_DEBOUNCE_MS);
+                } catch (Throwable e2) {
+                    try {
+                        if (refreshTimer != null) refreshTimer.cancel();
+                    } catch (Throwable ignored) {
+                    }
+                    refreshTimer = null;
+                    pendingRefreshTask = null;
+                    Log.w(TAG, "scheduleRefresh failed: " + e2);
+                }
             }
         }
     }
@@ -417,10 +442,16 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
                 (phone != null && phone.apps != null) ? phone.apps : new AppLinksManager.AppEntry[0];
 
         boolean active = CarPlayApp.isActive();
+        int catalogState = mgr.getLastCatalogState();
+        boolean enhancedDisabled = active && (catalogState == 0 || catalogState == 1);
+        int refreshHintId =
+                enhancedDisabled
+                        ? CarPlaySettingsUi.TEXT_FAV_EMPTY_ENHANCED_HINT
+                        : CarPlaySettingsUi.TEXT_FAV_REFRESH_HINT;
         MenuItemController refreshItem =
                 createActionItem(
                         CarPlaySettingsUi.TEXT_FAV_REFRESH,
-                        CarPlaySettingsUi.TEXT_FAV_REFRESH_HINT,
+                        refreshHintId,
                         CarPlaySettingsUi.TEXT_FAV_REFRESH_DISABLED_HINT,
                         null,
                         new Runnable() {
@@ -460,6 +491,10 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
 
             CarPlayPresetHandler.setPickerEntries(apps);
 
+            int appHintId =
+                    enhancedDisabled
+                            ? CarPlaySettingsUi.TEXT_FAV_EMPTY_ENHANCED_HINT
+                            : CarPlaySettingsUi.TEXT_FAV_HOLD_HINT;
             int firstAppId = -1;
             for (int i = 0; i < apps.length; i++) {
                 final AppLinksManager.AppEntry app = apps[i];
@@ -469,24 +504,19 @@ final class AppLinksSettingsMenu implements AppLinksManager.Listener {
                 String iconPath = mgr.resolveIconPath(app.bundleId);
                 int rowId = INTERNAL_ID_APP_BASE + i;
                 if (firstAppId < 0) firstAppId = rowId;
-                menu.addWithPosition(
-                        createAppPresetItem(label, CarPlaySettingsUi.TEXT_FAV_HOLD_HINT, iconPath, i, apps, rowId),
-                        pos++);
+                menu.addWithPosition(createAppPresetItem(label, appHintId, iconPath, i, apps, rowId), pos++);
             }
-            if (firstAppId >= 0) {
+            if (firstAppId >= 0 && !enhancedDisabled) {
                 defaultFocusId = firstAppId;
             }
         } else {
             int disabledHintId;
             if (!active) {
                 disabledHintId = CarPlaySettingsUi.TEXT_FAV_EMPTY_DISCONNECTED_HINT;
+            } else if (enhancedDisabled) {
+                disabledHintId = CarPlaySettingsUi.TEXT_FAV_EMPTY_ENHANCED_HINT;
             } else {
-                int st = mgr.getLastCatalogState();
-                if (st == 0 || st == 1) {
-                    disabledHintId = CarPlaySettingsUi.TEXT_FAV_EMPTY_ENHANCED_HINT;
-                } else {
-                    disabledHintId = CarPlaySettingsUi.TEXT_FAV_EMPTY_REFRESH_HINT;
-                }
+                disabledHintId = CarPlaySettingsUi.TEXT_FAV_EMPTY_REFRESH_HINT;
             }
             MenuItemController emptyRow =
                     createActionItem(

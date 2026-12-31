@@ -27,6 +27,7 @@
 #endif
 
 #include "platform.h"
+#include "idle_wait.h"
 
 #define TARGET_FPS    30
 #define FRAME_TIME_NS (1000000000L / TARGET_FPS)
@@ -341,7 +342,7 @@ static void clear_maneuver(void) {
     g_persp_deferred = 0;
     g_fade_active = 0;
     g_fade_alpha = 0.0f;
-    render_set_global_alpha(0.0f);
+    if (platform_surface_ready()) render_set_global_alpha(0.0f);
     g_cleared = 1;
     g_engine.dirty = 1;
 }
@@ -539,6 +540,9 @@ int main(int argc, char **argv) {
     int dirty = 1;
     int running = 1;
     int announced_first_frame = 0;
+    /* Kept until a frame with it was shown: a request during a window loss is not dropped. */
+    int pending_screenshot = 0;
+    char screenshot_label[17] = "";
     /* Reset watchdog's stall counter before shortening its timeout from 15 s to 5 s. */
     __sync_fetch_and_add(&g_loop_progress, 1);
     g_render_loop_started = 1;
@@ -613,8 +617,6 @@ int main(int argc, char **argv) {
             anim_prev = progress_now;
             render_set_frame_step(step);
         }
-        int got_screenshot = 0;
-        char screenshot_label[17];
 
         watch_stage(WATCH_COMMANDS);
         while (cr_server_read_cmd(&cmd)) {
@@ -650,7 +652,7 @@ int main(int argc, char **argv) {
                 break;
             }
             case CMD_SCREENSHOT: {
-                got_screenshot = 1;
+                pending_screenshot = 1;
                 memcpy(screenshot_label, cmd.payload, 16);
                 screenshot_label[16] = '\0';
                 break;
@@ -726,7 +728,7 @@ int main(int argc, char **argv) {
                 g_cleared = 0;
                 g_fade_alpha = 0.0f;
                 g_fade_active = 1;
-                render_set_global_alpha(0.0f);
+                if (platform_surface_ready()) render_set_global_alpha(0.0f);
             }
             if (pending_flags & MAN_FLAG_SET_PERSP) {
                 g_persp_deferred = 1;
@@ -781,8 +783,8 @@ int main(int argc, char **argv) {
             dirty = 1;
         }
 
-        /* Fade-in animation */
-        if (g_fade_active) {
+        /* Fade-in animation. Without a surface its progress waits. */
+        if (g_fade_active && platform_surface_ready()) {
             g_fade_alpha += FADE_SPEED * render_frame_step();
             if (g_fade_alpha >= 1.0f) {
                 g_fade_alpha = 1.0f;
@@ -803,7 +805,7 @@ int main(int argc, char **argv) {
                               content_frame);
         render_set_content_framing(content_frame[0], content_frame[1], content_frame[2]);
         watch_stage(WATCH_IDLE);
-        if (g_engine.dirty || render_is_animating() || maneuver_needs_redraw() || got_screenshot ||
+        if (g_engine.dirty || render_is_animating() || maneuver_needs_redraw() || pending_screenshot ||
             cr_lane_panel_animating(g_lane_panel, progress_now)
 #ifdef CR_DEBUG_GRID
             || 1  /* always render when grid is compiled in */
@@ -817,10 +819,13 @@ int main(int argc, char **argv) {
             watch_stage(WATCH_WINDOW_PROBE);
             platform_check_and_recover_window();
             watch_stage(WATCH_IDLE);
+            if (platform_should_close()) break;
             if (!platform_surface_ready()) g_engine.dirty = 1;
         }
         if (dirty && platform_surface_ready()) {
             rendered_this_frame = 1;
+            /* An alpha set while the surface was down never reached the shader. */
+            render_set_global_alpha(g_fade_alpha);
 #ifdef CR_DIAG_FRAME_LOG
             struct timespec rt_start;
             clock_gettime(CLOCK_MONOTONIC, &rt_start);
@@ -854,11 +859,13 @@ int main(int argc, char **argv) {
 #endif
 
             watch_stage(WATCH_SCREENSHOT);
-            if (got_screenshot) save_screenshot(fb_w, fb_h, screenshot_label);
+            if (pending_screenshot) save_screenshot(fb_w, fb_h, screenshot_label);
 
             watch_stage(WATCH_SWAP);
             int swap_ok = platform_swap();
             watch_stage(WATCH_IDLE);
+            if (swap_ok) pending_screenshot = 0;
+            if (platform_should_close()) break;
             if (!swap_ok) {
                 /* platform_swap recreated the QNX surface.  Repaint it on the
                  * next iteration even when the engine is otherwise idle.  Also
@@ -959,6 +966,7 @@ int main(int argc, char **argv) {
                 watch_stage(WATCH_WINDOW_PROBE);
                 if (platform_check_and_recover_window()) g_engine.dirty = 1;
                 watch_stage(WATCH_IDLE);
+                if (platform_should_close()) break;
             }
         }
 
@@ -998,9 +1006,9 @@ int main(int argc, char **argv) {
          * progress, or lane commands wake the renderer immediately while true idle ticks at <=2 Hz
          * (ample margin under the 5 s watchdog and aligned with the 1 s heartbeat). */
         g_anim_prev_rendered = rendered_this_frame;
-        if (!rendered_this_frame && !g_engine.dirty) {
-            int wait_ms = hb_rem_ms < 500 ? hb_rem_ms : 500;
-            if ((dirty || g_engine.phase != ENGINE_IDLE) && wait_ms > 100) wait_ms = 100;
+        int wait_ms = render_idle_wait_ms(rendered_this_frame, g_engine.dirty, platform_surface_ready(),
+                                          dirty || g_engine.phase != ENGINE_IDLE, hb_rem_ms);
+        if (wait_ms > 0) {
 #ifndef PLATFORM_QNX
             if (wait_ms > 33) wait_ms = 33;
 #endif

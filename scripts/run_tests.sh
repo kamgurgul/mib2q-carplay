@@ -36,6 +36,10 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
     -Imaneuver_render/hostcheck -Icommon tests/gl_program_cache_test.c -o "$OUT/gl_program_cache"
 "$OUT/gl_program_cache"
 
+printf '%-32s ' render_idle_wait_test
+cc -std=gnu99 -O1 -Wall -Wextra -Werror tests/render_idle_wait_test.c -o "$OUT/render_idle_wait"
+"$OUT/render_idle_wait"
+
 printf '%-32s ' coverart_safety_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
     tests/coverart_safety_test.c hook/coverart/jpeg_safety.c \
@@ -128,7 +132,9 @@ cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -Ihook \
 # The production audio_hook.c with injected QSA/AirPlay/CF/loader boundaries, including the
 # installer policies AUDIO_EXTERNAL_AMP and AUDIO_DEVA_PATCHED.
 printf '%-32s ' audio_interposer_test
-sh scripts/test_audio_interposers.sh | tail -1
+# Not piped: a pipeline would report tail's status and hide a failed assertion.
+sh scripts/test_audio_interposers.sh > "$OUT/audio_interposers.log"
+tail -1 "$OUT/audio_interposers.log"
 
 # The whole type-103 path (APAP framing, decrypt, TLV split, APAC decode, reorder) against the
 # PCM Apple's decoder produced for the same six packets.  The decoder is C++, the test C.
@@ -153,6 +159,9 @@ c++ -std=c++11 -O2 -w -fno-exceptions -fno-rtti -Iapac_decoder/include -Ihook -I
 
 python3 tests/test_airplay_profile.py
 python3 wireless/si/test_si_guard_layout.py
+
+printf '%-32s ' si_switchport_fallback
+python3 wireless/si/test_si_switchport.py
 
 printf '%-32s ' coverart_stream_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -Ihook \
@@ -263,6 +272,9 @@ sh scripts/test_install_payload.sh
 printf '%-32s ' install_wireless_test
 sh scripts/test_install_wireless.sh
 
+printf '%-32s ' rescue_card_test
+bash scripts/test_rescue_card.sh
+
 printf '%-32s ' install_audio_test
 sh scripts/test_install_audio.sh
 
@@ -364,16 +376,37 @@ cc -rdynamic -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
 "$OUT/alt111_wireless" "$OUT/alt111_wireless.d" 2>/dev/null
 
 printf '%-32s ' wireless_media_contract_test
-# Upstream's hook/wireless/media.c contract (verbatim), with the stream-111 admission the
+# Upstream's hook/wireless/{media,wireless_hook}.c contracts, with the stream-111 admission the
 # cockpit map uses over Wi-Fi (-DCARPLAY_WIRELESS_ALT=1, as build_hook.sh builds it).
-# Section GC drops media.c paths the fixtures do not provide.
+# Section GC drops the paths the fixtures do not provide.
 cc $HOST_EXT -DCARPLAY_WIRELESS_ALT=1 -D_GNU_SOURCE -O1 -g -pthread -DENABLE_LOGGING=0 -ffunction-sections -fdata-sections \
-    tests/wireless_media_contract_main.c tests/wireless_media_contract_test.c \
+    tests/wireless_media_contract_main.c tests/wireless_owner_setup_test.c tests/wireless_media_contract_test.c \
     hook/wireless/mainhigh_control.c hook/wireless/iap_channel.c "$DEAD_STRIP" -ldl \
     -o "$OUT/wireless_media_contract"
 # Not piped: a pipeline would report tail's status and hide a failed assertion.
-"$OUT/wireless_media_contract" > "$OUT/wireless_media_contract.log"
+"$OUT/wireless_media_contract" owner > "$OUT/wireless_media_contract.log"
 tail -1 "$OUT/wireless_media_contract.log"
+
+printf '%-32s ' iap_channel_runtime_test
+# The Wi-Fi iAP channel's fixed port, RECORD relay, reconnect gate and teardown fence. -rdynamic:
+# the channel finds the fixture's CoreFoundation stand-ins with dlsym().
+cc $HOST_EXT -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -pthread -DENABLE_LOGGING=0 \
+    -DCP_IAP_DAEMON_PORT=57394u -DCP_IAP_CHANNEL_TEST_SESS_CTRL=1 \
+    hook/wireless/iap_channel.c tests/iap_channel_runtime_test.c -ldl -rdynamic -o "$OUT/iap_channel_runtime"
+"$OUT/iap_channel_runtime"
+
+printf '%-32s ' wireless_semantic_test
+cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-function -DHOOK_WIRELESS=1 \
+    -DENABLE_LOGGING=0 -fsanitize=address,undefined -ffunction-sections -fdata-sections \
+    tests/wireless_iap2_semantic_test.c hook/coverart/coverart_stream.c hook/coverart/jpeg_safety.c \
+    hook/framework/iap2_protocol.c "$DEAD_STRIP" -lpthread -ldl -lz -o "$OUT/wireless_semantic"
+"$OUT/wireless_semantic"
+
+printf '%-32s ' airplay_seams_teardown_test
+cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-but-set-variable \
+    -fsanitize=address,undefined -Ihook -Ihook/framework \
+    tests/airplay_seams_teardown_test.c -lpthread -o "$OUT/airplay_seams_teardown"
+"$OUT/airplay_seams_teardown"
 
 printf '%-32s ' alt111_control_test
 cc -std=gnu99 -O2 -Wall -Wextra -Werror -pedantic -Ialtscreen_hook/include \

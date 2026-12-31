@@ -21,7 +21,7 @@
 use crate::control::Config;
 #[cfg(unix)]
 use crate::si_control::SiGalClient;
-use crate::{BridgeFrame, MAX_DATA, SERVICE_AA, TYPE_CONNECTED, TYPE_CONNECT_REQUEST, TYPE_DATA, TYPE_DISCONNECTED};
+use crate::{BridgeFrame, MAX_DATA, SERVICE_AA, TYPE_CONNECTED, TYPE_CONNECT_REQUEST, TYPE_DATA, TYPE_DISCONNECTED, TYPE_TX_STALLED};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -526,7 +526,7 @@ impl AaBtSession {
                 );
                 self.pending_start_since = Some(now_ms);
             }
-            TYPE_DISCONNECTED => {
+            TYPE_DISCONNECTED | TYPE_TX_STALLED => {
                 if self.generation == Some(frame.generation) {
                     verbose_log!("[aa-bt] RFCOMM disconnected gen={}", frame.generation);
                     self.reset();

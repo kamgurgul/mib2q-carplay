@@ -392,6 +392,7 @@ static void test_end_to_end_caching(void) {
     ctx.auth_done = true;
     applinks_module_def.on_state(&ctx, HOOK_EVENT_AUTH_DONE, NULL);
     assert(g_injected_count >= 1 && g_injected_msgs[0] == IAP2_MSG_APPLINKS_START);
+    assert(applinks_get_state() == -1);
 
     /* Deliver 2-app AppLinksUpdate: Waze (missing -> fetch to /tmp) + Pinned (reused from persistdir). */
     uint8_t upd[512];
@@ -406,6 +407,7 @@ static void test_end_to_end_caching(void) {
     ctx.direction = MSG_DIR_INCOMING;
     iap2_frame_t f = {.msgid = IAP2_MSG_APPLINKS_UPDATE, .payload = upd, .payload_len = uoff};
     applinks_module_def.on_message(&ctx, &f);
+    assert(applinks_get_state() == 2);
     assert(wait_for_int_at_least(&g_catalog_frame_count, 1));
     assert(strstr(g_last_catalog, "com.waze.iphone||Waze") != NULL);
     assert(strstr(g_last_catalog, p_pinned_png) != NULL);
@@ -512,8 +514,20 @@ static void test_end_to_end_caching(void) {
 
     /* H2.13 + transient /tmp policy: disconnect clears sticky catalog AND purges /tmp icons
      * while leaving persistent saved-preset icons untouched. */
+    /* Explicit state=0 update reports 0 (distinct from -1 unknown), then disconnect resets to -1. */
+    {
+        uint8_t st0 = 0;
+        uint8_t upd0[16];
+        size_t u0len = iap2_build_tlv(upd0, sizeof(upd0), 0, &st0, 1);
+        iap2_frame_t f0 = {.msgid = IAP2_MSG_APPLINKS_UPDATE, .payload = upd0, .payload_len = u0len};
+        ctx.direction = MSG_DIR_INCOMING;
+        applinks_module_def.on_message(&ctx, &f0);
+        assert(applinks_get_state() == 0);
+    }
+
     int cat_before_disc = g_catalog_frame_count;
     applinks_module_def.on_state(&ctx, HOOK_EVENT_DISCONNECT, NULL);
+    assert(applinks_get_state() == -1);
     assert(wait_for_int_at_least(&g_catalog_frame_count, cat_before_disc + 1));
     assert(strstr(g_last_catalog, "state=0") != NULL);
 
@@ -524,6 +538,24 @@ static void test_end_to_end_caching(void) {
     assert(stat(p_hash, &sb) != 0);
     assert(stat(p_other, &sb) == 0);      /* unrelated /tmp file untouched */
     assert(stat(p_pinned_png, &sb) == 0); /* persistent preset icon survives disconnect */
+
+    /* Empty 0xAD01 (neither state nor entries) must not mark state_known or mutate state. */
+    {
+        applinks_catalog_t tmp;
+        bool done = false;
+        memset(&tmp, 0, sizeof(tmp));
+        assert(!applinks_parse_update(&tmp, NULL, 0, &done));
+        assert(!tmp.state_known && tmp.state == 0);
+
+        /* Entry-only 0xAD01 (no state TLV, with entry) must mark state_known=true and state=2. */
+        uint8_t eo[256];
+        uint8_t cnt1[2] = {0, 1};
+        const uint8_t h1[4] = {1, 2, 3, 4};
+        size_t eolen = iap2_build_tlv(eo, sizeof(eo), 2, cnt1, 2);
+        eolen += add_app_entry(eo + eolen, sizeof(eo) - eolen, 1, "com.test.only", "Only", 1, h1, 4);
+        assert(applinks_parse_update(&tmp, eo, eolen, &done));
+        assert(done && tmp.state_known && tmp.state == 2);
+    }
 
     applinks_module_def.on_shutdown();
     snprintf(cmd, sizeof(cmd), "rm -rf %s %s", tmpdir, persistdir);

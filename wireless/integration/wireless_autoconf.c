@@ -266,6 +266,7 @@ typedef struct {
     char pairing_id[256];
     char ie_monitor[16];
     char vehicle_engine[32];
+    char vehicle_display_name[64];
     char allow_eu_channels[16];
     char passphrase[64];
 } existing_pins;
@@ -358,7 +359,11 @@ static void read_existing_env(const char *path, existing_pins *pins)
             copy_bounded(pins->ie_monitor, sizeof(pins->ie_monitor), val);
         else if (key_eq(p, klen, "IAP2_VEHICLE_ENGINE"))
             copy_bounded(pins->vehicle_engine, sizeof(pins->vehicle_engine), val);
-        else if (key_eq(p, klen, "CP_ALLOW_EU_CHANNELS"))
+        else if (key_eq(p, klen, "CP_VEHICLE_DISPLAY_NAME")) {
+            size_t vlen = strlen(val);
+            if (vlen > 0 && vlen < sizeof(pins->vehicle_display_name) && !has_control_chars(val, vlen))
+                copy_bounded(pins->vehicle_display_name, sizeof(pins->vehicle_display_name), val);
+        } else if (key_eq(p, klen, "CP_ALLOW_EU_CHANNELS"))
             copy_bounded(pins->allow_eu_channels, sizeof(pins->allow_eu_channels), val);
         else if (key_eq(p, klen, "CP_PASSPHRASE")) {
             size_t plen = strlen(val);
@@ -678,7 +683,11 @@ static int parse_uaputl_cfg(const char *path,
         } else if (klen == 7 && memcmp(p, "Channel", 7) == 0) {
             char *end = NULL;
             long ch = strtol(val, &end, 10);
-            if (!end || *end != '\0' || ch < 1 || ch > 13) { fclose(f); return -1; }
+            /* In Channel=11,4 the second field is the uaputl mode. CarPlay needs only the primary channel. */
+            if (!end || end == val || (*end != '\0' && *end != ',') || ch < 1 || ch > 13) {
+                fclose(f);
+                return -1;
+            }
             *channel = (int)ch;
             ++got_ch;
         } else if (broadcast_ssid && klen == 13 && memcmp(p, "BroadcastSSID", 13) == 0) {
@@ -983,6 +992,7 @@ static int format_env_text(char *buf, size_t cap,
         { "CP_PAIRING_ID", pins->pairing_id[0] ? pins->pairing_id : NULL },
         { "CP_IE_MONITOR_SECONDS", pins->ie_monitor[0] ? pins->ie_monitor : "0" },
         { "IAP2_VEHICLE_ENGINE", pins->vehicle_engine[0] ? pins->vehicle_engine : NULL },
+        { "CP_VEHICLE_DISPLAY_NAME", pins->vehicle_display_name[0] ? pins->vehicle_display_name : NULL },
     };
     for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
         if (!pairs[i][1]) continue;
@@ -1010,18 +1020,20 @@ static int format_env_text(char *buf, size_t cap,
 static int file_matches_content(const char *path, const char *expected, size_t len)
 {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size != len)
-        return 0;
-    if ((st.st_mode & 0777) != 0600)
-        return 0;
-    int fd = open(path, O_RDONLY);
+    /* O_NONBLOCK|O_NOCTTY: a FIFO or tty symlink at this path must not stall or attach. */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) return 0;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size != len ||
+        (st.st_mode & 0777) != 0600) {
+        close(fd);
+        return 0;
+    }
     char cur[4096];
     if (len > sizeof(cur)) { close(fd); return 0; }
     size_t got = 0;
     while (got < len) {
         ssize_t r = read(fd, cur + got, len - got);
-        if (r <= 0) { close(fd); return 0; }
+        if (r <= 0) { erase_buf(cur, sizeof(cur)); close(fd); return 0; }
         got += (size_t)r;
     }
     close(fd);

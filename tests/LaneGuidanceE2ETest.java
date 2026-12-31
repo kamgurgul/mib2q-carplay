@@ -30,7 +30,7 @@ public final class LaneGuidanceE2ETest {
     public static final class HUD extends AppConnectorNavi {
         boolean showing, barOn;
         int writes, distance, turnMain;
-        String turnStreet;
+        String turnStreet, turnTo, signPost;
 
         HUD() {
             super(null);
@@ -54,7 +54,19 @@ public final class LaneGuidanceE2ETest {
             turnStreet = v;
         }
 
-        public void updateTurnToInfo(String a, String b) {}
+        /* Everything the route line can show, whichever field this road went to. */
+        String line() {
+            return (turnStreet != null ? turnStreet : "")
+                    + " "
+                    + (turnTo != null ? turnTo : "")
+                    + " "
+                    + (signPost != null ? signPost : "");
+        }
+
+        public void updateTurnToInfo(String a, String b) {
+            turnTo = a;
+            signPost = b;
+        }
 
         public void updateDistanceToDestination(int a, int b, boolean c) {}
 
@@ -219,6 +231,14 @@ public final class LaneGuidanceE2ETest {
                 check(s.distManeuverM == meters, at + ": expected " + meters + ", got " + s.distManeuverM);
                 check((hud.distance > 0) == visible && hud.barOn == visible, at + ": HUD distance/progress");
                 check((renderer.progressMode != 0) == visible, at + ": renderer progress");
+                checks++;
+                continue;
+            }
+            if (p[0].equals("T")) {
+                String shownText = hud.line();
+                String at = "route line after frame " + (frames - 1) + " (" + shownText + ")";
+                check(shownText.indexOf(p[1]) >= 0, at + ": expected " + p[1]);
+                check(shownText.indexOf(p[2]) < 0, at + ": still shows " + p[2]);
                 checks++;
                 continue;
             }

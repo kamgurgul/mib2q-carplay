@@ -242,7 +242,7 @@ the files for the cluster map and map theme. The MMI offers two extra theme choi
 | File | Effect |
 |---|---|
 | `/mnt/app/carplay_aa.disabled` (or `/tmp/...`) | Java bridge off: Android Auto completely stock (read when the HMI starts) |
-| `/mnt/app/root/aa_wireless.park_mlan0_off` | Disable [Pause idle Wi-Fi client](../wireless/README.md#pause-idle-wi-fi-client) during wireless Android Auto (GEM, default ON). |
+| `/mnt/app/root/aa_wireless.park_mlan0_off` | Disable [Pause idle Wi-Fi client](../wireless/README.md#pause-idle-wi-fi-client) during wireless Android Auto and wireless CarPlay (GEM, default ON). |
 | `/mnt/app/root/aa_cluster.off` | no cluster display (M.I.B./GEM: *Android Auto cluster map OFF*) |
 | `/mnt/app/root/aa_cluster.abi_trial` | run the hook on a receiver without a profile (testing only; `gal` may crash) |
 | `/mnt/app/root/aa_cluster.navxlate_off` / `.relayout_off` | leave new nav messages alone / no layout updates |

@@ -1,4 +1,5 @@
-//! #133: based on luka-dev/mib2q-carplay-rgi b5e182af and ac7310e5.
+//! #133: based on luka-dev/mib2q-carplay-rgi b5e182af and ac7310e5. One owner
+//! covers wireless CarPlay and wireless Android Auto, so the two never fight.
 //! The SD8787 client and hotspot share a radio. Suppress client scans only when
 //! the client is positively disconnected. Never configure the hotspot here.
 
@@ -10,6 +11,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // restores a parked client. Leave the client alone if the setting is unreadable.
 fn parking_enabled(opt_out: &Path) -> bool {
     matches!(opt_out.try_exists(), Ok(false))
+}
+
+// Leave the client up while Car Wi-Fi Internet is on: it can carry that uplink.
+#[cfg(any(test, target_os = "nto"))]
+fn park_wanted(
+    aa_streaming: bool,
+    carplay_streaming: bool,
+    enabled: impl FnOnce() -> bool,
+    car_internet: impl FnOnce() -> bool,
+) -> bool {
+    (aa_streaming || carplay_streaming) && enabled() && !car_internet()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -150,7 +162,7 @@ impl<'a> Parking<'a> {
             self.owned = true;
         }
         run(&["mlan0", "down"])?;
-        eprintln!("[aa-wifi] parked idle mlan0 for wireless Android Auto");
+        eprintln!("[aa-wifi] parked idle mlan0 during wireless projection");
         Ok(())
     }
 }
@@ -158,6 +170,7 @@ impl<'a> Parking<'a> {
 #[cfg(target_os = "nto")]
 pub(super) struct Monitor<'a> {
     standby: Option<&'a AtomicBool>,
+    carplay_streaming: &'a AtomicBool,
     parking: Parking<'static>,
     stopped: bool,
 }
@@ -180,9 +193,13 @@ fn ifconfig(args: &[&str]) -> Result<String, String> {
 
 #[cfg(target_os = "nto")]
 impl<'a> Monitor<'a> {
-    pub(super) fn new(standby: Option<&'a AtomicBool>) -> Self {
+    pub(super) fn new(
+        standby: Option<&'a AtomicBool>,
+        carplay_streaming: &'a AtomicBool,
+    ) -> Self {
         Self {
             standby,
+            carplay_streaming,
             parking: Parking::new(Path::new("/tmp/aa_mlan0_parked")),
             stopped: false,
         }
@@ -190,16 +207,18 @@ impl<'a> Monitor<'a> {
 
     pub(super) fn tick(&mut self, steady: bool, active: &AtomicBool) -> Result<(), String> {
         let standby = self.standby;
+        let carplay = self.carplay_streaming;
         let wanted = || {
             if !active.load(Ordering::Acquire) || standby.is_some_and(|s| s.load(Ordering::Acquire))
             {
                 return None;
             }
-            Some(
-                crate::aa_wireless::AA_RELAY_ACTIVE.load(Ordering::Acquire)
-                    && parking_enabled(Path::new("/mnt/app/root/aa_wireless.park_mlan0_off"))
-                    && !super::current_wifi_internet_setting(),
-            )
+            Some(park_wanted(
+                crate::aa_wireless::AA_RELAY_ACTIVE.load(Ordering::Acquire),
+                carplay.load(Ordering::Acquire),
+                || parking_enabled(Path::new("/mnt/app/root/aa_wireless.park_mlan0_off")),
+                super::current_wifi_internet_setting,
+            ))
         };
         let result = self.parking.tick(steady, wanted, ifconfig);
         self.stopped = result.is_err();
@@ -230,6 +249,24 @@ mod tests {
 
     fn marker(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("aa-mlan-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn either_projection_parks_unless_opted_out_or_sharing_internet() {
+        for (aa, carplay, enabled, internet, park) in [
+            (true, false, true, false, true),
+            (false, true, true, false, true),
+            (true, true, true, false, true),
+            (false, false, true, false, false),
+            (false, true, false, false, false),
+            (true, false, false, false, false),
+            (false, true, true, true, false),
+            (true, false, true, true, false),
+        ] {
+            assert_eq!(park_wanted(aa, carplay, || enabled, || internet), park);
+        }
+        // Idle ticks touch neither the opt-out file nor the internet setting.
+        assert!(!park_wanted(false, false, || panic!("opt-out"), || panic!("internet")));
     }
 
     #[test]

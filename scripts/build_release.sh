@@ -14,6 +14,7 @@
 #   SD-CARD/mod/menu/                   GEM menu installer (menu_install mod)
 #   SD-CARD/carplay/                    the release incl. carplay_hook.jar and carplay_hook_cn.jar, + VERSION
 #   extras/MIB-mods/<name>/mod/         single M.I.B. scripts for use without the menu
+#   extras/rescue-card/                 files for a card that removes the HMI jar when the MMI does not boot
 #   RELEASE_NOTES.md, THIRD_PARTY_NOTICES.md, LICENSE, licenses/, SHA256SUMS.txt, VERSION
 set -euo pipefail
 
@@ -139,6 +140,11 @@ for m in uninstall logging altscreen_on altscreen_off rgd_enable rgd_disable \
     [ -f "$OUT/extras/MIB-mods/$m/mod/command.sh" ] \
         || cp "$MODS/install_MoreIncredibleBash/mod/command.sh" "$OUT/extras/MIB-mods/$m/mod/command.sh"
 done
+
+# Rescue card files (mods/rescue_MoreIncredibleBash/README.md): needed when it is too late to look for them.
+mkdir -p "$OUT/extras/rescue-card/Launcher"
+cp "$MODS/rescue_MoreIncredibleBash/Swdlautorun.txt" "$MODS/rescue_MoreIncredibleBash/README.md" "$OUT/extras/rescue-card/"
+cp "$MODS/rescue_MoreIncredibleBash/Launcher/stuff.sh" "$OUT/extras/rescue-card/Launcher/"
 
 # Documents
 cp "$NOTES" "$OUT/RELEASE_NOTES.md"

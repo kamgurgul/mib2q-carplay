@@ -124,13 +124,32 @@ public final class ConsoleKeyCarPlay {
         screenChecker = c;
     }
 
-    private static void scheduleHold(TimerTask task, long delayMs) {
-        if (holdTimer == null) holdTimer = new Timer(true);
+    private static TimerTask scheduleHoldLocked(Wrapper wrapper, int seq, long delayMs) {
         try {
+            if (holdTimer == null) holdTimer = new Timer(true);
+            TimerTask task = wrapper.newHoldTask(seq);
             holdTimer.schedule(task, delayMs);
-        } catch (IllegalStateException e) {
-            holdTimer = new Timer(true);
-            holdTimer.schedule(task, delayMs);
+            return task;
+        } catch (Throwable e) {
+            try {
+                if (holdTimer != null) holdTimer.cancel();
+            } catch (Throwable ignored) {
+            }
+            holdTimer = null;
+            try {
+                holdTimer = new Timer(true);
+                TimerTask retryTask = wrapper.newHoldTask(seq);
+                holdTimer.schedule(retryTask, delayMs);
+                return retryTask;
+            } catch (Throwable e2) {
+                try {
+                    if (holdTimer != null) holdTimer.cancel();
+                } catch (Throwable ignored) {
+                }
+                holdTimer = null;
+                Log.w(TAG, "scheduleHold failed: " + e2);
+                return null;
+            }
         }
     }
 
@@ -183,11 +202,22 @@ public final class ConsoleKeyCarPlay {
     public static boolean openUrl(String url, IFrameworkAccess fw) {
         if (url == null || url.length() == 0) return false;
         UrlRequester u = urlRequester;
-        if (u == null) return false;
-        u.open(url);
+        if (u == null) {
+            Log.w(TAG, "openUrl(" + url + ") skipped: urlRequester is null");
+            return false;
+        }
+        /* Capture screen ownership BEFORE u.open(url): a fast requestUI(1) / requestUI2
+         * response from dio_manager can flip screenOwnedByDevice to true before u.open()
+         * returns, which must not skip the MMI HMI switch to the CarPlay widget. */
         ScreenOwnerCheck sc = screenChecker;
-        if (fw != null && (sc == null || !sc.isScreenOwnedByDevice())) {
-            CarPlayDisclaimerSkip.press(fw, "applinks preset");
+        boolean onScreen = sc != null && sc.isScreenOwnedByDevice();
+        u.open(url);
+        if (!onScreen) {
+            if (fw != null) {
+                CarPlayDisclaimerSkip.press(fw, "applinks preset");
+            } else {
+                Log.w(TAG, "openUrl(" + url + "): CarPlay off-screen but framework is null; cannot switch HMI");
+            }
         }
         return true;
     }
@@ -287,6 +317,28 @@ public final class ConsoleKeyCarPlay {
             }
         }
 
+        TimerTask newHoldTask(final int seq) {
+            return new TimerTask() {
+                public void run() {
+                    try {
+                        int id, code, terminal;
+                        synchronized (LOCK) {
+                            if (!waiting || holdSeq != seq) return;
+                            waiting = false;
+                            waitingAa = null;
+                            holdTask = null;
+                            id = waitId;
+                            code = waitCode;
+                            terminal = waitTerminal;
+                        }
+                        if (stock != null) stock.keyTyped(id, code, terminal);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "hold timer failed: " + t);
+                    }
+                }
+            };
+        }
+
         public void keyPressed(int id, int code, int terminal) {
             synchronized (LOCK) {
                 cancelWait();
@@ -315,6 +367,7 @@ public final class ConsoleKeyCarPlay {
                 int action = CarPlaySettingsUi.keyAction(key);
                 int what = onPress(action, terminal == 0 && active, CarPlaySettingsUi.isKeyHoldStock());
                 if (what == DO_WAIT) {
+                    boolean scheduled;
                     synchronized (LOCK) {
                         cancelWait();
                         waiting = true;
@@ -322,22 +375,15 @@ public final class ConsoleKeyCarPlay {
                         waitId = id;
                         waitCode = code;
                         waitTerminal = terminal;
-                        final int seq = holdSeq;
-                        holdTask =
-                                new TimerTask() {
-                                    public void run() {
-                                        synchronized (LOCK) {
-                                            if (!waiting || holdSeq != seq) return;
-                                            waiting = false;
-                                            waitingAa = null;
-                                            holdTask = null;
-                                        }
-                                        if (stock != null) stock.keyTyped(waitId, waitCode, waitTerminal);
-                                    }
-                                };
-                        scheduleHold(holdTask, HOLD_MS);
+                        holdTask = scheduleHoldLocked(this, holdSeq, HOLD_MS);
+                        scheduled = (holdTask != null);
+                        if (!scheduled) {
+                            waiting = false;
+                            waitingAa = null;
+                            holdSeq++;
+                        }
                     }
-                    return;
+                    if (scheduled) return;
                 }
                 if (what == DO_ACTION && open(action, aa)) return;
             } catch (Throwable t) {

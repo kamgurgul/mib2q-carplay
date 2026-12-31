@@ -1,6 +1,7 @@
 /* Compile the REAL interposers/seams against fake native boundaries. This
  * tests hook control flow, not QNX ABI/driver behavior or codec fidelity. */
-#define ENABLE_LOGGING 0
+#define ENABLE_LOGGING 1
+#define ENABLE_AUDIO_DIAGNOSTICS 0
 #define ENABLE_STATE_TRACE 0
 #define SPA_103_TEARDOWN_WAIT_MS 20
 #include <dlfcn.h>
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <pthread.h>
+#include <stdarg.h>
 static void *test_dlsym(void *, const char *);
 static void *test_realloc(void *, size_t);
 static int test_mutex_lock(pthread_mutex_t *);
@@ -18,12 +20,36 @@ static int test_cond_wait(pthread_cond_t *, pthread_mutex_t *);
 #define pthread_cond_wait test_cond_wait
 #include "../hook/audio/audio_hook.c"
 #define AUDIO_STATUS "carplay_audio.status"
+/* These normally compile in separate translation units with private log tags. */
+#define LOG_MODULE upmix_log_module
 #include "../hook/audio/upmix_level.c"
+#undef LOG_MODULE
+#define LOG_MODULE seam_log_module
 #include "../hook/framework/airplay_seams.c"
+#undef LOG_MODULE
 #undef dlsym
 #undef realloc
 #undef pthread_mutex_lock
 #undef pthread_cond_wait
+
+static int setup_verbose, setup_lines;
+static char setup_log[1024];
+static const char *test_player = "";
+const char *ap_status(int status) { (void)status; return ""; }
+bool log_verbose(void) { return setup_verbose != 0; }
+void media_nav_get_bundle_id(char *out, size_t size)
+{
+    snprintf(out, size, "%s", test_player);
+}
+void log_write(log_level_t level, const char *module, const char *fmt, ...)
+{
+    va_list ap;
+    if (level != LOG_LEVEL_WARN || !strstr(fmt, "audio SETUP seq=")) return;
+    va_start(ap, fmt);
+    vsnprintf(setup_log, sizeof(setup_log), fmt, ap);
+    va_end(ap);
+    ++setup_lines;
+}
 
 static int allocation_fail, params_failures, readback_bad, nonblock_fail;
 static int native_writes, params_calls, cancelled_write, short_error, probe_during_params;
@@ -411,12 +437,14 @@ static int fake_media_flag=1,fake_media_type=1;
 static int fake_packet_format_apap = 1;
 static int64_t fake_format_index = 65;
 static const char *fake_audio_mode;
+static const char *fake_client_id;
 static void *fake_dict_get(const void *dict, const void *key)
 {
     const char *name = key;
     if (dict == &request_object && !strcmp(name, "streams")) return &streams_object;
     if (dict == &desc_object) {
         if (!strcmp(name, "audioMode")) return (void *)fake_audio_mode;
+        if (!strcmp(name, "clientID")) return (void *)fake_client_id;
         if (!strcmp(name, "audioType")) return fake_media_type?"media":"telephony";
         if (!strcmp(name, "isMedia") && !fake_media_flag)return NULL;
         if (!strcmp(name, "shk")) return &key_object;
@@ -458,8 +486,44 @@ static long fake_array_count(const void *p)
 { return p == &streams_object && !teardown_empty_array ? 1 : 0; }
 static void *fake_array_index(const void *p, long i)
 { return p == &streams_object && i == 0 ? &desc_object : NULL; }
-static int fake_string_copy(const void *p, char *out, size_t size)
-{ snprintf(out, size, "%s", (const char *)p); return 1; }
+static uint8_t fake_string_copy(const void *p, char *out, int size, uint32_t encoding)
+{ assert(encoding == SPA_CFENC_UTF8); snprintf(out, (size_t)size, "%s", (const char *)p); return 1; }
+
+static void audio_setup_log_tests(void)
+{
+    cfa_ready = 1;
+    cfa_arrcount = fake_array_count; cfa_arridx = fake_array_index;
+    test_player = "com.apple.podcasts";
+    fake_client_id = "com.apple.Music";
+    fake_audio_mode = "spokenAudio";
+    fake_format_index = SPA_APAC_48K_5_1_2;
+    spa_log_audio_setup(&request_object, 17);
+    assert(setup_lines == 1);
+    assert(!strcmp(setup_log, "audio SETUP seq=17 type=103 audioFormatIndex=66 "
+                   "audioFormat=0 audioType=media audioMode=spokenAudio "
+                   "clientID=com.apple.Music nowPlayingBundleID=com.apple.podcasts"));
+    setup_verbose = 1;
+    fake_format_index = SPA_AAC_LC_48K_STEREO;
+    fake_client_id = fake_audio_mode = NULL;
+    spa_log_audio_setup(&request_object, 18);
+    assert(strstr(setup_log, "audioFormatIndex=23 audioFormat=0x800000"));
+    assert(strstr(setup_log, "audioMode=<absent> clientID=<absent> nowPlayingBundleID=com.apple.podcasts"));
+    test_player = "";
+    fake_audio_mode = "default";
+    fake_client_id = "app\nname";
+    for (teardown_stream_type = 100; teardown_stream_type <= 102; ++teardown_stream_type) {
+        spa_log_audio_setup(&request_object, 19);
+        assert(strstr(setup_log, "audioMode=default clientID=app?name nowPlayingBundleID=<unknown>"));
+    }
+    teardown_stream_type = 110;
+    spa_log_audio_setup(&request_object, 20);
+    assert(setup_lines == 5);
+    teardown_stream_type = 103;
+    fake_format_index = 65;
+    fake_client_id = fake_audio_mode = NULL;
+    setup_verbose = 0;
+    puts("audio_interposer_test: SETUP mode and separate client/Now Playing apps PASS");
+}
 
 static void buffered_audio_mode_tests(void)
 {
@@ -512,26 +576,36 @@ static int native_socket_open(int family, int type, int protocol, int preferred,
     ++socket_opens;
     return -EIO; /* stop before the private ARM dispatcher (not executed on host) */
 }
-static int native_airplay_setup(void *session, void *request, void **response, int extra)
+static int native_airplay_setup(void *session, void *request, void **response)
 {
-    (void)session; (void)extra;
+    (void)session;
     assert(request == &request_object);
     fault_pause(1);
     *response = &response_object;
     return 0;
 }
-static int native_airplay_teardown(void *session, void *request, int reason, int extra)
+static void native_airplay_teardown(void *session, void *request, int32_t reason, uint8_t *out_done)
 {
-    (void)request; (void)reason; (void)extra;
+    (void)request; (void)reason;
+    if (out_done) *out_done = 1;
     ++stock_teardowns;
     native_teardown_request = request;
     free(session); /* deliberately poison the former private fields for ASan */
-    return 0;
 }
 static void *setup_thread(void *session)
 {
     void *response = NULL;
-    setup_result = AirPlayReceiverSessionSetup(session, &request_object, &response, 0);
+    setup_result = AirPlayReceiverSessionSetup(session, &request_object, &response);
+    return NULL;
+}
+struct td_race_arg {
+    void *session;
+    uint8_t done;
+};
+static void *teardown_thread(void *arg)
+{
+    struct td_race_arg *a = (struct td_race_arg *)arg;
+    AirPlayReceiverSessionTearDown(a->session, NULL, 0, &a->done);
     return NULL;
 }
 static void setup_lifetime(void)
@@ -545,39 +619,68 @@ static void setup_lifetime(void)
     for (stage = 1; stage <= 2; ++stage) {
         for (iteration = 0; iteration < 32; ++iteration) {
             unsigned char *session = calloc(1, 128);
-            pthread_t worker;
+            pthread_t worker, td_worker;
+            struct td_race_arg td_arg = { session, 0 };
             int opens = socket_opens;
             assert(session);
+            seam_session_mark_alive(session);
             session[85] = AF_INET;
             delay_at = stage; reached_delay = release_delay = 0;
             assert(!pthread_create(&worker, NULL, setup_thread, session));
             pthread_mutex_lock(&fault_lock);
             while (!reached_delay) pthread_cond_wait(&fault_cond, &fault_lock);
             pthread_mutex_unlock(&fault_lock);
-            assert(AirPlayReceiverSessionTearDown(session, NULL, 0, 0) == 0);
+            /* #215 per-session fence serializes concurrent TearDown behind
+             * active SETUP so stock never frees session/clock under SETUP. */
+            assert(!pthread_create(&td_worker, NULL, teardown_thread, &td_arg));
+            usleep(1000);
             pthread_mutex_lock(&fault_lock);
             release_delay = 1;
             pthread_cond_broadcast(&fault_cond);
             pthread_mutex_unlock(&fault_lock);
             assert(!pthread_join(worker, NULL));
-            if (!setup_result || socket_opens != opens)
+            assert(!pthread_join(td_worker, NULL));
+            assert(td_arg.done == 1);
+            if (!setup_result || socket_opens != opens + 1)
                 fprintf(stderr, "race stage=%d iteration=%d result=%d sockets=%d/%d\n",
-                        stage, iteration, setup_result, socket_opens, opens);
-            assert(setup_result != 0 && socket_opens == opens);
+                        stage, iteration, setup_result, socket_opens, opens + 1);
+            assert(setup_result == -EIO && socket_opens == opens + 1);
             assert(!spa103_receiver.session && !spa103_receiver.settingUp && !spa103_receiver.joining);
             assert(request_refs == 0 && response_refs == 0);
         }
+    }
+    /* Direct module-level check: if spa103 teardown runs between on_setup_request
+     * and on_setup_response, spa103 aborts without opening any socket. */
+    {
+        unsigned char *session = calloc(1, 128);
+        hook_setup_ctx_t ctx;
+        int opens = socket_opens;
+        assert(session);
+        session[85] = AF_INET; delay_at = 0;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.session = session;
+        ctx.request = &request_object;
+        ctx.response = &response_object;
+        ctx.sequence = 9001u;
+        audio_module_def.airplay.on_setup_request(&ctx);
+        audio_module_def.airplay.on_teardown(session, NULL, 0);
+        audio_module_def.airplay.on_setup_response(&ctx);
+        assert(ctx.result != 0 && socket_opens == opens);
+        assert(!spa103_receiver.session && !spa103_receiver.settingUp && !spa103_receiver.joining);
+        free(session);
     }
     /* New SETUP is accepted for processing after the timed-out one retires. */
     {
         unsigned char *session = calloc(1, 128);
         void *response = NULL;
         int opens = socket_opens;
+        assert(session);
+        seam_session_mark_alive(session);
         session[85] = AF_INET; delay_at = 0;
-        assert(AirPlayReceiverSessionSetup(session, &request_object, &response, 0) == -EIO);
+        assert(AirPlayReceiverSessionSetup(session, &request_object, &response) == -EIO);
         assert(socket_opens == opens + 1);
         assert(!spa103_receiver.session && !spa103_receiver.settingUp);
-        assert(AirPlayReceiverSessionTearDown(session, NULL, 0, 0) == 0);
+        AirPlayReceiverSessionTearDown(session, NULL, 0, NULL);
     }
     /* A late old fail path cannot stop a newer same-session generation. */
     spa103_receiver.session = &request_object;
@@ -850,12 +953,13 @@ static void teardown_scope_tests(void)
         int full = kind <= 2;
         int stop = full || kind == 3;
         assert(session);
+        seam_session_mark_alive(session);
         teardown_empty_array = kind == 2;
         teardown_stream_type = kind == 4 ? 100 : 103;
         spa103_receiver.session = session;
         spa103_setup_session = session; spa103_setup_valid = 1;
         spa_mainbuffered_session = session;
-        assert(AirPlayReceiverSessionTearDown(session, request, 0, 0) == 0);
+        AirPlayReceiverSessionTearDown(session, request, 0, NULL);
         assert(native_teardown_request == request);
         assert(module_teardown_request == (full ? NULL : request));
         assert((spa103_receiver.session == NULL) == stop);
@@ -2186,6 +2290,7 @@ int main(int argc, char **argv)
     assert(!pipe(poll_pipe));
     qsa_transactions();
     buffered_audio_mode_tests();
+    audio_setup_log_tests();
     setup_lifetime();
     stale_setup_generations();
     absent_cleanup_generation();

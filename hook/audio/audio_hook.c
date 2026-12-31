@@ -34,6 +34,7 @@
 #include "media_transport.h"
 #include "../framework/logging.h"
 #include "../framework/state_trace.h"
+#include "../media/media_nav_hook.h"
 #if HOOK_WIRELESS
 #include "../framework/http210_seams.h"
 #endif
@@ -485,7 +486,8 @@ HOOK_EXPORT uint32_t AirPlayAudioFormatToASBD(uint64_t fmt, uint32_t *asbd, uint
 /* ================= type-103 buffered-media negotiation probe (see audio_hook.h) ==================
  * CFLite is linked INTO libairplay.so and every symbol below is GLOBAL there, so plain dlsym works.
  * ARITIES VERIFIED AGAINST THE DISASSEMBLY — this stack's CFLite is not stock CoreFoundation:
- *   CFStringGetCString(str, buf, size)          3 args — NO encoding parameter (stock CF has 4)
+ *   CFStringGetCString(str, buf, size, enc)     called with 4 args everywhere in the hooks; an extra
+ *                                               register is harmless, a missing one is not
  *   CFArrayAppendCString(arr, cstr, len)        3 args, len == -1 means strlen
  *   CFDictionarySetCString(dict, key, cstr,len) 4 args, len == -1 means strlen
  *   CFDictionarySetInt64(dict, key, int64)      3 C args (rides two ARM regs)
@@ -507,7 +509,8 @@ typedef int   (*cf_dictsetd_t)(void *, const void *, double);
 typedef int   (*cf_dictsetc_t)(void *, const void *, const char *, int);
 typedef void *(*cf_dictget_t)(const void *, const void *);
 typedef int64_t (*cf_dictgeti_t)(const void *, const void *, int32_t *);
-typedef int   (*cf_strgetc_t)(const void *, char *, size_t);
+typedef uint8_t (*cf_strgetc_t)(const void *, char *, int, uint32_t);
+typedef unsigned long (*cf_typeof_t)(const void *);
 typedef int   (*cf_plwrite_t)(const void *, const char *, FILE *);
 typedef const void *(*cf_retain_t)(const void *);
 typedef void  (*cf_rel_t)(const void *);
@@ -527,6 +530,7 @@ static cf_dictsetc_t cfa_dictsetc;
 static cf_dictget_t  cfa_dictget;
 static cf_dictgeti_t cfa_dictgeti;
 static cf_strgetc_t  cfa_strgetc;
+static cf_typeof_t   cfa_typeof;
 static cf_plwrite_t  cfa_plwrite;
 static cf_retain_t   cfa_retain;
 static cf_rel_t      cfa_rel;
@@ -610,6 +614,7 @@ static int spa_cf_resolve(void)
         cfa_dictget  = (cf_dictget_t)  dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
         cfa_dictgeti = (cf_dictgeti_t) dlsym(RTLD_DEFAULT, "CFDictionaryGetInt64");
         cfa_strgetc  = (cf_strgetc_t)  dlsym(RTLD_DEFAULT, "CFStringGetCString");
+        cfa_typeof   = (cf_typeof_t)   dlsym(RTLD_DEFAULT, "CFGetTypeID");
         cfa_plwrite  = (cf_plwrite_t)  dlsym(RTLD_DEFAULT, "CFPropertyListWriteToANSIFile");
         cfa_retain   = (cf_retain_t)   dlsym(RTLD_DEFAULT, "CFRetain");
         cfa_rel      = (cf_rel_t)      dlsym(RTLD_DEFAULT, "CFRelease");
@@ -829,7 +834,7 @@ static int spa_cf_get_string(const void *dict, const char *name,
     key = cfa_str(0, name, SPA_CFENC_UTF8);
     if (!key) return 0;
     value = cfa_dictget(dict, key);
-    if (value) result = cfa_strgetc(value, buffer, capacity) != 0;
+    if (value) result = cfa_strgetc(value, buffer, capacity > INT_MAX ? INT_MAX : (int)capacity, SPA_CFENC_UTF8) != 0;
     cfa_rel(key);
     return result;
 }
@@ -1003,6 +1008,67 @@ static void *spa_find_setup_stream(const void *request, int64_t wantedType)
     return found;
 }
 
+#if ENABLE_LOGGING
+/* Keep each SETUP on one line, including when a sender supplies whitespace. */
+static const char *spa_log_token(char *text)
+{
+    char *p;
+    if (!*text) return "<empty>";
+    for (p = text; *p; ++p)
+        if ((unsigned char)*p <= ' ' || *p == 0x7f) *p = '?';
+    return text;
+}
+
+static const char *spa_setup_log_string(const void *desc, const char *name,
+                                        char *buf, int size)
+{
+    void *key = cfa_str(0, name, SPA_CFENC_UTF8);
+    const void *value;
+    const char *result = "<unreadable>";
+    if (!key) return result;
+    value = cfa_dictget(desc, key);
+    if (!value) result = "<absent>";
+    else if (cfa_strgetc && (!cfa_typeof || cfa_typeof(value) == cfa_typeof(key)) &&
+             cfa_strgetc(value, buf, size, SPA_CFENC_UTF8))
+        result = spa_log_token(buf);
+    cfa_rel(key);
+    return result;
+}
+
+static void spa_log_audio_setup(const void *request, uint32_t sequence)
+{
+    void *key, *streams;
+    int i, count;
+    if (!request || !spa_cf_resolve()) return;
+    key = cfa_str(0, "streams", SPA_CFENC_UTF8);
+    if (!key) return;
+    streams = cfa_dictget(request, key);
+    cfa_rel(key);
+    count = streams ? cfa_arrcount(streams) : 0;
+    for (i = 0; i < count; ++i) {
+        const void *desc = cfa_arridx(streams, i);
+        int64_t type, index, format;
+        char mode[96], audio_type[96], client[MEDIA_NAV_BUNDLE_MAX];
+        char player[MEDIA_NAV_BUNDLE_MAX] = { 0 }, fmt[32] = "<absent>";
+        if (!desc || !spa_cf_get_i64(desc, "type", &type) || type < 100 || type > 103)
+            continue;
+        if (!spa_cf_get_i64(desc, "audioFormatIndex", &index)) index = -1;
+        if (spa_cf_get_i64(desc, "audioFormat", &format))
+            snprintf(fmt, sizeof(fmt), "%#llx", (unsigned long long)format);
+        /* Now Playing can still name the previous app. Never fill in a
+         * missing stream clientID from the independently updated iAP2 cache. */
+        media_nav_get_bundle_id(player, sizeof(player));
+        LOG_WARN(LOG_MODULE, "audio SETUP seq=%u type=%lld audioFormatIndex=%lld "
+                 "audioFormat=%s audioType=%s audioMode=%s clientID=%s nowPlayingBundleID=%s",
+                 (unsigned)sequence, (long long)type, (long long)index, fmt,
+                 spa_setup_log_string(desc, "audioType", audio_type, sizeof(audio_type)),
+                 spa_setup_log_string(desc, "audioMode", mode, sizeof(mode)),
+                 spa_setup_log_string(desc, "clientID", client, sizeof(client)),
+                 *player ? spa_log_token(player) : "<unknown>");
+    }
+}
+#endif
+
 static void spa_log_setup_i64(const void *desc, const char *key)
 {
     int64_t value;
@@ -1020,7 +1086,7 @@ static void spa_log_setup_string(const void *desc, const char *keyName)
     if (!key) return;
     value = cfa_dictget(desc, key);
     cfa_rel(key);
-    if (value && cfa_strgetc(value, buf, sizeof(buf)))
+    if (value && cfa_strgetc(value, buf, (int)sizeof(buf), SPA_CFENC_UTF8))
         LOG_INFO(LOG_MODULE, "probe103: request stream.%s=%s", keyName, buf);
 }
 
@@ -1207,7 +1273,7 @@ static void spa_log_feature_array(const char *label, const void *array)
     if (!cfa_strgetc) return;
     for (i = 0; i < count; i++) {
         void *item = cfa_arridx(array, i);
-        if (item && cfa_strgetc(item, value, sizeof(value)))
+        if (item && cfa_strgetc(item, value, (int)sizeof(value), SPA_CFENC_UTF8))
             LOG_INFO(LOG_MODULE, "probe103: %s[%ld]=%s", label, i, value);
     }
 }
@@ -1849,6 +1915,7 @@ typedef struct {
     uint32_t statsPeak[SPA_103_RENDER_MAX_CHANNELS];
     int32_t statsPrevious[SPA_103_RENDER_MAX_CHANNELS];
     int statsHavePrevious;
+    int statsSilent;
     uint32_t sampleRate;
     unsigned decoderChannels;       /* what the cookie asked the decoder to produce */
     const spa_apac_codec_api_t *apacCodec;  /* the dlopen'd APAC port, kept across a switch */
@@ -2212,6 +2279,7 @@ static void spa103_render_start(uint32_t generation, int64_t formatIndex, int ha
     memset(spa103_render.statsPeak, 0, sizeof(spa103_render.statsPeak));
     memset(spa103_render.statsPrevious, 0, sizeof(spa103_render.statsPrevious));
     spa103_render.statsHavePrevious = 0;
+    spa103_render.statsSilent = 0;
     spa103_render.foldReduction = 0.0f;
     spa103_render.railReduction = 0.0f;
     spa103_render.cookieId = 0;
@@ -3188,10 +3256,28 @@ static void spa103_pcm_stats_locked(const int32_t *pcm, size_t frames)
         unsigned logCh = channels >= SPA_PCM_5_1_2_CHANNELS ? SPA_PCM_5_1_2_CHANNELS : SPA_PCM_5_1_CHANNELS;
         uint32_t mean[SPA_103_RENDER_MAX_CHANNELS] = { 0 };
         uint32_t zcHz[SPA_103_RENDER_MAX_CHANNELS] = { 0 };
+        int allSilent = 1;
         for (channel = 0; channel < logCh; channel++) {
             mean[channel] = (uint32_t)(spa103_render.statsAbs[channel] / count);
             zcHz[channel] = (uint32_t)((spa103_render.statsZeroCrossings[channel] * SPA_SR) /
                                        (2u * count));
+            if (spa103_render.statsPeak[channel] != 0u) allSilent = 0;
+        }
+        if (allSilent && !spa103_render.statsSilent) {
+            spa103_render.statsSilent = 1;
+            LOG_WARN(LOG_MODULE,
+                     "buffer103: decoded PCM silent for %llu frames fill=%u in=%llu out=%llu drop=%llu",
+                     (unsigned long long)count, (unsigned)spa103_render.fill,
+                     (unsigned long long)spa103_render.framesIn,
+                     (unsigned long long)spa103_render.framesOut,
+                     (unsigned long long)spa103_render.dropped);
+        } else if (!allSilent && spa103_render.statsSilent) {
+            spa103_render.statsSilent = 0;
+            LOG_WARN(LOG_MODULE,
+                     "buffer103: decoded PCM resumed after silent window fill=%u in=%llu out=%llu",
+                     (unsigned)spa103_render.fill,
+                     (unsigned long long)spa103_render.framesIn,
+                     (unsigned long long)spa103_render.framesOut);
         }
         if (logCh == SPA_PCM_5_1_2_CHANNELS) {
             LOG_INFO(LOG_MODULE,
@@ -4797,6 +4883,7 @@ typedef struct {
     snd_pcm_t *handle;
     snd_pcm_t *ann3Handle;          /* ann3_dio_ann (48 kHz mono nav prompts) */
     snd_pcm_t *ann4Handle;          /* ann4_dio_voice (24 kHz mono Siri/spokenAudio) */
+    snd_pcm_t *tel2Handle;          /* tel2_dio_phone playback (telephony) */
     snd_pcm_t *mic2Handle;          /* mic2_dio capture (speech/telephony) */
     int writeFd;
     enum { SPA_PCM_PARAMS_UNKNOWN, SPA_PCM_PARAMS_CONFIGURING,
@@ -5264,6 +5351,9 @@ static void spa_stock_main_audio_end(const void *stream, const char *phase)
     STATE_TRACE("AUDIO_ROUTE", "action=stock_end phase=%s stream=%p removed=%d blocked=%d",
                 phase, stream, removed, blocked);
     pthread_mutex_unlock(&spa_pcm_sink.routeLock);
+    if (removed > 0)
+        LOG_WARN(LOG_MODULE, "audio route: stock main end stream=%p phase=%s blocked=%d",
+                 stream, phase, blocked);
     (void)removed;
     (void)blocked;
     (void)phase;
@@ -5374,18 +5464,23 @@ HOOK_EXPORT void AudioStreamStop(void *stream, unsigned char drain)
 {
     static void (*real)(void *, unsigned char);
     int32_t audioType = 0;
-    int mainAudio, fastStop = 0;
+    int mainAudio, fastStop = 0, isNonEnt = 0;
+    uint64_t stopStartNs, stopMs;
     if (!real) real = (void (*)(void *, unsigned char))dlsym(RTLD_NEXT, "AudioStreamStop");
     if (!real) return;
     mainAudio = spa_stock_main_audio_type(stream, &audioType);
     if (mainAudio) (void)spa_stock_main_audio_begin(stream, audioType, "stop");
+    isNonEnt = mainAudio && audioType != SPA_DIO_AUDIO_TYPE_MEDIA &&
+               audioType != SPA_DIO_AUDIO_TYPE_ALERT;
     fastStop = mainAudio && audioType == SPA_DIO_AUDIO_TYPE_MEDIA && !drain;
     if (fastStop) {
         pthread_mutex_lock(&spa_pcm_sink.lock);
         spa_pcm_sink.stockMediaStopDiscardDepth++;
         pthread_mutex_unlock(&spa_pcm_sink.lock);
     }
+    stopStartNs = spa_monotonic_ns();
     real(stream, drain); /* workers and stock tornDown complete before unblocking */
+    stopMs = (spa_monotonic_ns() - stopStartNs) / UINT64_C(1000000);
     if (fastStop) {
         pthread_mutex_lock(&spa_pcm_sink.lock);
         if (spa_pcm_sink.stockMediaStopDiscardDepth > 0)
@@ -5393,6 +5488,15 @@ HOOK_EXPORT void AudioStreamStop(void *stream, unsigned char drain)
         pthread_mutex_unlock(&spa_pcm_sink.lock);
     }
     if (mainAudio) spa_stock_main_audio_end(stream, "stop_done");
+    /* Emit timing log only AFTER releasing stockMediaStopDiscardDepth and
+     * route ownership so log I/O never extends discard/route windows. */
+    if (isNonEnt || stopMs >= UINT64_C(500)) {
+        LOG_WARN(LOG_MODULE,
+                 "audio stop: main=%d audio_type=%d drain=%u real_ms=%llu",
+                 mainAudio, (int)audioType, (unsigned)drain,
+                 (unsigned long long)stopMs);
+    }
+    (void)stopMs;
 }
 
 static spa_dio_audio_type_callback_t spa_dio_resolve_audio_type_callback(void)
@@ -7064,6 +7168,13 @@ HOOK_EXPORT int snd_pcm_open_name(snd_pcm_t **handle, char *name, int mode)
             LOG_INFO(LOG_MODULE,
                      "audio sink: captured ann4_dio_voice playback handle=%p (voiceGainQ13=%u)",
                      *handle, (unsigned)spa_audio_config()->voiceGainQ13);
+        } else if (!strcmp(name, "tel2_dio_phone")) {
+            pthread_mutex_lock(&spa_pcm_sink.lock);
+            spa_pcm_sink.tel2Handle = *handle;
+            pthread_mutex_unlock(&spa_pcm_sink.lock);
+            LOG_WARN(LOG_MODULE,
+                     "audio phone: opened tel2_dio_phone handle=%p mode=0x%x",
+                     *handle, (unsigned)mode);
         }
     } else if (result == 0 && handle && *handle && name &&
                (mode & SND_PCM_OPEN_CAPTURE) && !strcmp(name, "mic2_dio")) {
@@ -8257,7 +8368,29 @@ HOOK_EXPORT int snd_pcm_plugin_flush(snd_pcm_t *handle, int channel)
 
     if (!real) real = (spa_snd_flush_t)dlsym(RTLD_NEXT, "snd_pcm_plugin_flush");
     if (!real) return -1;
-    if (!spa_pcm_tracked_handle(handle)) return real(handle, channel);
+    if (!spa_pcm_tracked_handle(handle)) {
+        if (handle) {
+            int isTel2 = 0, isMic2 = 0;
+            pthread_mutex_lock(&spa_pcm_sink.lock);
+            isTel2 = (handle == spa_pcm_sink.tel2Handle);
+            isMic2 = (handle == spa_pcm_sink.mic2Handle);
+            pthread_mutex_unlock(&spa_pcm_sink.lock);
+            if (isTel2 || isMic2) {
+                uint64_t flushStartNs = spa_monotonic_ns();
+                int res = real(handle, channel);
+                int savedErrno = errno;
+                uint64_t flushMs = (spa_monotonic_ns() - flushStartNs) / UINT64_C(1000000);
+                LOG_WARN(LOG_MODULE,
+                         "audio %s: flush handle=%p ch=%d real_ms=%llu result=%d",
+                         isTel2 ? "phone" : "capture", handle, channel,
+                         (unsigned long long)flushMs, res);
+                (void)flushMs;
+                errno = savedErrno;
+                return res;
+            }
+        }
+        return real(handle, channel);
+    }
 
     /* Static audit of the accepted stock libairplay.so (sha256
      * 01c116b1674215daa0602d556a6d9b2eb48c2113ca294ea1f5d58787e3f656f2):
@@ -8340,13 +8473,17 @@ HOOK_EXPORT int snd_pcm_close(snd_pcm_t *handle)
 
     if (!real) real = (spa_snd_close_t)dlsym(RTLD_NEXT, "snd_pcm_close");
     if (!real) return -1;
+    int wasMic2 = 0, wasTel2 = 0, mic2NonZero = 0;
+    uint64_t mic2Reads = 0, mic2ZeroReads = 0;
     if (handle) {
-        int wasMic2 = 0, mic2NonZero = 0;
-        uint64_t mic2Reads = 0, mic2ZeroReads = 0;
         pthread_mutex_lock(&spa_pcm_sink.lock);
         int wasNav = handle == spa_pcm_sink.ann3Handle;
         if (wasNav) spa_pcm_sink.ann3Handle = 0;
         if (handle == spa_pcm_sink.ann4Handle) spa_pcm_sink.ann4Handle = 0;
+        if (handle == spa_pcm_sink.tel2Handle) {
+            wasTel2 = 1;
+            spa_pcm_sink.tel2Handle = 0;
+        }
         if (handle == spa_pcm_sink.mic2Handle) {
             wasMic2 = 1;
             mic2Reads = spa_pcm_sink.mic2Reads;
@@ -8364,18 +8501,35 @@ HOOK_EXPORT int snd_pcm_close(snd_pcm_t *handle)
             const uint8_t open = 0;
             bus_send(EVT_NAV_AUDIO, BUS_FLAG_BINARY, &open, 1);
         }
-        if (wasMic2) {
-            LOG_WARN(LOG_MODULE,
-                     "audio capture: closed mic2_dio handle=%p reads=%llu "
-                     "zero_reads=%llu had_nonzero=%d",
-                     handle, (unsigned long long)mic2Reads,
-                     (unsigned long long)mic2ZeroReads, mic2NonZero);
+    }
+    if (!spa_pcm_tracked_handle(handle)) {
+        if (wasMic2 || wasTel2) {
+            uint64_t closeStartNs = spa_monotonic_ns();
+            int res = real(handle);
+            int savedErrno = errno;
+            uint64_t closeMs = (spa_monotonic_ns() - closeStartNs) / UINT64_C(1000000);
+            if (wasMic2) {
+                LOG_WARN(LOG_MODULE,
+                         "audio capture: closed mic2_dio handle=%p reads=%llu "
+                         "zero_reads=%llu had_nonzero=%d close_ms=%llu result=%d",
+                         handle, (unsigned long long)mic2Reads,
+                         (unsigned long long)mic2ZeroReads, mic2NonZero,
+                         (unsigned long long)closeMs, res);
+            }
+            if (wasTel2) {
+                LOG_WARN(LOG_MODULE,
+                         "audio phone: closed tel2_dio_phone handle=%p close_ms=%llu result=%d",
+                         handle, (unsigned long long)closeMs, res);
+            }
             (void)mic2Reads;
             (void)mic2ZeroReads;
             (void)mic2NonZero;
+            (void)closeMs;
+            errno = savedErrno;
+            return res;
         }
+        return real(handle);
     }
-    if (!spa_pcm_tracked_handle(handle)) return real(handle);
     spa_pcm_io_lock();
     pthread_mutex_lock(&spa_pcm_sink.lock);
     isSink = handle && handle == spa_pcm_sink.handle;
@@ -9805,6 +9959,8 @@ static void *spa103_thread_main(void *opaque)
     int prefixLogged = 0;
     int queueSaturationReported = 0;
     int failedTransport = 0;
+    uint64_t apapLastRxNs = 0;
+    int apapStallWarned = 0;
     free(arg);
 
     /* This thread becomes the physical QSA writer after stock type-100 is
@@ -9904,6 +10060,7 @@ static void *spa103_thread_main(void *opaque)
         ssize_t n;
         size_t want = sizeof(buffer);
         size_t pumpPending = 0;
+        int apapPlaying = 0;
 
         if (!isControl) {
             int playing = 0, saturated = 0;
@@ -9911,6 +10068,7 @@ static void *spa103_thread_main(void *opaque)
             size_t queuedPackets = 0;
             int haveQueue = spa103_render_queue_state(
                 &playing, &queuedPackets, 0, &saturated);
+            apapPlaying = playing;
 
             if (playing && haveQueue) {
                 int drainResult = spa103_render_drain_one_queued();
@@ -9988,6 +10146,19 @@ static void *spa103_thread_main(void *opaque)
         if (pollResult == 0 ||
             !(pfd.revents & (POLLIN | POLLHUP | POLLERR))) {
             if (!isControl) {
+                if (apapPlaying && apapLastRxNs && !apapStallWarned) {
+                    uint64_t gapMs = (spa_monotonic_ns() - apapLastRxNs) / UINT64_C(1000000);
+                    if (gapMs >= 1500u) {
+                        apapStallWarned = 1;
+                        LOG_WARN(LOG_MODULE,
+                                 "buffer103: APAP recv stalled %llu ms while playing (pending=%u total=%llu)",
+                                 (unsigned long long)gapMs, (unsigned)pumpPending,
+                                 (unsigned long long)total);
+                    }
+                } else if (!apapPlaying) {
+                    apapLastRxNs = 0;
+                    apapStallWarned = 0;
+                }
                 (void)spa_pcm_sink_bootstrap_buffered();
                 spa_pcm_sink_write_one_detached_period();
             }
@@ -10002,6 +10173,17 @@ static void *spa103_thread_main(void *opaque)
         n = read(fd, buffer, want);
         if (n > 0) {
             size_t keep;
+            if (!isControl) {
+                uint64_t nowRxNs = spa_monotonic_ns();
+                if (apapStallWarned && apapLastRxNs) {
+                    LOG_WARN(LOG_MODULE,
+                             "buffer103: APAP recv resumed after %llu ms (bytes=%zd)",
+                             (unsigned long long)((nowRxNs - apapLastRxNs) / UINT64_C(1000000)),
+                             n);
+                }
+                apapLastRxNs = nowRxNs;
+                apapStallWarned = 0;
+            }
             total += (uint64_t)n;
             if (diagnostics &&
                 !prefixLogged && prefixSize < sizeof(prefix)) {
@@ -11108,13 +11290,18 @@ static void spa_on_control(hook_control_ctx_t *control)
     control->command_text[0] = '\0';
     if (spa_probe103() && spa_cf_resolve()) {
         if (!control->command || !cfa_strgetc ||
-            !cfa_strgetc(control->command, control->command_text, sizeof(control->command_text)))
+            !cfa_strgetc(control->command, control->command_text, (int)sizeof(control->command_text),
+                         SPA_CFENC_UTF8))
             snprintf(control->command_text, sizeof(control->command_text),
                      "<non-string:%p>", control->command);
 
         if (strcmp(control->command_text, "modesChanged") == 0 && control->params &&
             spa_cf_read_speech_recognizing(control->params, &recognizing)) {
             spa_pcm_sink_on_speech_mode(recognizing);
+        } else if (strcmp(control->command_text, "duckAudio") == 0 ||
+                   strcmp(control->command_text, "unduckAudio") == 0) {
+            LOG_WARN(LOG_MODULE, "audio control: %s session=%p",
+                     control->command_text, control->session);
         }
 
 #if ENABLE_AUDIO_DIAGNOSTICS
@@ -11286,6 +11473,9 @@ static int spa_request_has_103(void *request)
  * really sends rather than a guessed schema. */
 static void spa_on_setup_request(hook_setup_ctx_t *setup)
 {
+#if ENABLE_LOGGING
+    spa_log_audio_setup(setup->request, setup->sequence);
+#endif
     if (spa_request_has_103(setup->request)) {
         pthread_mutex_lock(&spa103_lock);
         spa103_setup_session = setup->session;
@@ -11345,6 +11535,8 @@ static void spa_capture_server_info_seam(void *session, void *info)
 
 static void spa_on_teardown(void *session, void *request, int reason)
 {
+    LOG_WARN(LOG_MODULE, "audio TEARDOWN scope=%s reason=%d",
+             request ? "stream" : "full", reason);
     STATE_TRACE("AUDIO_TEARDOWN",
                 "session=%p scope=%s reason=%d",
                 session, request ? "stream" : "full", reason);

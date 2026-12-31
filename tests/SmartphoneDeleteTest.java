@@ -13,6 +13,8 @@ import de.audi.atip.utils.dispatching.IDispatcher;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Hashtable;
 import java.util.LinkedList;
 
 public final class SmartphoneDeleteTest implements TMDeviceControl.IDeviceControlToDeviceManager, IDispatcher {
@@ -81,6 +83,23 @@ public final class SmartphoneDeleteTest implements TMDeviceControl.IDeviceContro
         check(TransportDevicePolicy.shouldIgnoreAutoActivation(device), "stale activation suppressed");
     }
 
+    /* Forgotten phones: expired marks go away on the next delete, and a burst of deletes stays bounded. */
+    static void forgottenMarksBounded() throws Exception {
+        Hashtable marks = (Hashtable) field(TransportDevicePolicy.class, "forgottenTombstones").get(null);
+        Method mark =
+                TransportDevicePolicy.class.getDeclaredMethod(
+                        "markForgotten", new Class[] {String.class, String.class});
+        mark.setAccessible(true);
+        marks.clear();
+        for (int i = 0; i < 80; i++) marks.put("expired_" + i, new Long(System.currentTimeMillis() - 1000L));
+        mark.invoke(null, new Object[] {"fresh", null});
+        check(marks.size() == 1 && marks.containsKey("fresh"), "expired marks pruned, size=" + marks.size());
+        for (int i = 10; i < 110; i++) mark.invoke(null, new Object[] {"burst_" + i, "bt:burst_" + i});
+        check(marks.size() <= 64, "marks bounded, size=" + marks.size());
+        check(marks.containsKey("burst_109") && marks.containsKey("bt:burst_109"), "newest marks kept");
+        marks.clear();
+    }
+
     public static void main(String[] args) throws Exception {
         Log.setLevel(-1);
         String aa = "aa:02:00:00:AA:00:01", cp = "bt:02:00:00:BB:00:02";
@@ -104,6 +123,7 @@ public final class SmartphoneDeleteTest implements TMDeviceControl.IDeviceContro
                 TMDevice.ConnectionState.NOT_ATTACHED,
                 cp);
         test.dispatch(aa.toLowerCase(), SmartphoneType.ANDROIDAUTO2, TMDevice.ConnectionState.NOT_ATTACHED, aa);
+        forgottenMarksBounded();
         System.out.println("SmartphoneDeleteTest: OK");
     }
 }

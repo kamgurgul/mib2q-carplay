@@ -28,7 +28,7 @@ awk '
             dab++
         }
         if ($NF ~ /\/aa_park_mlan0[.]sh"$/) {
-            if (screen != "\"Android_Auto_controls\"" || (getline label) != 1 || label !~ /default ON/) exit 1
+            if (screen != "\"Android_Auto_controls\"" || (getline label) != 1 || label !~ /CarPlay [+] Android Auto, default ON/) exit 1
             park++
         }
         rows++
@@ -71,7 +71,10 @@ for sh in $shells; do
     cp "$D/action" "$A"
     printf '#!/bin/sh\necho "$@" >> "%s/mounts"\n[ ! -f "%s/readonly" ]\n' "$D" "$D" > "$D/mount"
     printf '#!/bin/sh\nexit 0\n' > "$D/sync"
-    chmod +x "$D/mount" "$D/sync"
+    # The unit has no rmdir, and its /tmp (/dev/shmem) holds no directories.
+    printf '#!/bin/sh\nexit 1\n' > "$D/rmdir"
+    printf '#!/bin/sh\nfor d; do case $d in "%s/checked") exit 1 ;; esac; done\nexec /bin/mkdir "$@"\n' "$D" > "$D/mkdir"
+    chmod +x "$D/mount" "$D/sync" "$D/rmdir" "$D/mkdir"
     sed "s|exec /bin/sh |exec $sh |" "$R" > "$R.test"
     dab() { "$sh" "$R.test" "$1" > "$T/out" 2>&1; }
     for action in dab_check dab_clear; do
@@ -111,6 +114,7 @@ for sh in $shells; do
     [ $rc -eq 0 ] && [ -f "$T/sd/carplay_logs/001/tmp/carplay_hook.log" ] || { cat "$T/out"; fail "$sh" "logs not saved to card rc=$rc"; }
     cmp -s "$T/src/aa_cluster_hook.log" "$T/sd/carplay_logs/001/tmp/aa_cluster_hook.log" \
         || fail "$sh" "Android Auto audio probe log missing from SD"
+    [ -f "$T/sd/carplay_logs/001-private/README.txt" ] || fail "$sh" "private log folder missing"
     # status page: read-only, from fake /tmp and /mnt/app/root files
     rm -rf "$T/st"
     mkdir -p "$T/st/tmp" "$T/st/root/hooks"

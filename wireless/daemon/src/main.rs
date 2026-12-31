@@ -40,6 +40,7 @@ impl WifiIeGuard {
         device_id: [u8; 6],
         standby: Arc<AtomicBool>,
         standby_wake_epoch: Arc<std::sync::atomic::AtomicU32>,
+        carplay_streaming: Arc<AtomicBool>,
         wifi_session_busy: impl Fn() -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
         let (started, applied_internet, initial_snapshot) =
@@ -75,6 +76,7 @@ impl WifiIeGuard {
                     initial_snapshot,
                     Some(&standby),
                     Some(&standby_wake_epoch),
+                    &carplay_streaming,
                     &wifi_session_busy,
                 ) {
                     Ok(()) => {
@@ -329,13 +331,14 @@ fn main() -> std::io::Result<()> {
             let device_id =
                 wifi_ie::parse_mac(&config.device_id).map_err(std::io::Error::other)?;
             let media_active = receiver.media_active_flag();
+            let carplay_streaming = Arc::clone(&media_active);
             let tunnel_present = tunnel.presence_flag();
             let wifi_session_busy = move || {
                 media_active.load(Ordering::Acquire)
                     || tunnel_present.load(Ordering::Acquire)
                     || wireless_daemon::aa_wireless::is_aa_session_active()
             };
-            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id, receiver.standby_flag(), receiver.standby_wake_epoch_flag(), wifi_session_busy)?);
+            wifi_ie_guard = Some(WifiIeGuard::start(config.bt_mac, device_id, receiver.standby_flag(), receiver.standby_wake_epoch_flag(), carplay_streaming, wifi_session_busy)?);
         }
         #[cfg(all(target_os = "nto", not(feature = "native-api-lab")))]
         let auth_factory = || MfiChip::with_shared_cache(mfi_bus.clone(), mfi_cert_cache.clone());

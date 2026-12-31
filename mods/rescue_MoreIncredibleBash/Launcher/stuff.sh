@@ -22,26 +22,27 @@ rescue_jars() {
 }
 
 # Copy via temp + rename so the backup stays for the uninstaller and a mid-copy
-# reboot never truncates the live file; skip when already identical.
-restore_lua() {
-    p=$1
+# reboot never truncates the live file; skip when already identical. The copy is flushed on
+# the side that holds the file before the rename, or not renamed at all: a power cut leaves
+# the old file or the new one. The next run (or the installer) removes a left temp file.
+restore_lua() {   # restore_lua <file> <flush command...>
+    p=$1; t=$1.carplay-tmp.0; shift
+    rm -f "$t" 2>/dev/null
     [ -s "$p.carplay-stock" ] || return 0
     cmp -s "$p.carplay-stock" "$p" 2>/dev/null && return 0
-    if { cp -p "$p.carplay-stock" "$p.carplay-rescue.$$" 2>/dev/null \
-         || cp "$p.carplay-stock" "$p.carplay-rescue.$$" 2>/dev/null; } \
-       && [ -s "$p.carplay-rescue.$$" ]; then
-        mv -f "$p.carplay-rescue.$$" "$p" 2>/dev/null || rm -f "$p.carplay-rescue.$$" 2>/dev/null
-    else
-        rm -f "$p.carplay-rescue.$$" 2>/dev/null
+    if { cp -p "$p.carplay-stock" "$t" 2>/dev/null || cp "$p.carplay-stock" "$t" 2>/dev/null; } \
+       && [ -s "$t" ] && "$@" 2>/dev/null; then
+        mv -f "$t" "$p" 2>/dev/null
     fi
+    rm -f "$t" 2>/dev/null
 }
 
 rescue_lua() {
     mount -uw /net/mmx/mnt/system 2>/dev/null
-    restore_lua "/net/mmx$CPL"
+    restore_lua "/net/mmx$CPL" on -f mmx sync
     mount -uw /mnt/system 2>/dev/null
-    restore_lua "$CPL"
-    on -f mmx /bin/sh -c "mount -uw /mnt/system 2>/dev/null; [ -s $CPL.carplay-stock ] || exit 0; cmp -s $CPL.carplay-stock $CPL 2>/dev/null && exit 0; if cp -p $CPL.carplay-stock $CPL.carplay-rescue.\$\$ 2>/dev/null && [ -s $CPL.carplay-rescue.\$\$ ]; then mv -f $CPL.carplay-rescue.\$\$ $CPL 2>/dev/null || rm -f $CPL.carplay-rescue.\$\$ 2>/dev/null; else rm -f $CPL.carplay-rescue.\$\$ 2>/dev/null; fi; sync" 2>/dev/null
+    restore_lua "$CPL" sync
+    on -f mmx /bin/sh -c "mount -uw /mnt/system 2>/dev/null; rm -f $CPL.carplay-tmp.0; [ -s $CPL.carplay-stock ] || exit 0; cmp -s $CPL.carplay-stock $CPL 2>/dev/null && exit 0; cp -p $CPL.carplay-stock $CPL.carplay-tmp.0 2>/dev/null && [ -s $CPL.carplay-tmp.0 ] && sync && mv -f $CPL.carplay-tmp.0 $CPL 2>/dev/null; rm -f $CPL.carplay-tmp.0; sync" 2>/dev/null
     sync 2>/dev/null
 }
 

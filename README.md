@@ -84,10 +84,12 @@ CarPlay or Android Auto automatically.
 - **CarPlay calls on the cluster phone tab.** Caller, call state and timer, accept / hang up,
   hold, mute and dialling (tab or steering wheel), recents, favorites, missed calls, signal
   and carrier, instead of the stock "Your iPhone is in Apple CarPlay mode" note. The HU phone
-  app goes straight to CarPlay. See [`docs/hook/phone-and-vehicle.md`](docs/hook/phone-and-vehicle.md).
+  app goes straight to CarPlay's Phone screen (from 1.9). See [`docs/hook/phone-and-vehicle.md`](docs/hook/phone-and-vehicle.md).
 - **Car data to the iPhone.** Wheel speed, range, outside temperature and the low-fuel warning,
   for apps that use them. Set the engine type with one word (`gasoline`, `diesel`, `electric`,
-  `cng`) in `/mnt/app/root/carplay_vehicle_engine` (default gasoline).
+  `cng`) in `/mnt/app/root/carplay_vehicle_engine` (default gasoline). From 1.9 the iPhone also
+  shows the car's model, such as *Audi S5*, which the installer reads from the car's coding. To
+  choose a name, write it on one line in `/mnt/app/root/carplay_vehicle_name`.
 - **Phone assistant on a short press (opt-in).** Tap the steering-wheel voice key to start
   Siri in CarPlay or the [Android Auto assistant](docs/android-auto/overview.md#steering-wheel-voice-key)
   (from 1.8, in-car testing pending). Each has a separate GEM switch, off by default.
@@ -395,9 +397,9 @@ and was confirmed on a car there
 ([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)) and on `P4171`
 ([#73]).
 
-The rescue files aren't in the release zip. On the
-[repository page](https://github.com/kamgurgul/mib2q-carplay) select **Code → Download ZIP** and
-open `mods/rescue_MoreIncredibleBash/`.
+Prepare this card **before** you install CarPlay, on a second SD card, and keep it in the car. The
+files are in `extras/rescue-card/` of the release zip (from 1.9), and in
+`mods/rescue_MoreIncredibleBash/` of this repository.
 
 **Prepare the card:**
 
@@ -422,6 +424,9 @@ open `mods/rescue_MoreIncredibleBash/`.
 6. The red SWDL menu appears. Press **Continue**, then **Cancel**, and remove the SD card. On
    `P4171` the buttons were called **Resume** and **Cancel log update**.
 7. The HMI boots normally, without CarPlay.
+
+If the red menu doesn't appear, see
+[these tips](mods/rescue_MoreIncredibleBash/README.md#if-the-red-swdl-menu-does-not-appear).
 
 **Afterwards:**
 
@@ -492,7 +497,7 @@ release's `mod/` again before the next install.
 | Name | Effect |
 | --- | --- |
 | `uninstall` | remove the mod and restore the stock files |
-| `logging` | save all logs to `<card>/carplay_logs/NNN/`, then turn on verbose logging |
+| `logging` | save all logs to `<card>/carplay_logs/NNN/` without personal data (dumps and the rest go to `NNN-private/`), then turn on verbose logging |
 | `extract_lsd` | copy `lsd.jxe` to the card (read-only on the unit) |
 | `aa_extract` | copy the Android Auto and stock CarPlay files to `<card>/aa_extract/` for analysis. Also removes stuck wireless Android Auto phones from the unit's device list |
 | `rgd_enable` / `rgd_disable` | turn route guidance on/off at runtime |

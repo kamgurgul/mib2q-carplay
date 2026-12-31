@@ -95,6 +95,19 @@ if [ -z "${IAP2_VEHICLE_ENGINE:-}" ] && [ -r /mnt/app/root/carplay_vehicle_engin
     read -r _CP_ENGINE < /mnt/app/root/carplay_vehicle_engine   # non-zero without a final newline
     case "$_CP_ENGINE" in gasoline|diesel|electric|cng) export IAP2_VEHICLE_ENGINE=$_CP_ENGINE ;; esac
 fi
+# The same for the car's name on the iPhone.
+if [ -z "${CP_VEHICLE_DISPLAY_NAME:-}" ]; then
+    for _CP_FILE in /mnt/app/root/carplay_vehicle_name "$H/vehicle_name"; do
+        [ -r "$_CP_FILE" ] || continue
+        _CP_CAR=
+        IFS= read -r _CP_CAR < "$_CP_FILE"
+        _CP_CAR=${_CP_CAR%"$(printf '\r')"}
+        [ -n "$_CP_CAR" ] || continue
+        CP_VEHICLE_DISPLAY_NAME=$_CP_CAR
+        export CP_VEHICLE_DISPLAY_NAME
+        break
+    done
+fi
 [ -r "$IPL_CONFIG_DIR/framework.json" ] &&
 [ -r "$IPL_CONFIG_DIR_DIO_MANAGER/dio_manager.json" ] || exit 78
 export CP_SI_CONTROL=${CP_SI_CONTROL:-/tmp/carplay_si_control.sock}

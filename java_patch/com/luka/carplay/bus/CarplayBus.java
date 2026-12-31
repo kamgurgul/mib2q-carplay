@@ -95,7 +95,7 @@ public final class CarplayBus {
     /* Last sticky frame of a type nobody listened to yet: the hook replays its sticky
      * state once per connection, and on a connected-phone cold boot that can come
      * before a late listener registers (a module that starts after the bus is up),
-     * so on() hands it over.  [flags, payload].
+     * so on() hands it over.  [flags, payload, connection generation].
      * Valid only for the connection it came on (a new hook = a new session). */
     private final Object[][] unheard = new Object[MAX_TYPES][];
     private final boolean[] unheardLocal = new boolean[MAX_TYPES];
@@ -103,6 +103,7 @@ public final class CarplayBus {
 
     private volatile boolean running = false;
     private volatile int lifecycleGeneration;
+    private int retiringListeners = 0;
     private Thread ioThread;
     private Thread writerThread;
     private ServerSocket serverSocket;
@@ -122,10 +123,24 @@ public final class CarplayBus {
     public static final int CMD_APPLINKS_REFRESH = 0x011F;
     /* Last payload of every sendStickyBinary() type, re-sent to each newly connected hook. */
     private final byte[][] stickyOutbound = new byte[MAX_TYPES][];
-    private volatile int connectionGeneration;
+    private int connectionGeneration;
 
+    /* Generation of the frame being dispatched; 0 outside a listener call. Written under dispatchLock. */
+    private volatile int dispatchGeneration;
+
+    public int getConnectionGeneration() {
+        synchronized (lock) {
+            return connectionGeneration;
+        }
+    }
+
+    /**
+     * Generation of the connection whose frame a listener is handling now, or the current connection generation outside
+     * a callback. A listener keeps it with deferred work to drop results of a replaced hook.
+     */
     public int getDispatchGeneration() {
-        return connectionGeneration;
+        int g = dispatchGeneration;
+        return g > 0 ? g : getConnectionGeneration();
     }
 
     private static final class PendingWrite {
@@ -161,17 +176,15 @@ public final class CarplayBus {
 
     public void stop() {
         Thread t, r, w;
+        DetachedConnection oldConn;
+        ServerSocket oldServer;
         synchronized (lock) {
             running = false;
             ++lifecycleGeneration;
-            closeConnectionLocked("stop");
-            if (serverSocket != null) {
-                try {
-                    serverSocket.close();
-                } catch (IOException e) {
-                }
-                serverSocket = null;
-            }
+            oldConn = detachConnectionLocked("stop");
+            oldServer = serverSocket;
+            serverSocket = null;
+            if (oldServer != null) retiringListeners++;
             lock.notifyAll(); /* wake the reader thread out of its wait() */
             synchronized (writeLock) {
                 clearWriteQueueLocked();
@@ -184,6 +197,18 @@ public final class CarplayBus {
             w = writerThread;
             writerThread = null;
         }
+        if (oldServer != null) {
+            try {
+                oldServer.close();
+            } catch (IOException e) {
+            } finally {
+                synchronized (lock) {
+                    retiringListeners--;
+                    lock.notifyAll();
+                }
+            }
+        }
+        closeDetached(oldConn);
         joinOther(t);
         joinOther(r);
         joinOther(w);
@@ -235,10 +260,13 @@ public final class CarplayBus {
                                         unheardLocal[type] = false;
                                     }
                                     byte[] payload = (byte[]) held[1];
+                                    dispatchGeneration = ((Integer) held[2]).intValue();
                                     try {
                                         l.onFrame(type, ((Integer) held[0]).intValue(), payload, payload.length);
                                     } catch (Throwable e) {
                                         Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + e);
+                                    } finally {
+                                        dispatchGeneration = 0;
                                     }
                                 }
                             }
@@ -360,14 +388,18 @@ public final class CarplayBus {
                 ownedOut.flush();
             } catch (IOException e) {
                 Log.w(TAG, "writer failed type=0x" + Integer.toHexString(pending.type) + ": " + e.getMessage());
+                DetachedConnection oldConn = null;
                 synchronized (lock) {
-                    if (out == ownedOut) closeConnectionLocked("writer error");
+                    if (out == ownedOut) oldConn = detachConnectionLocked("writer error");
                 }
+                closeDetached(oldConn);
             } catch (Throwable t) {
                 Log.w(TAG, "writer error type=0x" + Integer.toHexString(pending.type) + ": " + t);
+                DetachedConnection oldConn = null;
                 synchronized (lock) {
-                    if (out == ownedOut) closeConnectionLocked("writer error");
+                    if (out == ownedOut) oldConn = detachConnectionLocked("writer error");
                 }
+                closeDetached(oldConn);
             }
         }
     }
@@ -385,6 +417,17 @@ public final class CarplayBus {
 
     public boolean sendBinary(int type, byte[] payload) {
         return send(type, FLAG_BINARY, payload, payload == null ? 0 : payload.length);
+    }
+
+    /**
+     * A subscription belongs only to the hook that requested it. Check and enqueue under the same lock so a replacement
+     * cannot inherit the reply.
+     */
+    public boolean sendBinaryForGeneration(int generation, int type, byte[] payload) {
+        synchronized (lock) {
+            if (generation == 0 || generation != connectionGeneration || !running || out == null) return false;
+            return sendBinary(type, payload);
+        }
     }
 
     /* ---- text payload parser (hook -> Java "key:type:val\n" frames) ---- */
@@ -550,25 +593,38 @@ public final class CarplayBus {
 
     private boolean openServerSocket(int lifecycle) {
         /* Bind and publication share the lifecycle lock: an obsolete binder
-         * must not briefly occupy the port and make the replacement fail. */
-        synchronized (lock) {
-            if (!isCurrentRun(lifecycle)) return false;
-            ServerSocket ss = null;
-            try {
-                ss = new ServerSocket();
-                ss.setReuseAddress(true);
-                ss.bind(new InetSocketAddress(InetAddress.getByName(HOST), port));
-                serverSocket = ss;
-                return true;
-            } catch (IOException e) {
-                if (ss != null)
+         * must not briefly occupy the port and make the replacement fail.
+         * Also wait for any retiring stop() listener close before binding. */
+        ServerSocket failed = null;
+        try {
+            synchronized (lock) {
+                while (isCurrentRun(lifecycle) && retiringListeners > 0) {
                     try {
-                        ss.close();
-                    } catch (IOException closeError) {
+                        lock.wait();
+                    } catch (InterruptedException e) {
+                        /* recheck */
                     }
-                Log.e(TAG, "bind " + HOST + ":" + port + " failed: " + e.getMessage());
-                return false;
+                }
+                if (!isCurrentRun(lifecycle)) return false;
+                ServerSocket ss = null;
+                try {
+                    ss = new ServerSocket();
+                    ss.setReuseAddress(true);
+                    ss.bind(new InetSocketAddress(InetAddress.getByName(HOST), port));
+                    serverSocket = ss;
+                    return true;
+                } catch (IOException e) {
+                    failed = ss;
+                    Log.e(TAG, "bind " + HOST + ":" + port + " failed: " + e.getMessage());
+                    return false;
+                }
             }
+        } finally {
+            if (failed != null)
+                try {
+                    failed.close();
+                } catch (IOException closeError) {
+                }
         }
     }
 
@@ -587,32 +643,42 @@ public final class CarplayBus {
             s.setKeepAlive(true);
             InputStream iin = s.getInputStream();
             OutputStream oout = s.getOutputStream();
+            DetachedConnection oldConn = null;
+            boolean installed;
             synchronized (lock) {
-                if (!isCurrentRun(lifecycle) || serverSocket != ss) {
-                    s.close();
-                    return false;
+                installed = isCurrentRun(lifecycle) && serverSocket == ss;
+                if (installed) {
+                    /* A NEW connection PREEMPTS the current one: closing the old socket makes the reader's
+                     * blocked readFully() throw → it drops the stale/dead peer and picks up this live one.
+                     * Multiple hook instances or a half-open peer can therefore never wedge the bus. */
+                    if (sock != null) oldConn = detachConnectionLocked("preempted by new connection");
+                    sock = s;
+                    in = iin;
+                    out = oout;
+                    connectionGeneration++;
+                    clearWriteQueue();
+                    for (int t = 0; t < MAX_TYPES; t++) {
+                        byte[] sticky = stickyOutbound[t];
+                        if (sticky != null) {
+                            enqueueLocked(
+                                    t,
+                                    FLAG_BINARY | FLAG_STICKY | FLAG_REPLAY,
+                                    sticky,
+                                    sticky.length,
+                                    connectionGeneration);
+                        }
+                    }
+                    lock.notifyAll(); /* wake the reader onto the new socket */
                 }
-                /* A NEW connection PREEMPTS the current one: closing the old socket makes the reader's
-                 * blocked readFully() throw → it drops the stale/dead peer and picks up this live one.
-                 * Multiple hook instances or a half-open peer can therefore never wedge the bus. */
-                if (sock != null) closeConnectionLocked("preempted by new connection");
-                sock = s;
-                in = iin;
-                out = oout;
-                connectionGeneration++;
-                clearWriteQueue();
-                for (int t = 0; t < MAX_TYPES; t++) {
-                    byte[] sticky = stickyOutbound[t];
-                    if (sticky != null)
-                        enqueueLocked(
-                                t,
-                                FLAG_BINARY | FLAG_STICKY | FLAG_REPLAY,
-                                sticky,
-                                sticky.length,
-                                connectionGeneration);
-                }
-                lock.notifyAll(); /* wake the reader onto the new socket */
             }
+            if (!installed) {
+                try {
+                    s.close();
+                } catch (IOException closeError) {
+                }
+                return false;
+            }
+            closeDetached(oldConn);
             Log.i(TAG, "hook connected");
             return true;
         } catch (IOException e) {
@@ -671,32 +737,39 @@ public final class CarplayBus {
             }
             /* Only tear down if we still own the socket — if acceptOne preempted us, `sock` is already
              * the new one and must stay open for the next iteration. */
+            DetachedConnection oldConn = null;
             synchronized (lock) {
-                if (sock == owned) closeConnectionLocked("reader exit");
+                if (sock == owned) oldConn = detachConnectionLocked("reader exit");
             }
+            closeDetached(oldConn);
         }
     }
 
     private boolean dispatch(int lifecycle, Socket owned, int type, int flags, byte[] payload, int len) {
         synchronized (dispatchLock) {
             Listener l;
+            int gen;
             synchronized (lock) {
                 if (!isCurrentRun(lifecycle) || sock != owned) return false;
                 if (type < 0 || type >= MAX_TYPES) return true;
+                gen = connectionGeneration;
                 l = listeners[type];
                 if (l != null) {
                     unheard[type] = null; /* newer than a held one */
                     unheardLocal[type] = false;
                 } else if ((flags & FLAG_STICKY) != 0) {
-                    unheard[type] = new Object[] {new Integer(flags), payload};
+                    unheard[type] = new Object[] {new Integer(flags), payload, new Integer(gen)};
                     unheardLocal[type] = false;
                 }
             }
             if (l != null) {
+                dispatchGeneration = gen;
                 try {
                     l.onFrame(type, flags, payload, len);
                 } catch (Throwable t) {
                     Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + t);
+                } finally {
+                    dispatchGeneration = 0;
                 }
             }
             return true;
@@ -713,52 +786,80 @@ public final class CarplayBus {
         if (type < 0 || type >= MAX_TYPES || payload == null) return false;
         synchronized (dispatchLock) {
             Listener l;
+            int gen;
             synchronized (lock) {
+                gen = connectionGeneration;
                 l = listeners[type];
                 if (l != null) {
                     unheard[type] = null;
                     unheardLocal[type] = false;
                 } else if ((flags & FLAG_STICKY) != 0) {
-                    unheard[type] = new Object[] {new Integer(flags), payload};
+                    unheard[type] = new Object[] {new Integer(flags), payload, new Integer(gen)};
                     unheardLocal[type] = true;
                 }
             }
             if (l == null) return false;
+            /* A listener may inject from its own callback (dispatchLock is reentrant): restore, never clear. */
+            int outer = dispatchGeneration;
+            dispatchGeneration = gen;
             try {
                 l.onFrame(type, flags, payload, payload.length);
             } catch (Throwable t) {
                 Log.w(TAG, "local listener 0x" + Integer.toHexString(type) + " threw: " + t);
+            } finally {
+                dispatchGeneration = outer;
             }
             return true;
         }
     }
 
+    private static final class DetachedConnection {
+        final InputStream in;
+        final OutputStream out;
+        final Socket sock;
+
+        DetachedConnection(InputStream in, OutputStream out, Socket sock) {
+            this.in = in;
+            this.out = out;
+            this.sock = sock;
+        }
+    }
+
     /* caller holds lock */
-    private void closeConnectionLocked(String why) {
+    private DetachedConnection detachConnectionLocked(String why) {
         if (sock != null) Log.i(TAG, "closing connection (" + why + ")");
         for (int i = 0; i < MAX_TYPES; i++) {
             if (!unheardLocal[i]) unheard[i] = null; /* that hook's state is gone; keep local AA sticky frames */
         }
-        if (in != null) {
+        InputStream oldIn = in;
+        in = null;
+        OutputStream oldOut = out;
+        out = null;
+        Socket oldSock = sock;
+        sock = null;
+        if (oldIn == null && oldOut == null && oldSock == null) return null;
+        return new DetachedConnection(oldIn, oldOut, oldSock);
+    }
+
+    private static void closeDetached(DetachedConnection d) {
+        if (d == null) return;
+        if (d.in != null) {
             try {
-                in.close();
+                d.in.close();
             } catch (IOException e) {
             }
-            in = null;
         }
-        if (out != null) {
+        if (d.out != null) {
             try {
-                out.close();
+                d.out.close();
             } catch (IOException e) {
             }
-            out = null;
         }
-        if (sock != null) {
+        if (d.sock != null) {
             try {
-                sock.close();
+                d.sock.close();
             } catch (IOException e) {
             }
-            sock = null;
         }
     }
 

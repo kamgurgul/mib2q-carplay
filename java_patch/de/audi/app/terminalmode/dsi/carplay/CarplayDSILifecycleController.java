@@ -238,6 +238,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
     }
 
     protected void removeDSIService() {
+        com.luka.carplay.rgd.NativeRouteStop.onNavigationOwner(0);
         this.dsiCarplayProxy.removeDSIService();
     }
 
@@ -271,6 +272,7 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
         }
 
         public void deinit() {
+            com.luka.carplay.rgd.NativeRouteStop.onNavigationOwner(0);
             this.this$0.tmManager.getEventBus().unregisterListener(this);
         }
 
@@ -375,9 +377,12 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             this.this$0.logger.log(1000000, "[%1.requestUI]", LOGCLASS);
             int mapped = this.mapUIId(i);
             if (mapped == 0) {
-                /* The switch to CarPlay for a VC dial: the call screen, not CarPlay home. */
+                /* The switch to CarPlay for a VC dial: the call screen, not CarPlay home.
+                 * A parked Home or app:<bundle> goes out on the screen hand-over (trackScreenOwner);
+                 * never replace requestUI(0) with it while off-screen, otherwise an iOS drop of
+                 * app:<bundle> (Enhanced Integration disabled) leaves the CarPlay widget black. */
                 String pendingUrl = this.this$0.dsiCarPlayListener.peekPendingTelUrl(System.currentTimeMillis());
-                if (pendingUrl != null && !ConsoleKeyCarPlay.URL_HOME.equals(pendingUrl)) {
+                if (pendingUrl != null && !DSICarplayListenerImpl.isDeferredScreenHandoverUrl(pendingUrl)) {
                     this.this$0.dsiCarplaySafe.requestUI2(pendingUrl);
                     return;
                 }
@@ -628,6 +633,11 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             this.pendingTelUrl = url;
         }
 
+        static boolean isDeferredScreenHandoverUrl(String url) {
+            return ConsoleKeyCarPlay.URL_HOME.equals(url)
+                || (url != null && url.regionMatches(true, 0, "app:", 0, 4));
+        }
+
         /* A pending VC dial is good for 5 s. */
         String peekPendingTelUrl(long nowMs) {
             String url = this.pendingTelUrl;
@@ -771,9 +781,11 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             mainAudioPhoneOrSpeech = false;
             lastPhoneOrSpeechAudioMs = 0L;
             duckUntilMs = navUntilMs = 0L;
+            com.luka.carplay.rgd.NativeRouteStop.onNavigationOwner(0);
         }
 
         public void updateMode(Resource[] aresource, AppState[] aappstate, int i) {
+            com.luka.carplay.rgd.NativeRouteStop.onModeUpdate(aappstate, i);
             if (!this.isValid(i)) {
                 this.logger.log(10000000, "<- [%1.updateMode] Invalid.", LOGCLASS);
             } else {
@@ -1206,6 +1218,13 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
                             } else {
                                 outer.dsiCarplaySafe.requestUI(1);
                             }
+                            return;
+                        }
+                        if (!owned && DSICarplayListenerImpl.isDeferredScreenHandoverUrl(url)) {
+                            /* iOS may silently ignore app:<bundle> when Enhanced Integration is
+                             * off: ask for the CarPlay screen first and let trackScreenOwner()
+                             * send the URL once the phone owns it. */
+                            outer.dsiCarplaySafe.requestUI(1);
                             return;
                         }
                         outer.dsiCarplaySafe.requestUI2(url);

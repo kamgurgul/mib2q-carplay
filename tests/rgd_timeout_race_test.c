@@ -5,10 +5,12 @@
 #include <errno.h>
 
 static hook_context_t ctx;
+static bool hook_ready = false;
+static uint16_t injected_ids[32];
+static size_t injected_count = 0;
 hook_context_t* hook_framework_get_context(void) {
     return &ctx;
 }
-static bool hook_ready;
 static unsigned start_requests;
 bool hook_is_ready(void) {
     return hook_ready;
@@ -17,6 +19,7 @@ hook_result_t hook_inject_message(uint16_t m, const uint8_t* p, size_t n) {
     (void)p;
     (void)n;
     if (m == IAP2_MSG_ROUTE_GUIDANCE_START) start_requests++;
+    if (injected_count < 32) injected_ids[injected_count++] = m;
     return HOOK_OK;
 }
 uint8_t* hook_identify_grow(hook_context_t* c, size_t l, size_t n, size_t* cap) {
@@ -256,6 +259,38 @@ static void source_lifecycle(void) {
     assert(strstr(last_frame, "m0_type:n:1\n"));
     assert(strstr(last_frame, "m0_after_road:s:Apple St\n"));
 
+    // Localized Apple Maps display-name flips on real lifecycle edges
+    // (LOADING -> active "Apple Maps", active "Apple Maps" -> NO_ROUTE_SET)
+    // must NOT clear cached maneuvers or bump route_generation; active 1->1
+    // switches to any novel unlisted app (e.g. MapQuest) or Google/Yandex must clear.
+    rgd_clear_state("apple_de_lifecycle");
+    source_with_route("Apple Karten", 3, 0);
+    maneuver_type(0, MAN_TYPE_LEFT_TURN, "Ulrichertor");
+    generation = g_rgd.route_generation;
+    source_with_route("Apple Maps", 6, 0);
+    assert(g_rgd.route_generation == generation);
+    source_with_route("Apple Maps", 1, 0);
+    assert(g_rgd.route_generation == generation);
+    assert(strstr(last_frame, "m0_after_road:s:Ulrichertor\n"));
+    // Novel unlisted app on active 1->1 must clear!
+    source_with_route("MapQuest", 1, 0);
+    assert(g_rgd.route_generation > generation);
+    assert(strstr(last_frame, "Ulrichertor") == NULL);
+    // Reverse active 1->1 (MapQuest -> Apple Maps) must also clear!
+    maneuver_type(0, MAN_TYPE_RIGHT_TURN, "MapQuestRd");
+    source_with_route("MapQuest", 1, 0);
+    generation = g_rgd.route_generation;
+    source_with_route("Apple Maps", 1, 0);
+    assert(g_rgd.route_generation > generation);
+    assert(strstr(last_frame, "MapQuestRd") == NULL);
+    // Google Maps and Yandex Navi clear as distinct providers.
+    generation = g_rgd.route_generation;
+    source_name("Google Maps");
+    assert(g_rgd.route_generation > generation);
+    generation = g_rgd.route_generation;
+    source_name("Yandex Navi");
+    assert(g_rgd.route_generation > generation);
+
     // Orphaned pre-activation 0x5202 followed by explicit state=0 must be wiped.
     rgd_clear_state("orphan_pre_5201");
     int before_frames = frames;
@@ -287,6 +322,77 @@ static void resync_subscribes_again(void) {
     hook_ready = false;
     rgd_clear_state("resync test end");
     puts("RGI resync: 0x5200 requested again after a wireless iAP2 session restart PASS");
+}
+
+static void test_wireless_identify_defer_and_link_clear(void) {
+    uint8_t rfcomm_id[64] = {0x40, 0x40, 0, 6, 0x1d, 0x01};
+    uint8_t tunnel_id[128] = {0x40, 0x40, 0, 16, 0x1d, 0x01, 0, 10, 0, 30, 0, 6, 0, 0, 0, 16};
+    uint8_t wired_id[256] = {0x40, 0x40, 0, 6, 0x1d, 0x01};
+    size_t out_len;
+
+    /* Wireless RFCOMM Identify omits 0x001E: must NOT append and must clear valid flags. */
+    setenv("CARPLAY_DIO_OWNER_MODE", "wireless", 1);
+    g_rgd.component_valid = true;
+    ctx.rgd_component_valid = true;
+    out_len = rgd_identify_patcher(&ctx, rfcomm_id, 6, sizeof(rfcomm_id));
+    assert(out_len == 6);
+    assert(!g_rgd.component_valid && !ctx.rgd_component_valid);
+
+    /* Wireless Wi-Fi tunnel Identify during already-authenticated handoff (ctx.auth_done=true)
+     * holds 1 Hz tick retries until HOOK_EVENT_RESYNC so only a single 0x5200 is emitted. */
+    hook_ready = true;
+    ctx.auth_done = true;
+    out_len = rgd_identify_patcher(&ctx, tunnel_id, 16, sizeof(tunnel_id));
+    assert(out_len > 16);
+    assert(g_rgd.component_valid && ctx.rgd_component_valid && g_rgd.component_id == 0x0010);
+    injected_count = 0;
+    assert(rgd_request_updates() == HOOK_ERR_INIT);
+    assert(injected_count == 0);
+    rgd_state_handler(&ctx, HOOK_EVENT_RESYNC, NULL);
+    assert(injected_count == 1 && injected_ids[0] == IAP2_MSG_ROUTE_GUIDANCE_START);
+    ctx.auth_done = false;
+
+    /* Subsequent retries emit plain 0x5200 (no timer-driven 0x5203). */
+    g_rgd.got_520x = false;
+    g_rgd.sent_5203 = false;
+    g_rgd.active = false;
+    g_rgd.start_5200_attempts = 0;
+    g_rgd.last_5200_ms = 0;
+
+    for (unsigned attempt = 1; attempt <= 6; ++attempt) {
+        injected_count = 0;
+        g_rgd.last_5200_ms = 0;
+        assert(rgd_request_updates() == HOOK_OK);
+        assert(injected_count == 1 && injected_ids[0] == IAP2_MSG_ROUTE_GUIDANCE_START);
+        assert(!g_rgd.sent_5203 && g_rgd.active);
+    }
+
+    /* Active tunnel route -> RFCOMM Identify without 0x001E clears active/sticky state
+     * locally without injecting 0x5203 onto BT RFCOMM. */
+    source_with_route("Maps", 1, 0);
+    assert(last_state == 1 && g_rgd.active);
+    injected_count = 0;
+    out_len = rgd_identify_patcher(&ctx, rfcomm_id, 6, sizeof(rfcomm_id));
+    assert(out_len == 6);
+    assert(!g_rgd.component_valid && !ctx.rgd_component_valid);
+    assert(!g_rgd.active && last_state == 0);
+    assert(injected_count == 0);
+    assert(rgd_request_updates() == HOOK_ERR_INIT);
+
+    /* Wired Identify without 0x001E keeps the Appending path and plain 0x5200 retry. */
+    setenv("CARPLAY_DIO_OWNER_MODE", "wired", 1);
+    out_len = rgd_identify_patcher(&ctx, wired_id, 6, sizeof(wired_id));
+    assert(out_len > 6 && g_rgd.component_valid && ctx.rgd_component_valid);
+    g_rgd.got_520x = false;
+    g_rgd.start_5200_attempts = 0;
+    for (unsigned attempt = 1; attempt <= 6; ++attempt) {
+        injected_count = 0;
+        g_rgd.last_5200_ms = 0;
+        assert(rgd_request_updates() == HOOK_OK);
+        assert(injected_count == 1 && injected_ids[0] == IAP2_MSG_ROUTE_GUIDANCE_START);
+    }
+    hook_ready = false;
+    puts("RGI wireless identify defer + tunnel->RFCOMM clear PASS");
 }
 
 int main(void) {
@@ -325,5 +431,6 @@ int main(void) {
     puts("RGI timeout: concurrent activation wins final publication, cancellation, genuine end and reroute hold PASS");
     source_lifecycle();
     resync_subscribes_again();
+    test_wireless_identify_defer_and_link_clear();
     return 0;
 }

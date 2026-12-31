@@ -9,13 +9,26 @@
 # All or nothing: an SI json or dio_manager.json the installer cannot patch, or a file
 # it cannot copy, fails the install and leaves every installed file and config as it was;
 # a gal child it cannot patch only costs the Android Auto cluster map (warned).
+# A run that lost power leaves files of our own suffixes: the next run removes them. Two runs at a
+# time are refused; the lock of a dead run is taken over. The car's model becomes its iPhone name.
 # Runs under every POSIX/ksh shell available here (QNX 6.5 /bin/sh is pdksh).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # The unit's firmware train (MHI2Q_ER_AUG22_P5152) as RCC's E2P read prints it.
 export E2P_TRAIN_READ="echo 0x03A0 4D 48 49 32 51 5F 45 52 5F 41 55 47 32 32 5F 50 35 31 35 32"
+# Its coding (an S5) and its RAM disk, which holds the run lock.
+export E2P_CAR_READ="echo 0x000000F1 11 94 53" CARPLAY_RUN_DIR="$T/ramdisk"
+RUN_LOCK=$CARPLAY_RUN_DIR/carplay_installer.lock
+mkdir "$CARPLAY_RUN_DIR"
 fail() { echo "FAIL ($1): $2"; exit 1; }
+
+# Both mods ship on their own, also as single GEM actions.
+for m in install uninstall; do
+    sed -n '/^# BEGIN shared run lock/,/^# END shared run lock/p' \
+        "$ROOT/mods/${m}_MoreIncredibleBash/mod/custom.sh" > "$T/$m.lock"
+done
+[ -s "$T/install.lock" ] && cmp "$T/install.lock" "$T/uninstall.lock" || fail both "run lock differs"
 
 # GNU first: GNU `stat -f` succeeds too, printing file-system info instead of the mode.
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -92,9 +105,19 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus"; : > "$S/mnt/app/root/aa_cluster.turncard"
         : > "$S/mnt/app/root/aa_cluster.keyframe_refocus_off"
         : > "$S/mnt/app/root/aa_wireless.park_mlan0_off"
+        # A run that lost power, and a file of the user's own.
+        H=$S/mnt/app/root/hooks
+        D=$S/mnt/app/armle/lib/dll; mkdir -p "$D/wifi.so.carplay-install-lock"
+        LEFT="$H/libcarplay_hook.so.carplay-new.77.3 $J/carplay_hook.jar.carplay-new.77 $P/smartphone_integrator.json.carplay-gal.77
+              $S/mnt/system/etc/usblauncher_otg.lua.carplay-tmp.0 $D/deva-ctrl-qc.so.audio-new.77"
+        for f in $LEFT "$D/deva-ctrl-qc.so.audio-prev.77" "$H/mine.new"; do echo left > "$f"; done
 
         run "$sh" "$layout" install
-        H=$S/mnt/app/root/hooks
+        for f in $LEFT "$D/wifi.so.carplay-install-lock"; do [ ! -e "$f" ] || fail "$sh $layout" "left $f"; done
+        [ -f "$D/deva-ctrl-qc.so.audio-prev.77" ] && [ -f "$H/mine.new" ] || fail "$sh $layout" "cleanup took too much"
+        rm "$D/deva-ctrl-qc.so.audio-prev.77" "$H/mine.new"
+        [ -z "$(ls "$CARPLAY_RUN_DIR")" ] || fail "$sh $layout" "run lock left"
+        [ "$(cat "$H/vehicle_name")" = "Audi S5" ] && [ "$(mode "$H/vehicle_name")" = 644 ] || fail "$sh $layout" "car name"
         if [ "$layout" = flat ]; then
             [ "$(cat "$H/carplay.version")" = 2.3.4 ] || fail "$sh $layout" "version not updated"
         else
@@ -132,13 +155,29 @@ for sh in /bin/ksh /bin/mksh /bin/dash /bin/sh; do
             || fail "$sh $layout" "stock backups missing"
         find "$S/mnt" -name '*.carplay-new.*' -o -name '*.carplay-gal.*' | grep -q . && fail "$sh $layout" "temporary file left"
 
-        run "$sh" "$layout" install   # re-run: backups must stay stock
+        # Another run at work: refused, nothing touched. Afterwards its dead lock is taken over.
+        mkdir "$RUN_LOCK"; echo $$ > "$RUN_LOCK/pid"; echo old > "$H/maneuver_render"
+        for action in install uninstall; do
+            run_fails "$sh" "$layout" "$action"
+            grep -q 'still running. Nothing was changed' "$S/out.log" || fail "$sh $layout" "no reason for the refusal"
+            [ "$(cat "$H/maneuver_render")" = old ] && [ "$(cat "$RUN_LOCK/pid")" = $$ ] || fail "$sh $layout" "$action beside another run"
+        done
+        true & dead=$!; wait $dead; echo $dead > "$RUN_LOCK/pid"
+        E2P_CAR_READ=false; run "$sh" "$layout" install   # re-run: backups must stay stock
+        [ "$(cat "$H/maneuver_render")" = maneuver_render ] && [ -z "$(ls "$CARPLAY_RUN_DIR")" ] || fail "$sh $layout" "dead run's lock"
+        [ "$(cat "$H/vehicle_name")" = "Audi S5" ] || fail "$sh $layout" "car name lost when the coding cannot be read"
+        # Without a RAM disk there is no lock and no cleanup, but the install goes on. An unknown car has no name.
+        echo left > "$H/x.carplay-new.1"
+        E2P_CAR_READ="echo 0x000000F1 11 EE EE"; CARPLAY_RUN_DIR=$T/none; run "$sh" "$layout" install
+        [ -f "$H/x.carplay-new.1" ] && [ ! -e "$H/vehicle_name" ] || fail "$sh $layout" "no RAM disk or unknown car"
+        rm "$H/x.carplay-new.1"
+        E2P_CAR_READ="echo 0x000000F1 11 94 53"; CARPLAY_RUN_DIR=$T/ramdisk; run "$sh" "$layout" install
         grep -q '"exec": "dio_manager"' "$P/smartphone_integrator.json.carplay-stock" || fail "$sh $layout" "backup overwritten"
 
         mkdir -p "$S/mnt/persist/var/app/luka_carplay_maneuver"
         : > "$S/mnt/persist/var/app/luka_carplay_maneuver/cache.bin"
         run "$sh" "$layout" uninstall
-        [ ! -e "$H/carplay.version" ] || fail "$sh $layout" "version not removed"
+        [ ! -e "$H/carplay.version" ] && [ ! -e "$H/vehicle_name" ] || fail "$sh $layout" "version or car name not removed"
         for a in $ASSETS aa_startup.sh libaa_cluster_hook.so; do
             [ ! -e "$H/$a" ] && [ ! -e "$S/mnt/app/eso/hmi/lsd/jars/$a" ] || fail "$sh $layout" "$a not removed"
         done
@@ -187,7 +226,7 @@ EOF
     echo stock-extra > "$S/mnt/app/extra.cfg.carplay-stock"
     echo patched-extra > "$S/mnt/app/extra.cfg"
     echo wrap > "$H/carplay_startup.sh"; echo aawrap > "$H/aa_startup.sh"
-    echo 2.3.4 > "$H/carplay.version"
+    echo 2.3.4 > "$H/carplay.version"; echo "Audi A5" > "$H/vehicle_name"; echo left > "$H/x.carplay-new.5"
     # Missing SI backup: abort and leave wrappers intact (known USB + extra backup still restored).
     if "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1; then cat "$S/out.log"; fail "$sh uninst" "succeeded without SI backup"; fi
     grep -q 'FAILED (uninstall)' "$S/out.log" || fail "$sh uninst" "no FAILED (uninstall)"
@@ -202,7 +241,8 @@ EOF
     [ "$(cat "$P/smartphone_integrator.json")" = "$stock_si" ] || fail "$sh uninst" "SI not restored"
     [ "$(cat "$P/dio_manager.json")" = "$stock_dio" ] || fail "$sh uninst" "dio not restored"
     [ ! -e "$H/carplay_startup.sh" ] && [ ! -e "$H/aa_startup.sh" ] || fail "$sh uninst" "wrappers not removed"
-    [ ! -e "$H/carplay.version" ] || fail "$sh uninst" "version not removed"
+    [ ! -e "$H/carplay.version" ] && [ ! -e "$H/vehicle_name" ] || fail "$sh uninst" "version or car name not removed"
+    [ ! -e "$H/x.carplay-new.5" ] && [ -z "$(ls "$CARPLAY_RUN_DIR")" ] || fail "$sh uninst" "interrupted run or lock left"
     [ ! -e "$S/mnt/persist/var/app/luka_carplay_maneuver" ] || fail "$sh uninst" "GL cache not removed"
     # Idempotent re-run.
     "$sh" "$S/mod/custom.sh" > "$S/out.log" 2>&1 || { cat "$S/out.log"; fail "$sh uninst" "re-run failed"; }
@@ -260,4 +300,4 @@ EOF
     done
     shells="${shells:-} $sh"
 done
-echo "M.I.B. installer flat + tree install/uninstall, Android Auto gal child, NavActiveIgnore and 1.5 settings removal, stale backups refreshed, failed update replaces nothing (SI json, dio_manager.json, copy; gal only warns):$shells PASS"
+echo "M.I.B. installer flat + tree install/uninstall, Android Auto gal child, NavActiveIgnore and 1.5 settings removal, stale backups refreshed, failed update replaces nothing (SI json, dio_manager.json, copy; gal only warns), interrupted run cleaned up, one run at a time, car name:$shells PASS"

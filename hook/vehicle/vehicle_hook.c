@@ -128,15 +128,17 @@ bool veh_location_wants_speed(const uint8_t* payload, size_t len) {
     return false;
 }
 
-size_t veh_build_identify_components(uint8_t* out, size_t out_max, bool add_info, uint8_t engine) {
+size_t veh_build_identify_components_named(uint8_t* out, size_t out_max, bool add_info, uint8_t engine,
+                                           const char* display_name) {
     static const uint8_t status_params[] = {3, 4, 6};   /* Range, OutsideTemperature, RangeWarning */
-    uint8_t g[96];
+    uint8_t g[160];
     size_t off = 0, n = 0, i;
+    const char* name = (display_name && display_name[0]) ? display_name : "Audi";
     if (add_info) {
         if (!(n = put_u16(g, sizeof(g), 0, 0, VEH_INFO_COMPONENT_ID))) return 0;
         if (!(n = put_str(g, sizeof(g), n, 1, "Vehicle"))) return 0;
         if (!(n = put_tlv(g, sizeof(g), n, 2, &engine, 1))) return 0;
-        if (!(n = put_str(g, sizeof(g), n, 6, "Audi"))) return 0;
+        if (!(n = put_str(g, sizeof(g), n, 6, name))) return 0;
         if (!(off = put_tlv(out, out_max, off, IDENT_VEHICLE_INFORMATION, g, n))) return 0;
     }
     if (!(n = put_u16(g, sizeof(g), 0, 0, VEH_STATUS_COMPONENT_ID))) return 0;
@@ -144,6 +146,10 @@ size_t veh_build_identify_components(uint8_t* out, size_t out_max, bool add_info
     for (i = 0; i < sizeof(status_params); i++)
         if (!(n = put_tlv(g, sizeof(g), n, status_params[i], NULL, 0))) return 0;
     return put_tlv(out, out_max, off, IDENT_VEHICLE_STATUS, g, n);
+}
+
+size_t veh_build_identify_components(uint8_t* out, size_t out_max, bool add_info, uint8_t engine) {
+    return veh_build_identify_components_named(out, out_max, add_info, engine, "Audi");
 }
 
 static char pascd_state(const veh_sample_t* s, size_t n) {
@@ -219,6 +225,28 @@ void veh_test_set_config(bool status_on, bool speed_on, uint8_t engine) {
     veh_engine = engine;
 }
 #endif
+
+static char veh_display_name[64] = "Audi";
+
+static void veh_env_display_name(char* out, size_t cap) {
+    const char* v = getenv("CP_VEHICLE_DISPLAY_NAME");
+    size_t o = 0;
+    if (!out || cap < 2) return;
+    if (v) {
+        while (*v == ' ' || *v == '\t') v++;
+        while (*v && o + 1 < cap) {
+            unsigned char c = (unsigned char)*v++;
+            if (c < 0x20u || c == 0x7Fu) continue;
+            out[o++] = (char)c;
+        }
+        while (o > 0 && (out[o - 1] == ' ' || out[o - 1] == '\t')) o--;
+    }
+    if (o == 0) {
+        snprintf(out, cap, "%s", "Audi");
+    } else {
+        out[o] = '\0';
+    }
+}
 
 static bool veh_env_on(const char* name, bool def) {
     const char* v = getenv(name);
@@ -437,7 +465,7 @@ static bool identify_lists_msg(const uint8_t* buf, size_t len, uint16_t list, ui
 }
 
 static size_t veh_on_identify(hook_context_t* ctx, uint8_t* buf, size_t len, size_t max_len) {
-    uint8_t add[192];
+    uint8_t add[256];
     uint16_t info_len = 0, status_len = 0;
     size_t n, new_len;
     if (!buf || len < 6) return len;
@@ -460,7 +488,7 @@ static size_t veh_on_identify(hook_context_t* ctx, uint8_t* buf, size_t len, siz
                  "Identify does not declare 0xA100/0xA101/0xA102 (dio_manager.json not patched): no VehicleStatus");
         return len;
     }
-    n = veh_build_identify_components(add, sizeof(add), info_len == 0, veh_engine);
+    n = veh_build_identify_components_named(add, sizeof(add), info_len == 0, veh_engine, veh_display_name);
     if (!n) return len;
     new_len = len + n;
     if (new_len > max_len) {
@@ -511,9 +539,10 @@ static void veh_init(void) {
     veh_status_on = veh_env_on("IAP2_VEHICLE_STATUS", false);
     veh_speed_on = veh_env_on("IAP2_VEHICLE_SPEED", false);
     veh_engine = veh_env_engine();
+    veh_env_display_name(veh_display_name, sizeof(veh_display_name));
     bus_on(CMD_VEHICLE, veh_on_cmd, NULL);
-    LOG_WARN(LOG_MODULE, "vehicle data: status=%d engine=%u speed=%d", veh_status_on, (unsigned)veh_engine,
-             veh_speed_on);
+    LOG_WARN(LOG_MODULE, "vehicle data: status=%d engine=%u speed=%d name='%s'", veh_status_on, (unsigned)veh_engine,
+             veh_speed_on, veh_display_name);
 }
 
 static void veh_shutdown(void) {

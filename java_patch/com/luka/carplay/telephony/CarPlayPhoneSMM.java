@@ -10,14 +10,14 @@
  *    history.  So the next MENU -> Telephone or TEL restores the popup straight from history
  *    and no guard runs.  301446 (TEL_CAR_PLAY_DEACTIVATION_FINISHED) is another entry
  *    without a guard.  The state is looked up by its exported label, not a firmware-specific
- *    number.  Its enter flag is made sure of in init(); stock already sets it, because the
- *    popup's enter action pushes its drawers.  A history restore re-enters the state, so the
- *    enter action runs then too.
+ *    number.  Its enter and exit flags are made sure of in init(); stock already sets them,
+ *    because the popup's enter action pushes its drawers.  A history restore re-enters the
+ *    state, so the enter action runs then too.
  *  - When one of five guarded entry choices picks it: transitions 300002 / 301320 / 301327
  *    / 301389 / 301447, branch 0, guarded by SHOW_CAR_PLAY_DISCLAIMER_CHOICE (301049) == 1
  *    (checkGuard).  This is the original, car-tested hook.  It fires just before the state
- *    is entered, so the enter hook's press lands in CarPlayDisclaimerSkip's one-second
- *    repeat window and is dropped there.  Either way, one press per entry.
+ *    is entered.  CarPlayDisclaimerSkip.openPhone() counts both as one entry until the
+ *    state exits, so each entry opens CarPlay Phone and flips the switch once.
  *
  * The enter hook presses only while the stock choice still says CarPlay holds the phone.
  * When CarPlay was deactivated, or it disconnected while the popup sat in history, the
@@ -58,9 +58,10 @@ public class CarPlayPhoneSMM extends PhoneSMM {
         }
         try {
             int idx = id2ArrayIdx(state);
-            if ((stateFlagList[idx] & State.ENTER_ACTION_FLAG) == 0) {
-                stateFlagList[idx] |= State.ENTER_ACTION_FLAG;
-                Log.i(TAG, "CarPlay popup state " + state + ": enter action flag added");
+            int wanted = State.ENTER_ACTION_FLAG | State.EXIT_ACTION_FLAG;
+            if ((stateFlagList[idx] & wanted) != wanted) {
+                stateFlagList[idx] |= wanted;
+                Log.i(TAG, "CarPlay popup state " + state + ": enter/exit action flags added");
             }
             disclaimerState = state;
         } catch (Throwable t) {
@@ -70,15 +71,21 @@ public class CarPlayPhoneSMM extends PhoneSMM {
 
     public boolean checkGuard(int transition, int branch) {
         boolean taken = super.checkGuard(transition, branch);
-        if (taken && branch == 0 && isDisclaimerEntry(transition))
-            CarPlayDisclaimerSkip.press(getFramework(), "phone transition " + transition);
+        if (taken && branch == 0 && isDisclaimerEntry(transition)) {
+            CarPlayDisclaimerSkip.openPhone(getFramework(), getTerminalID(), "phone transition " + transition);
+        }
         return taken;
     }
 
     public void execEnterAction(SMServices services, int state) {
         super.execEnterAction(services, state);
         if (state == disclaimerState && state != 0 && carPlayHoldsPhone())
-            CarPlayDisclaimerSkip.press(getFramework(), "phone state " + state + " entered");
+            CarPlayDisclaimerSkip.openPhone(getFramework(), getTerminalID(), "phone state " + state + " entered");
+    }
+
+    public void execExitAction(SMServices services, int state) {
+        super.execExitAction(services, state);
+        if (state == disclaimerState && state != 0) CarPlayDisclaimerSkip.onPhoneDisclaimerExit(getTerminalID());
     }
 
     /* The stock guard's own condition: the popup is meant for CarPlay mode only. */

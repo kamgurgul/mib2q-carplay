@@ -603,7 +603,10 @@ bool applinks_parse_update(applinks_catalog_t* cat, const uint8_t* payload, size
         }
     }
 
-    if (!cat->state_known) cat->state = 2; /* allow entry-only chunks if state arrived earlier */
+    if (!cat->state_known && have_entries) {
+        cat->state = 2; /* allow entry-only chunks if state arrived earlier */
+        cat->state_known = true;
+    }
 
     if (have_total) {
         uint16_t capped = total <= APPLINKS_MAX_APPS ? total : APPLINKS_MAX_APPS;
@@ -1583,6 +1586,7 @@ static void applinks_shutdown(void) {
     g_retry_start = false;
     g_pending_cat_dirty = false;
     g_purge_tmp_dirty = false;
+    memset(&g_catalog, 0, sizeof(g_catalog));
     discard_save_queue_locked();
     pub_gen = ++g_catalog_pub_gen;
     snprintf(tmp_dir, sizeof(tmp_dir), "%s", g_cache_dir);
@@ -1608,6 +1612,14 @@ static void applinks_shutdown(void) {
      * Clear sticky catalog and synchronously purge flat /tmp/carplay_icon_* files now. */
     publish_empty_catalog(0, pub_gen);
     purge_tmp_icons(tmp_dir);
+}
+
+int applinks_get_state(void) {
+    int st;
+    pthread_mutex_lock(&g_lock);
+    st = g_catalog.state_known ? (int)g_catalog.state : -1;
+    pthread_mutex_unlock(&g_lock);
+    return st;
 }
 
 const hook_module_def_t applinks_module_def = {

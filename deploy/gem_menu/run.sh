@@ -193,7 +193,7 @@ status_page() {
     fi
     pause_client=ON
     [ ! -e "$RD/aa_wireless.park_mlan0_off" ] || pause_client=OFF
-    echo "Wireless Android Auto: pause idle Wi-Fi client $pause_client"
+    echo "Wireless CarPlay and Android Auto: pause idle Wi-Fi client $pause_client"
     # Java (ClusterMapPreference) reads this once at MMI start; anything but "audi" = phone.
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
@@ -409,7 +409,7 @@ case $ACT in
     aa_park_mlan0)
         marker_toggle /mnt/app/root/aa_wireless.park_mlan0_off \
             "Pause idle Wi-Fi client OFF. A paused client normally resumes in about 6 seconds." \
-            "Pause idle Wi-Fi client ON (default). Wireless Android Auto can pause the unused client while Car Wi-Fi Internet is off."
+            "Pause idle Wi-Fi client ON (default). Wireless CarPlay and Android Auto can pause the unused client while Car Wi-Fi Internet is off."
         ;;
     aa_refocus)
         # Android Auto, default ON from 1.6 (issue #79): when the cluster map renderer needs a key

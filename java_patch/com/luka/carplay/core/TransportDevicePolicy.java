@@ -48,6 +48,7 @@ public final class TransportDevicePolicy {
     private static Hashtable cachedDigestToBtKey = new Hashtable();
     private static final Hashtable forgottenTombstones = new Hashtable();
     private static final long FORGOTTEN_TOMBSTONE_MS = 15000L;
+    private static final int MAX_FORGOTTEN_TOMBSTONES = 64;
 
     // RFC 1321 MD5 constants for matching stock SI DataProxy::addUniqueID (0x16EEF4):
     // MD5(uint16_le(vid=0x05ac) || uint16_le(pid=0x0000) || ascii_key).
@@ -388,8 +389,45 @@ public final class TransportDevicePolicy {
         return mac == null ? null : prefix + mac;
     }
 
+    private static void pruneForgottenTombstonesLocked(long now) {
+        if (forgottenTombstones.isEmpty()) return;
+        java.util.Enumeration keys = forgottenTombstones.keys();
+        java.util.Vector expired = null;
+        while (keys.hasMoreElements()) {
+            Object k = keys.nextElement();
+            Long until = (Long) forgottenTombstones.get(k);
+            if (until == null || now >= until.longValue()) {
+                if (expired == null) expired = new java.util.Vector();
+                expired.addElement(k);
+            }
+        }
+        if (expired != null) {
+            for (int i = 0; i < expired.size(); i++) {
+                forgottenTombstones.remove(expired.elementAt(i));
+            }
+        }
+        while (forgottenTombstones.size() > MAX_FORGOTTEN_TOMBSTONES - 3) {
+            Object oldestKey = null;
+            long oldestUntil = Long.MAX_VALUE;
+            java.util.Enumeration rem = forgottenTombstones.keys();
+            while (rem.hasMoreElements()) {
+                Object k = rem.nextElement();
+                Long u = (Long) forgottenTombstones.get(k);
+                long uv = u != null ? u.longValue() : Long.MIN_VALUE;
+                if (oldestKey == null || uv < oldestUntil) {
+                    oldestKey = k;
+                    oldestUntil = uv;
+                }
+            }
+            if (oldestKey == null) break;
+            forgottenTombstones.remove(oldestKey);
+        }
+    }
+
     private static synchronized void markForgotten(String addr, String btKey) {
-        Long until = new Long(System.currentTimeMillis() + FORGOTTEN_TOMBSTONE_MS);
+        long now = System.currentTimeMillis();
+        pruneForgottenTombstonesLocked(now);
+        Long until = new Long(now + FORGOTTEN_TOMBSTONE_MS);
         if (addr != null && addr.length() > 0) {
             String lower = addr.trim().toLowerCase();
             forgottenTombstones.put(lower, until);

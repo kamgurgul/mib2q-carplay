@@ -1,7 +1,7 @@
 """Firmware-agnostic on-device SI Stage-2 patcher (CPython + M.I.B. MicroPython).
 
 Starts from the target unit's own stock smartphone_integrator, applies the
-signature-based USB re-arm fix if needed, resolves all 5 hook sites and all 28
+signature-based USB re-arm fix and its failed-switch fallback if needed, resolves all 5 hook sites and all 28
 native symbols/globals via .dynsym, .rel.plt, .rel.dyn, and unique masked ARM
 signatures, then builds the R+X 'SIHX' ABI-3 cave (CRC32-verified header + 5
 trampolines) in place.
@@ -34,10 +34,78 @@ SI_ABI = 3
 PAGE = 0x1000
 PT_ARM_EXIDX = 0x70000001
 
+REARM_FLAG_GUARD = binascii.unhexlify('030053e300e0a003')
+REARM_FLAG_OLD_TAIL = binascii.unhexlify('0330951700e0d315')
+REARM_FLAG_NEW = binascii.unhexlify('40e0a01389e38e1100f020e3')
 REARM_PRE = binascii.unhexlify('3015d6e553ce86e23125d6e5d80084e2')
 REARM_OLD = binascii.unhexlify('0030a0e3')
 REARM_NEW = binascii.unhexlify('2e3309e0')
 REARM_POST = binascii.unhexlify('08c08ce204e08de508b08de500c08de5')
+
+# CMediaConnectionService::onJob_switchPort Cleanup-only direction=1 failure fallback (#175).
+SWITCHPORT_ANCHOR = binascii.unhexlify(
+    '01005ae32300000a0610a0e10720a0e10830a0e10500a0e100b08de5'
+)
+SWITCHPORT_GUARDS = (
+    (-0x74, binascii.unhexlify('f04f2de9028b2ded')),
+    (-0x60, binascii.unhexlify('bcd04de2')),
+    (-0x38, binascii.unhexlify('fcb09de5')),
+    (-0x2c, binascii.unhexlify('e870dde5ec80dde5f0a0dde5f890dde5')),
+    (0x020, binascii.unhexlify('0710a0e10830a0e1380085e20020a0e3')),
+    (0x034, binascii.unhexlify('010050e30300000a9c309de5f833d3e1040053e3320000da')),
+    (0x050, binascii.unhexlify('0500a0e10610a0e1')),
+    (0x05c, binascii.unhexlify('0500a0e10610a0e1')),
+    (0x06c, binascii.unhexlify('0600a0e1')),
+    (0x078, binascii.unhexlify('182b53ec00708de5')),
+    (0x084, binascii.unhexlify('0600a0e1')),
+    (0x08c, binascii.unhexlify('bcd08de2028bbdecf08fbde8')),
+    (0x098, binascii.unhexlify('383085e21c308de5')),
+    (0x0c8, binascii.unhexlify('0010a0e30b00a0e1')),
+    (0x0d8, binascii.unhexlify('0010a0e11c009de5')),
+    (0x0f8, binascii.unhexlify('010053e32e00000a9c209de5f823d2e1040052e3090000da')),
+    (0x138, binascii.unhexlify('0300a0e1')),
+    (0x150, binascii.unhexlify('0030a0e10600a0e1')),
+    (0x1fc, binascii.unhexlify('020053e30d00000a9c209de5f823d2e1040052e3beffffca0300a0e1')),
+    (0x22c, binascii.unhexlify('0030a0e10600a0e1')),
+    (0x23c, binascii.unhexlify('1c009de50710a0e10a20a0e10830a0e1')),
+    (0x250, binascii.unhexlify('010050e30c00000a9c309de5f833d3e1040053e3a9ffffca')),
+    (0x270, binascii.unhexlify('0410a0e3')),
+    (0x27c, binascii.unhexlify('0030a0e10600a0e1')),
+    (0x290, binascii.unhexlify('0500a0e10610a0e1')),
+    (0x29c, binascii.unhexlify('0070a0e171ffffea')),
+)
+SWITCHPORT_BLS = (
+    -0x1c, 0x01c, 0x030, 0x058, 0x064, 0x070, 0x080, 0x088,
+    0x0c4, 0x0d0, 0x0e0, 0x158, 0x1e4, 0x234, 0x24c, 0x284, 0x298,
+)
+SWITCHPORT_SETUP_REL = 0x0a0
+SWITCHPORT_SETUP_OLD_TAIL = binascii.unhexlify(
+    '48b08de2f4109de50b00a0e1033094e70030d3e5030019e10090a0030190a013'
+)
+SWITCHPORT_SETUP_NEW = binascii.unhexlify(
+    '48b08de2f4109de50b00a0e1040000ea800019e3fcb09d15d2ffff1a0070a0e3e9ffffea'
+)
+SWITCHPORT_SITES = (
+    (0x068, binascii.unhexlify('0070a0e1'), binascii.unhexlify('0a70c0e1')),
+    (0x0d4, binascii.unhexlify('0920a0e1'), binascii.unhexlify('5923e0e7')),
+    (0x110, binascii.unhexlify('0070a0e3d4ffffea'), binascii.unhexlify('e6ffffea00f020e3')),
+    (0x13c, binascii.unhexlify('0070a0e3'), binascii.unhexlify('00f020e3')),
+    (0x15c, binascii.unhexlify('c2ffffea'), binascii.unhexlify('d3ffffea')),
+    (0x218, binascii.unhexlify('0070a0e3'), binascii.unhexlify('00f020e3')),
+    (0x238, binascii.unhexlify('8bffffea'), binascii.unhexlify('9cffffea')),
+    (0x274, binascii.unhexlify('0070a0e3'), binascii.unhexlify('00f020e3')),
+    (0x288, binascii.unhexlify('77ffffea0920a0e1'), binascii.unhexlify('88ffffea5923e0e7')),
+)
+SI_STOP_GUARDS = (
+    (0x00, binascii.unhexlify('f0452de90cd04de20050a0e10170a0e1')),
+    (0x1c, binascii.unhexlify('006050e20f00000a')),
+    (0x6c, binascii.unhexlify('0600a0e10cd08de2f085bde8')),
+    (0x88, binascii.unhexlify('0060a0e3')),
+)
+SI_OPENER_GUARDS = (
+    (0x04, binascii.unhexlify('f0472de9010073e3')),
+    (0x24, binascii.unhexlify('0100a0e3a8d08de2f087bde8')),
+)
 
 JOB_PROLOGUE = binascii.unhexlify('10402de90040a0e1080090e5')
 
@@ -244,6 +312,98 @@ def check_safe_prologue(raw, fo):
     return pro
 
 
+def switchport_flag_site(raw, ra):
+    """Cleanup error-flag marker before the re-arm at <ra>: ('old', GOT offset), ('new', None) or (None, None)."""
+    if ra < 20 or (ra & 3) != 0 or raw[ra - 20:ra - 12] != REARM_FLAG_GUARD:
+        return None, None
+    site = raw[ra - 12:ra]
+    if site == REARM_FLAG_NEW:
+        return 'new', None
+    w0 = struct.unpack_from('<I', raw, ra - 12)[0]
+    lit = (ra - 12) + 8 + (w0 & 0xFFF)
+    if (w0 & 0xFFFFF000) != 0x159F3000 or site[4:] != REARM_FLAG_OLD_TAIL or lit + 4 > len(raw):
+        return None, None
+    return 'old', struct.unpack_from('<I', raw, lit)[0]
+
+
+def switchport_layout_ok(raw, at):
+    """Frame, calls and callees of onJob_switchPort around the anchor at <at>."""
+    if at < 0x74 or (at & 3) != 0 or at + 0x2a4 > len(raw):
+        return False
+    for rel, exp in SWITCHPORT_GUARDS:
+        if raw[at + rel:at + rel + len(exp)] != exp:
+            return False
+    for rel in SWITCHPORT_BLS:
+        if raw[at + rel + 3] != 0xeb:
+            return False
+
+    def callee(off):
+        return decode_bl(off, struct.unpack_from('<I', raw, off)[0])
+
+    if callee(at + 0x030) != callee(at + 0x24c):
+        return False
+    stop = callee(at + 0x064)
+    if stop < 0 or (stop & 3) != 0 or stop + 0x8c > len(raw):
+        return False
+    for rel, exp in SI_STOP_GUARDS:
+        if raw[stop + rel:stop + rel + len(exp)] != exp:
+            return False
+    if raw[stop + 0x10 + 3] != 0xeb:
+        return False
+    opener = callee(stop + 0x10)
+    if opener < 0 or (opener & 3) != 0 or opener + 0x30 > len(raw):
+        return False
+    for rel, exp in SI_OPENER_GUARDS:
+        if raw[opener + rel:opener + rel + len(exp)] != exp:
+            return False
+    return True
+
+
+def resolve_switchport(raw, ra):
+    """Cleanup-only fallback of a failed direction=1 switch (upstream #175), <ra> = re-arm context.
+
+    Returns (state, edits, flag GOT offset):
+      'stock'       - all sites are stock, <edits> patches them (with the flag marker)
+      'present'     - all sites already carry the fallback
+      'unsupported' - this build's code differs: keep the plain re-arm, as before the fallback
+      'partial'     - some sites are patched and some are not: refuse the file
+    """
+    flag, flag_got = switchport_flag_site(raw, ra)
+    at = find_once_bytes(raw, SWITCHPORT_ANCHOR)
+    edits = []
+    done = other = 0
+    if switchport_layout_ok(raw, at):
+        setup = at + SWITCHPORT_SETUP_REL
+        cur = raw[setup:setup + len(SWITCHPORT_SETUP_NEW)]
+        w0 = struct.unpack_from('<I', raw, setup)[0]
+        lit = setup + 8 + (w0 & 0xFFF)
+        if cur == SWITCHPORT_SETUP_NEW:
+            done += 1
+        elif ((w0 & 0xFFFFF000) == 0xE59F3000 and cur[4:] == SWITCHPORT_SETUP_OLD_TAIL and lit + 4 <= len(raw)
+              and (flag != 'old' or struct.unpack_from('<I', raw, lit)[0] == flag_got)):
+            edits.append((setup, SWITCHPORT_SETUP_NEW))
+        else:
+            other += 1
+        for rel, old, new in SWITCHPORT_SITES:
+            cur = raw[at + rel:at + rel + len(old)]
+            if cur == new:
+                done += 1
+            elif cur == old:
+                edits.append((at + rel, new))
+            else:
+                other += 1
+    else:
+        other += 1
+    if flag == 'new' and not edits and not other:
+        return 'present', [], None
+    if flag == 'new' or done:
+        return 'partial', [], None
+    if flag is None or other:
+        return 'unsupported', [], None
+    edits.append((ra - 12, REARM_FLAG_NEW))
+    return 'stock', edits, flag_got
+
+
 def resolve_si(raw):
     try:
         e_phoff, phdrs, shdrs, secs = parse_elf32(raw)
@@ -269,6 +429,9 @@ def resolve_si(raw):
             return None, 'USB re-arm signature not found'
         rearm_off = rearm_done + len(REARM_PRE)
         rearm_needed = False
+    switchport, switchport_edits, flag_got = resolve_switchport(raw, rearm_off - len(REARM_PRE))
+    if switchport == 'partial' or (switchport == 'present' and rearm_needed):
+        return None, 'onJob_switchPort partially patched'
 
     # 2. .dynsym lookups
     ds = secs['.dynsym']
@@ -323,23 +486,31 @@ def resolve_si(raw):
     if len(plt_vals) != len(want_plt):
         return None, 'missing UnicodeString8 PLT symbols'
 
-    # 4. Resolve job_alloc via .rel.dyn GOT slot of FakeConnectJob vtable
+    # 4. Resolve job_alloc via .rel.dyn GOT slot of FakeConnectJob vtable, and check that the
+    # constant whose GOT load the flag marker replaces is 0x40 on this build
     rd = secs['.rel.dyn']
     got_va = secs['.got'][3]
     ztv_got = None
+    flag_va = None
     for off in range(rd[4], rd[4] + rd[5], 8):
         r_off, r_info = struct.unpack_from('<II', raw, off)
         if (r_info & 0xFF) != 21:  # R_ARM_GLOB_DAT
             continue
         sym_idx = r_info >> 8
-        ni = struct.unpack_from('<I', raw, ds[4] + sym_idx * ds[9])[0]
+        ni, val = struct.unpack_from('<II', raw, ds[4] + sym_idx * ds[9])
         end = strtab.find(b'\x00', ni)
         nm = strtab[ni:end].decode('ascii') if end >= ni else ''
         if nm == '_ZTVN10smartphone40CControllerInternalJob_FakeConnectDeviceE':
             ztv_got = r_off
-            break
+        elif (flag_got is not None and r_off == (got_va + flag_got) & 0xFFFFFFFF
+              and nm == '_ZN10smartphone27CTypesSmartphoneIntegration40CONNECTION_FLAG_REPORT_CARPLAY_SUPPORTEDE'):
+            flag_va = val
     if ztv_got is None:
         return None, 'missing FakeConnectJob vtable GOT entry'
+    if flag_got is not None:
+        flag_fo = v2f(loads, flag_va) if flag_va is not None else None
+        if flag_fo is None or raw[flag_fo] != 0x40:
+            switchport, switchport_edits = 'unsupported', []
 
     # Find FakeConnectJob::ctor by locating GOT offset (ztv_got - got_va) in literal pool
     # of a function that sets vtable+8 and is NOT job_dtor0 / job_delete.
@@ -470,6 +641,8 @@ def resolve_si(raw):
         'rw': rw,
         'rearm_off': rearm_off,
         'rearm_needed': rearm_needed,
+        'switchport': switchport,
+        'switchport_edits': switchport_edits,
         'hooks': hooks,
         'displaced': displaced,
         'addrs': {
@@ -548,6 +721,7 @@ def apply_si_stage2(stock_path, out_path):
     edits = []
     if info['rearm_needed']:
         edits.append((info['rearm_off'], REARM_NEW))
+    edits.extend(info['switchport_edits'])
 
     hook_vas = {}
     for hname, hva, slot_off, consumed_res in info['hooks']:
@@ -593,6 +767,7 @@ def apply_si_stage2(stock_path, out_path):
     gc.collect()
     return 0, {
         'status': 'patched',
+        'usb_fallback': info['switchport'],
         'abi': SI_ABI,
         'cave_va': hex(cave_va),
         'root_va': hex(root_va),
@@ -632,6 +807,7 @@ def check_si(si_path):
     return 0, {
         'status': 'ready',
         'source': src,
+        'usb_fallback': info['switchport'],
         'controller_ptr': hex(info['addrs']['controller_ptr']),
         'job_alloc': hex(info['addrs']['job_alloc']),
     }

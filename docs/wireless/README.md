@@ -151,11 +151,12 @@ PID to the earlier `exec gal` line. The Wi-Fi events alone don't identify the ca
 ### Pause idle Wi-Fi client
 
 **ON by default from 1.9.** The MMI's Wi-Fi client (`mlan0`) and hotspot (`uap0`) share a
-radio. During native wireless Android Auto, the daemon pauses the unused client to reduce
-interference from network scans. This adapts [Luka's CarPlay change](https://github.com/luka-dev/mib2q-carplay-rgi/commit/b5e182afbe9c9c93a7a9207cb3fc879073192f77).
-Its effect on the drops in #133 still needs in-car testing.
+radio. During wireless CarPlay and native wireless Android Auto, the daemon pauses the unused
+client to reduce interference from network scans. This adapts
+[Luka's CarPlay change](https://github.com/luka-dev/mib2q-carplay-rgi/commit/b5e182afbe9c9c93a7a9207cb3fc879073192f77);
+one switch covers both. Its effect on the drops in #133 still needs in-car testing.
 
-The daemon waits for GAL and a ready hotspot. It leaves the client alone if *Car Wi-Fi
+The daemon waits for a running session (CarPlay streaming, or GAL) and a ready hotspot. It leaves the client alone if *Car Wi-Fi
 Internet* is on or the client has a network, SSID or IPv4 address. The hotspot stays on.
 While paused, the MMI cannot join another Wi-Fi network.
 
@@ -168,6 +169,17 @@ Check the setting on the GEM status page. After a drop, use **CarPlay-RGI → Sa
 Look for `[aa-wifi] parked idle mlan0` and `[aa-wifi] restored mlan0` in
 `tmp/carplay_wireless.log`. Compare the `getlog` counters in `wireless/uap0_state.txt`
 between saves from the same boot.
+
+## Several phones, and Wi-Fi that comes back
+
+From 1.9 (from luka-dev, in-car testing pending):
+
+- With more than one known phone, automatic reconnection takes turns instead of calling only the
+  phone that just left. It stops after about ten minutes. A phone you pick by hand keeps its turn.
+- A phone removed in the MMI is also released by the daemon, so it isn't called again.
+- When the iPhone's Wi-Fi goes off and on again, CarPlay restarts without a new Bluetooth connection.
+- If the phone stops answering on the AirPlay event channel for 10 seconds, the session is
+  restarted instead of staying frozen.
 
 ## Check a reconnect
 

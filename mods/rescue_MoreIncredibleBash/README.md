@@ -9,9 +9,10 @@ It was confirmed on a car there on 2026-09-26
 ([upstream issue #24](https://github.com/luka-dev/mib2q-carplay-rgi/issues/24)), and on `P4171`
 with this project's release 1.1 ([#73](https://github.com/kamgurgul/mib2q-carplay/issues/73)).
 
-These files aren't in the release zip. On the
-[repository page](https://github.com/kamgurgul/mib2q-carplay) select **Code → Download ZIP** and
-open `mods/rescue_MoreIncredibleBash/`.
+Prepare this card **before** you install CarPlay, on a second SD card, and keep it in the car. The
+files are in `extras/rescue-card/` of the release zip (from 1.9), and in
+`mods/rescue_MoreIncredibleBash/` of the
+[repository](https://github.com/kamgurgul/mib2q-carplay) (**Code → Download ZIP**).
 
 ## What is in this folder
 
@@ -26,7 +27,8 @@ The two added blocks:
    This is the file the HMI loads, and it is where this project's installer puts its jar.
 2. They copy `/mnt/system/etc/usblauncher_otg.lua.carplay-stock` over `usblauncher_otg.lua`, but
    only when that backup exists. This project's installer does not patch that file, so this
-   only matters on a unit that once had luka-dev's installer. The backup is kept.
+   only matters on a unit that once had luka-dev's installer. The backup is kept. The copy is
+   written beside the live file and renamed, so a power cut never leaves half a file.
 
 After that, M.I.B.'s normal steps run: its backup, then its launcher.
 
@@ -51,6 +53,17 @@ After that, M.I.B.'s normal steps run: its backup, then its launcher.
    `P4171` the buttons were called **Resume** and **Cancel log update**, and *Device Summary* showed
    `Launcher` as `[NOK]`. The rescue still worked.
 7. The HMI boots normally, without CarPlay.
+
+## If the red SWDL menu does not appear
+
+These points come from an owner who recovered an A4 this way
+([upstream issue #64](https://github.com/luka-dev/mib2q-carplay-rgi/issues/64)):
+
+- The M.I.B. files include a `_Swdlautorun.txt`. Delete it, so that the card root has only
+  `Swdlautorun.txt`.
+- After disconnecting the battery, wait 5 to 10 minutes for the MMI to shut down completely.
+- One hard reset may not be enough. Wait 2 to 5 minutes and do the first one. Let the splash →
+  black sequence run again, wait another 2 to 5 minutes and do a second one.
 
 ## Afterwards
 

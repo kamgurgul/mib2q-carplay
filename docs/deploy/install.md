@@ -568,10 +568,20 @@ Then reboot the same careful way.
 
 Select **CarPlay-RGI → Save logs to SD (+ verbose on)**, or run the `logging` script the same way as
 the uninstaller above. Each run makes `<card>/carplay_logs/NNN/` (numbered: the unit clock is often wrong; `info.txt` records the clock
-and whether verbose was on). It holds the `/tmp` logs (`*.log*`, `carplay_*`, `*.pid`, never the
+and whether verbose was on).
+
+**Attach `NNN/`, keep `NNN-private/`.** From 1.9 (from luka-dev) the text files in `NNN/` are cleaned
+before the folder appears: phone and Wi-Fi names, Bluetooth and IP addresses, serial numbers, the VIN,
+phone numbers, coordinates and destinations become placeholders such as `<name-1>`, the same value
+always the same one. What a script can't clean goes to `NNN-private/`: crash and error dumps, pictures,
+raw captures and the list of placeholders. Send files from it only when a developer asks, and
+privately. The cleaning knows the formats our logs use; look through the folder before you publish it.
+A folder named `NNN-pending` is an interrupted save: don't publish it.
+
+`NNN/` holds the `/tmp` logs (`*.log*`, `carplay_*`, `*.pid`, never the
 shared-memory objects that also live in `/tmp`), `sloginfo` of MMX and RCC, `pidin`, mounts, network,
-the hook and jar listing, the two configs we patch and cores of `dio_manager`, `maneuver_render` and
-`smartphone_integrator`. A read-only card is remounted writable. The run ends by creating
+the hook and jar listing and the two configs we patch. `NNN-private/core/` holds the cores of
+`dio_manager`, `maneuver_render`, `smartphone_integrator` and others. A read-only card is remounted writable. The run ends by creating
 `/tmp/carplay_verbose`, so: run once, reconnect the phone and use CarPlay, run again to save the
 verbose session. The marker is in RAM and goes away on reboot; hook and Java log read it at every
 CarPlay session start. Nothing is deleted on the unit. Checked by `scripts/test_logging_mib.sh`.

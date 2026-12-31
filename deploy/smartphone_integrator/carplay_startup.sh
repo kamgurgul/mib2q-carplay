@@ -80,7 +80,19 @@ echo "===== CarPlay generation pid=$DIO_PID ppid=${PPID:-unknown} mode=${CARPLAY
 # IAP2_VEHICLE_SPEED: $PASCD wheel-speed sentences (0xFFFB) once the phone asks for them; needs "nmea":"0x000B"
 #   in dio_manager.json (installer) so dio advertises VehicleSpeedData.
 # IAP2_PHONE_BATTERY: iPhone battery and charging state (PowerUpdate 0xAE01) to the cluster phone tab.
+# CP_VEHICLE_DISPLAY_NAME: the car's name on the iPhone. The installer reads the model from the car's coding
+#   (hooks/vehicle_name). Override with one line in /mnt/app/root/carplay_vehicle_name. Without both: "Audi".
 # Values are read by value (on/off), never by presence.
+for f in /mnt/app/root/carplay_vehicle_name "$H/vehicle_name"; do
+    [ -r "$f" ] || continue
+    CAR=
+    IFS= read -r CAR < "$f"   # non-zero without a final newline
+    CAR=${CAR%"$(printf '\r')"}
+    [ -n "$CAR" ] || continue
+    CP_VEHICLE_DISPLAY_NAME=$CAR
+    export CP_VEHICLE_DISPLAY_NAME
+    break
+done
 ENGINE=gasoline
 if [ -r /mnt/app/root/carplay_vehicle_engine ]; then
     read -r e < /mnt/app/root/carplay_vehicle_engine

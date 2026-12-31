@@ -1,5 +1,7 @@
 package com.luka.carplay.telephony;
 
+import com.luka.carplay.input.ConsoleKeyCarPlay;
+
 import de.audi.atip.base.IFrameworkAccess;
 import de.audi.atip.hmi.HMIService;
 import de.audi.atip.hmi.IHMIServiceApp;
@@ -32,8 +34,15 @@ public final class CarPlayDisclaimerSkipTest {
     /* SWITCH_TO_TERMINAL_MODE_CHOICE (4095): every press flips it. */
     private static ChoiceModel switchToCarPlay;
     private static int drawerPushes;
+    private static final StringBuffer urls = new StringBuffer();
 
     public static void main(String[] args) throws Exception {
+        ConsoleKeyCarPlay.setUrlRequester(
+                new ConsoleKeyCarPlay.UrlRequester() {
+                    public void open(String url) {
+                        urls.append(url).append(' ');
+                    }
+                });
         final LogChannel silent = silentLog();
         /* Stock models log through the model bank; give it a silent channel first. */
         AbstractModelBank.initLogging(
@@ -61,28 +70,31 @@ public final class CarPlayDisclaimerSkipTest {
         check(smm.getState(DISCLAIMER_P5152).hasEnterAction(), "popup state has an enter action");
 
         /* MENU -> Telephone after a skip: history re-enters the popup, no guard runs. */
-        resetPresses();
+        resetPresses(smm, services);
         showDisclaimer.setValue(1);
         int before = switchToCarPlay.getValue();
         int pushes = drawerPushes;
         smm.execEnterAction(services, DISCLAIMER_P5152);
         check(switchToCarPlay.getValue() != before, "history entry presses Switch to Apple CarPlay");
         check(drawerPushes == pushes + 1, "stock enter action (popup drawers) still runs");
+        check("mobilephone: ".equals(urls.toString()), "history entry opens the CarPlay Phone app: " + urls);
 
         /* The same entry seen twice within a second flips the toggle once, not back. */
         int afterFirst = switchToCarPlay.getValue();
         smm.execEnterAction(services, DISCLAIMER_P5152);
-        check(switchToCarPlay.getValue() == afterFirst, "repeat within a second is dropped");
+        check(switchToCarPlay.getValue() == afterFirst, "repeat of the same entry is dropped");
+        check("mobilephone: ".equals(urls.toString()), "repeat of the same entry opens the app once: " + urls);
 
         /* CarPlay deactivated or gone: the popup's own buttons stay. */
-        resetPresses();
+        resetPresses(smm, services);
         showDisclaimer.setValue(0);
         before = switchToCarPlay.getValue();
         smm.execEnterAction(services, DISCLAIMER_P5152);
         check(switchToCarPlay.getValue() == before, "no press while choice 301049 is 0");
+        check(urls.length() == 0, "no CarPlay app opened while choice 301049 is 0: " + urls);
 
         /* Any other phone state: nothing. */
-        resetPresses();
+        resetPresses(smm, services);
         showDisclaimer.setValue(1);
         before = switchToCarPlay.getValue();
         smm.execEnterAction(services, OTHER_STATE);
@@ -90,13 +102,19 @@ public final class CarPlayDisclaimerSkipTest {
 
         /* A guarded entry (TEL into telCenter): the guard presses, the state entry that follows
          * is the same user action and must not flip the toggle back. */
-        resetPresses();
+        resetPresses(smm, services);
         before = switchToCarPlay.getValue();
         check(smm.checkGuard(GUARDED_ENTRY, 0), "stock guard 300002 branch 0 is taken while 301049 == 1");
         int afterGuard = switchToCarPlay.getValue();
         check(afterGuard != before, "guarded entry presses once");
         smm.execEnterAction(services, DISCLAIMER_P5152);
         check(switchToCarPlay.getValue() == afterGuard, "entry right after the guard press is not a second flip");
+        check("mobilephone: ".equals(urls.toString()), "guard and entry open the Phone app once: " + urls);
+
+        /* Leaving the popup ends the entry: coming back at once is a new one. */
+        smm.execExitAction(services, DISCLAIMER_P5152);
+        smm.execEnterAction(services, DISCLAIMER_P5152);
+        check(switchToCarPlay.getValue() != afterGuard, "a new entry after leaving the popup presses again");
 
         if (failures > 0) {
             System.out.println("CarPlayDisclaimerSkipTest: " + failures + " failure(s)");
@@ -195,11 +213,13 @@ public final class CarPlayDisclaimerSkipTest {
         return null;
     }
 
-    /* Each case starts outside CarPlayDisclaimerSkip's one-second repeat window. */
-    private static void resetPresses() throws Exception {
+    /* Each case starts outside CarPlayDisclaimerSkip's one-second repeat window, with the popup state left. */
+    private static void resetPresses(CarPlayPhoneSMM smm, SMServices services) throws Exception {
+        smm.execExitAction(services, DISCLAIMER_P5152);
         Field f = CarPlayDisclaimerSkip.class.getDeclaredField("lastPress");
         f.setAccessible(true);
         f.setLong(null, 0L);
+        urls.setLength(0);
     }
 
     private static int getInt(Object o, String name) throws Exception {

@@ -180,12 +180,32 @@ def main() -> None:
             "CP_DEVICE_ID": "2C:DC:AD:56:64:3E",
         }
 
-        # 3. Refresh AP password while preserving user-pinned PAIR/MODEL/MONITOR
+        # MHI2_TW_AU276_P0901 writes Channel=11,4. Only the first field is the channel.
+        for value, expected in (
+            ("11,4", "11"), ("6,2", "6"), (6, "6"), ("11,", "11"),
+            ("1,2", "1"), ("13,4", "13"),
+        ):
+            make_uaputl_cfg(cfg, ssid, secret, value)
+            original_cfg = cfg.read_bytes()
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            assert res.returncode == 0, (value, res.returncode, res.stderr)
+            assert read_sh_vars(out_env, ["CP_CHANNEL"])["CP_CHANNEL"] == expected, value
+            assert cfg.read_bytes() == original_cfg, value
+
+        original = out_env.read_bytes()
+        for value in ("0,4", "14,4", ",4", "6x"):
+            make_uaputl_cfg(cfg, ssid, secret, value)
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            assert res.returncode == 75, (value, res.returncode, res.stderr)
+            assert out_env.read_bytes() == original, value
+
+        # 3. Refresh AP password while preserving user-pinned PAIR/MODEL/MONITOR/VEHICLE_DISPLAY_NAME
         out_env.write_text(
             "export CP_MODEL='CustomMHI2Q'\n"
             "export CP_PAIRING_ID='pin-123'\n"
             "export CP_IE_MONITOR_SECONDS='15'\n"
             "export CP_IE_INDEX='3'\n"
+            "export CP_VEHICLE_DISPLAY_NAME='Audi RS5'\n"
         )
         new_secret = "NewStrongPass2026"
         make_db(db, new_secret, "10.173.189.1", "2c:dc:ad:56:64:3e")
@@ -198,6 +218,7 @@ def main() -> None:
         got = read_sh_vars(out_env, [
             "CP_SSID", "CP_PASSPHRASE", "CP_CHANNEL",
             "CP_MODEL", "CP_PAIRING_ID", "CP_IE_MONITOR_SECONDS", "CP_IE_INDEX",
+            "CP_VEHICLE_DISPLAY_NAME",
         ])
         assert got["CP_SSID"] == "Audi_MMI_NEW"
         assert got["CP_PASSPHRASE"] == new_secret
@@ -206,6 +227,7 @@ def main() -> None:
         assert got["CP_PAIRING_ID"] == "pin-123"
         assert got["CP_IE_MONITOR_SECONDS"] == "15"
         assert got["CP_IE_INDEX"] == "3"
+        assert got["CP_VEHICLE_DISPLAY_NAME"] == "Audi RS5"
 
         # 4. PBKDF2 mismatch fails closed
         make_uaputl_cfg(cfg, "Audi_MMI_NEW", new_secret, 6, bad_psk=True)
@@ -458,6 +480,11 @@ def main() -> None:
         assert "wireless_autoconf: wrote " in r_first.stderr, r_first.stderr
         r_second = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
         assert "wireless_autoconf: unchanged " in r_second.stderr, r_second.stderr
+        # The same content with a loose mode is written again, back to 0600.
+        out_env.chmod(0o644)
+        r_loose = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
+        assert "wireless_autoconf: wrote " in r_loose.stderr, r_loose.stderr
+        assert out_env.stat().st_mode & 0o777 == 0o600
 
         # 17. wireless_runtime --check-lock detects an active lock and wireless_si_runtime.sh
         # backs off cleanly before running wireless_autoconf.

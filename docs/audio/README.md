@@ -225,7 +225,7 @@ Run **CarPlay-RGI → Save logs to SD**. In `carplay_logs/NNN/`, check each laye
 3. **Runtime.** In `audio/dio_audio_env.txt`, expect `AUDIO_SPATIAL_ATMOS=1`,
    `AUDIO_SPATIAL_ATMOS_MODE=passthrough` and `AUDIO_UPMIX_PROFILE=clear_512` for
    discrete height output. Stock external amplifiers use `stock_51` and six channels.
-   Older captures can contain the Wi-Fi passphrase in this file. Redact it before sharing.
+   Captures from before 1.9 can contain the Wi-Fi passphrase in this file. Redact it before sharing.
 4. **Playback.** In `tmp/carplay_hook.log`, a buffered stream setup with
    `formatIndex=66 output=8ch` means the phone requested APAC 5.1.2 and the MMI
    configured eight channels. Index 65 indicates APAC 5.1. An eight-channel output
