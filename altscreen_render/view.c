@@ -21,6 +21,18 @@ int altr_cluster_view(const char *text, const altr_view_t *defaults, int most, a
     return valid;
 }
 
+int altr_canvas_from_record(const char *text, altr_view_t *v) {
+    int w, h;
+    char extra;
+    if (!text || !v || sscanf(text, "%d %d %c", &w, &h, &extra) != 2) return 0;
+    if ((w & 1) || (h & 1) || w < v->out_w || h < v->out_h || w > 1920 || h > 1088) return 0;
+    if ((long)w * v->out_h != (long)h * v->out_w) return 0;
+    v->stream_w = v->view_w = w;
+    v->stream_h = v->view_h = h;
+    v->crop_x = v->crop_y = 0;
+    return 1;
+}
+
 int altr_view_from_record(const char *text, int out_w, int out_h, altr_view_t *v) {
     int sw, sh, vw, vh;
     char extra;

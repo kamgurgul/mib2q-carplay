@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c, msg)                  \
@@ -126,6 +127,30 @@ int main(void) {
               "MOST CarPlay software path cropped the frame");
         altr_cluster_view(NULL, &cp, 0, &v);
         CHECK(altr_view_out_w(&v) == 1440 && altr_view_out_h(&v) == 540, "CarPlay FPK window changed");
+    }
+
+    /* CarPlay map scale: a larger picture of the cockpit's shape, shown whole in the same window. */
+    {
+        altr_view_t defaults = {1440, 540, 0, 0, 1440, 540, 1440, 540}, big = defaults, v;
+        static const char *const bad[] = {"",         "1920",     "1920 720 0", "1920 1080", "1921 720",
+                                          "1280 480", "2560 960", "-1920 -720", "x"};
+        size_t i;
+        CHECK(altr_canvas_from_record("1920 720\n", &big) == 1 && big.stream_w == 1920 && big.stream_h == 720 &&
+                  big.view_w == 1920 && big.view_h == 720 && big.crop_x == 0 && big.crop_y == 0 &&
+                  altr_view_out_w(&big) == 1440 && altr_view_out_h(&big) == 540,
+              "1920x720 not shown whole in the 1440x540 window");
+        altr_cluster_view(NULL, &big, 1, &v);
+        CHECK(v.stream_w == 1920 && v.view_w == 1920 && v.view_h == 720 && v.out_w == 800 && v.out_h == 298,
+              "scaled CarPlay on MOST");
+        in = frame(1920, 720);
+        CHECK(!altr_frame_crop(&in, &big, &out) && out.y == Y && out.width == 1920 && out.height == 720,
+              "scaled CarPlay software path cropped the frame");
+        CHECK(altr_canvas_from_record("1792 672\n", &big) == 1 && big.view_w == 1792 && big.view_h == 672, "1792x672");
+        CHECK(altr_canvas_from_record("1440 540\n", &big) == 1 && !memcmp(&big, &defaults, sizeof(big)),
+              "the built-in size is not the default view");
+        CHECK(altr_canvas_from_record(NULL, &big) == 0, "missing record accepted");
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+            CHECK(altr_canvas_from_record(bad[i], &big) == 0 && !memcmp(&big, &defaults, sizeof(big)), bad[i]);
     }
 
     /* A smaller picture than the view (phone fell back to 720p) is shown whole. */

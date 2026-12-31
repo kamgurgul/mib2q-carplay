@@ -34,7 +34,7 @@ awk '
         rows++
         total++
     }
-    END { if (pages != 11 || main_buttons != 2 || total != 44 || dab != 2 || park != 1 || !rows) exit 1 }
+    END { if (pages != 11 || main_buttons != 2 || total != 45 || dab != 2 || park != 1 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -167,6 +167,15 @@ for sh in $shells; do
         grep -q "cockpit DPI for next connection: $dpi$" "$T/out" || fail "$sh" "cockpit DPI status"
     done
     rm -f "$T/st/root/aa_main.dpi"
+    grep -q '/cluster_scale.sh"' "$G/mib2q-carplay.esd" \
+        && grep -q 'run.sh cluster_scale$' "$G/scripts/carplay/cluster_scale.sh" || fail "$sh" "cluster scale button"
+    for picture in "1792 672" "1920 720" stock; do
+        "$sh" "$T/toggle.sh" cluster_scale > "$T/out" || fail "$sh" "cluster scale switch"
+        actual=$(cat "$T/st/root/mibr-carplay111-scale" 2>/dev/null) || actual=stock
+        [ "$actual" = "$picture" ] || fail "$sh" "cluster scale expected $picture"
+        CP_TMP=$T/st/tmp CP_ROOT=$T/st/root "$sh" "$R" status > "$T/out"
+        grep -q "cluster map picture for next connection: $picture$" "$T/out" || fail "$sh" "cluster scale status"
+    done
     grep -q '/aa_audio_probe.sh"' "$G/mib2q-carplay.esd" \
         && grep -q 'run.sh aa_audio_probe$' "$G/scripts/carplay/aa_audio_probe.sh" \
         || fail "$sh" "missing audio probe button or dispatcher action"

@@ -425,10 +425,16 @@ static int g_alt_port = ALT111_DEFAULT_PORT;
 static int g_tee_port = 19820;
 static int g_width = ALT111_DEFAULT_WIDTH;
 static int g_height = ALT111_DEFAULT_HEIGHT;
+static int g_scaled; /* g_width x g_height comes from g_scale_path */
 static int g_width_mm = ALT111_DEFAULT_WIDTH_MM;
 static int g_height_mm = (ALT111_DEFAULT_WIDTH_MM * ALT111_DEFAULT_HEIGHT) / ALT111_DEFAULT_WIDTH;
 static int g_fps = 30;
 static const char *g_fps_override_path = "/mnt/app/root/mibr-carplay111-fps";
+/* Larger iPhone picture, shrunk into the same cockpit window by altscreen_render: smaller text
+ * and icons, more map. "1920 720" or "1792 672"; no file = the built-in size. Read once when
+ * dio_manager starts. The size in use is published for the renderer, so both always agree. */
+static const char *g_scale_path = "/mnt/app/root/mibr-carplay111-scale";
+static const char *g_stream_record_path = "/tmp/carplay_cluster_stream";
 /* Cap over Wi-Fi only (5..60); see wireless_max_fps(). */
 static const char *g_wireless_fps_path = "/mnt/app/root/mibr-carplay111-wireless-fps";
 static const char *g_physical_override_path = "/mnt/app/root/mibr-carplay111-physical";
@@ -1097,6 +1103,19 @@ static int wireless_max_fps(void) {
 static const char *g_safearea_small_config_path = "/mnt/app/root/mibr-carplay111-safearea-small.conf";
 static const char *g_safearea_sport_config_path = "/mnt/app/root/mibr-carplay111-safearea-sport.conf";
 
+/* SafeAreas (built-in and .conf) are measured on the built-in canvas. Bring one to the canvas
+ * asked from the iPhone, on even pixels and inside it. */
+static void scale_safearea(int bw, int bh, int *x, int *y, int *w, int *h) {
+    int x2, y2;
+    if (bw <= 0 || bh <= 0 || (bw == g_width && bh == g_height)) return;
+    x2 = ((*x + *w) * g_width / bw) & ~1;
+    y2 = ((*y + *h) * g_height / bh) & ~1;
+    *x = (*x * g_width / bw + 1) & ~1;
+    *y = (*y * g_height / bh + 1) & ~1;
+    *w = x2 - *x;
+    *h = y2 - *y;
+}
+
 static const char *view_area_name(int view) {
     return view == 2 ? "sport" : (view ? "classic" : "wide");
 }
@@ -1106,18 +1125,20 @@ static const char *view_area_name(int view) {
 static void load_safearea_config(int view, int *x, int *y, int *w, int *h) {
     char b[192];
     int fd, n;
-    int tx = 0, ty = 0, tw = g_width, th = g_height;
+    /* The canvas the numbers below were measured on. */
+    int bw = g_scaled ? ALT111_DEFAULT_WIDTH : g_width, bh = g_scaled ? ALT111_DEFAULT_HEIGHT : g_height;
+    int tx = 0, ty = 0, tw = bw, th = bh;
     const char *path =
         view == 2 ? g_safearea_sport_config_path : (view ? g_safearea_small_config_path : g_safearea_config_path);
 
     if (!x || !y || !w || !h) return;
     *x = 0;
     *y = 0;
-    *w = g_width;
-    *h = g_height;
+    *w = bw;
+    *h = bh;
 #ifdef ALT111_DEFAULT_SAFE_W
     /* Built-in default only while the canvas is the one it was measured on. */
-    if (g_width == ALT111_DEFAULT_WIDTH && g_height == ALT111_DEFAULT_HEIGHT) {
+    if (bw == ALT111_DEFAULT_WIDTH && bh == ALT111_DEFAULT_HEIGHT) {
         if (view == 2) {
             *x = ALT111_DEFAULT_SPORT_SAFE_X;
             *y = ALT111_DEFAULT_SPORT_SAFE_Y;
@@ -1138,28 +1159,29 @@ static void load_safearea_config(int view, int *x, int *y, int *w, int *h) {
 #endif
 
     fd = open(path, O_RDONLY);
-    if (fd < 0) return;
+    if (fd < 0) goto out;
     n = (int)read(fd, b, sizeof(b) - 1u);
     close(fd);
-    if (n <= 0) return;
+    if (n <= 0) goto out;
     b[n] = '\0';
 
     if (sscanf(b, "x=%d\ny=%d\nw=%d\nh=%d", &tx, &ty, &tw, &th) != 4) {
         logf_u2("GEN2 SafeArea config invalid path=%s; using the built-in SafeArea", path);
-        return;
+        goto out;
     }
 
-    if (tx < 0 || ty < 0 || tw < 1 || th < 1 || tx >= g_width || ty >= g_height || tx + tw > g_width ||
-        ty + th > g_height) {
+    if (tx < 0 || ty < 0 || tw < 1 || th < 1 || tx >= bw || ty >= bh || tx + tw > bw || ty + th > bh) {
         logf_u2("GEN2 SafeArea config out-of-range x=%d y=%d w=%d h=%d full=%dx%d; using the built-in SafeArea", tx, ty,
-                tw, th, g_width, g_height);
-        return;
+                tw, th, bw, bh);
+        goto out;
     }
 
     *x = tx;
     *y = ty;
     *w = tw;
     *h = th;
+out:
+    scale_safearea(bw, bh, x, y, w, h);
 }
 
 static const char *nav_surface_url(char *surface, size_t surface_cap) {
@@ -5458,6 +5480,61 @@ static void gen2_install_inline_hooks(void) {
 }
 #endif
 
+#ifdef ALT111_TARGET_MHI2Q
+/* Only sizes of the cockpit's shape that the unit's decoder is known to take. */
+static void load_canvas_scale(void) {
+    char b[32];
+    int fd, w = 0, h = 0;
+    ssize_t n;
+
+    g_scaled = 0;
+    fd = open(g_scale_path, O_RDONLY);
+    if (fd < 0) return;
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return;
+    b[n] = '\0';
+    if (sscanf(b, "%d %d", &w, &h) != 2 || !((w == 1920 && h == 720) || (w == 1792 && h == 672))) {
+        logf_u2("GEN2 scale ignored: want 1920 720 or 1792 672");
+        return;
+    }
+    if (g_width != 1440 || g_height != 540) return; /* another canvas was set on purpose */
+    g_width = w;
+    g_height = h;
+    g_scaled = 1;
+}
+
+/* "w h" of the picture asked from the iPhone, for altscreen_render. As for the Android Auto
+ * record: /tmp is /dev/shmem on the unit (no rename), so a fixed-size record is overwritten
+ * without truncating it. */
+static int publish_stream_record(void) {
+    char b[sizeof("1920 1080\n")];
+    int fd, n = snprintf(b, sizeof(b), "%4d %4d\n", g_width, g_height), ok;
+
+    if (n != (int)sizeof(b) - 1) return -1;
+    fd = open(g_stream_record_path, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return -1;
+    ok = pwrite(fd, b, (size_t)n, 0) == n;
+    if (close(fd) != 0) ok = 0;
+    return ok ? 0 : -1;
+}
+
+/* Before the tee listens, and only in the process that serves CarPlay: dio_manager's helpers
+ * inherit the preload and must not touch the record of a running session. */
+static int publish_canvas(void) {
+    int err;
+    if (publish_stream_record() == 0) return 0;
+    err = errno;
+    unlink(g_stream_record_path); /* no record = the built-in size; leave no older one behind */
+    if (!g_scaled) return 0;
+    logf_u2("GEN2 scale off: cannot write %s errno=%d", g_stream_record_path, err);
+    g_width = ALT111_DEFAULT_WIDTH;
+    g_height = ALT111_DEFAULT_HEIGHT;
+    g_scaled = 0;
+    return gen2_configure_profile();
+}
+#endif
+
 /*
  * Deferred runtime start (threads, dlsym, servers). Runs once from the first
  * interposed AirPlay call, never from the ELF constructor, so no pthread or
@@ -5475,6 +5552,11 @@ static void gen2_runtime_start(void) {
         return;
     }
     gen2_resolve_stock_targets();
+    if (publish_canvas() != 0) {
+        g_enabled = 0;
+        publish_state("error");
+        return;
+    }
     if (gen2_start_workers() != 0) {
         g_enabled = 0;
         publish_state("error");
@@ -5525,6 +5607,9 @@ __attribute__((constructor)) static void altscreen111_init(void) {
     g_capture_port = env_i("ALTSCREEN111_CAPTURE_PORT", 19823);
     g_width = env_i("ALTSCREEN111_WIDTH", ALT111_DEFAULT_WIDTH);
     g_height = env_i("ALTSCREEN111_HEIGHT", ALT111_DEFAULT_HEIGHT);
+#ifdef ALT111_TARGET_MHI2Q
+    load_canvas_scale();
+#endif
     /* Physical geometry defaults are per-target (ALT111_DEFAULT_* block). */
     g_width_mm = env_i("ALTSCREEN111_WIDTH_MM", ALT111_DEFAULT_WIDTH_MM);
     g_height_mm = env_i("ALTSCREEN111_HEIGHT_MM",

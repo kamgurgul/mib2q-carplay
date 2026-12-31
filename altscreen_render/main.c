@@ -33,6 +33,8 @@
  *   ALTR_AA_CROP_X / ALTR_AA_CROP_Y  AA view origin (default: centred)
  *   ALTR_AA_STREAM_FILE  the hook's stream record (default /tmp/aa_cluster_stream),
  *                        read at each AA tee connection; replaces the three above
+ *   ALTR_CP_STREAM_FILE  size of CarPlay's picture, from its hook (default
+ *                        /tmp/carplay_cluster_stream), read at each CarPlay tee connection
  *   ALTR_WIDTH      cluster surface width  (default 1440)   [QNX]
  *   ALTR_HEIGHT     cluster surface height (default 540)    [QNX]
  *   ALTR_DISPLAYABLE_ID (default 99)                         [QNX]
@@ -172,6 +174,7 @@ struct source {
     altr_view_t default_view;   /* startup geometry, independent of the last window size */
     altr_view_t view;           /* what this stream shows in window 99 */
     const char *stream_file;    /* Android Auto only. CarPlay always uses the whole picture. */
+    const char *canvas_file;    /* CarPlay only: size of the whole picture, written by its hook. */
     int live_timeout_ms;        /* .live removed this long after the last shown picture; 0 = never while connected */
     const char *hw_off_marker;  /* persistent "hardware decode off" switch */
     const char *hw_off_boot;    /* the same for this boot (/tmp) */
@@ -901,14 +904,23 @@ static void omx_probe_poll(const struct app *a) {
 /* Rebuild from the source defaults on every connection. A changed geometry
  * invalidates a suspended decoder or frozen picture from the previous connection. */
 static int view_refresh(struct source *s, int most) {
-    altr_view_t v;
+    altr_view_t v, def = s->default_view;
     char line[64] = {0};
     FILE *f = s->stream_file ? fopen(s->stream_file, "r") : NULL;
     if (f) {
         if (!fgets(line, sizeof(line), f)) line[0] = 0;
         fclose(f);
     }
-    if (!altr_cluster_view(line[0] ? line : NULL, &s->default_view, most, &v) && line[0])
+    if (s->canvas_file) {
+        char c[32] = {0};
+        f = fopen(s->canvas_file, "r");
+        if (f) {
+            if (!fgets(c, sizeof(c), f)) c[0] = 0;
+            fclose(f);
+        }
+        altr_canvas_from_record(c, &def);
+    }
+    if (!altr_cluster_view(line[0] ? line : NULL, &def, most, &v) && line[0])
         fprintf(stderr, "altscreen_render: %s stream record '%.40s' not usable; default view\n", s->name, line);
     if (!memcmp(&v, &s->view, sizeof(v))) return 0;
     s->view = v;
@@ -924,6 +936,7 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
 
     src[*nsrc].name = "carplay";
     src[*nsrc].stream_file = NULL;
+    src[*nsrc].canvas_file = env_s("ALTR_CP_STREAM_FILE", "/tmp/carplay_cluster_stream");
     src[*nsrc].port = env_i("ALTR_TEE_PORT", 19820);
     src[*nsrc].view.stream_w = src[*nsrc].view.view_w = surface_w;
     src[*nsrc].view.stream_h = src[*nsrc].view.view_h = surface_h;
@@ -954,6 +967,7 @@ static void sources_init(struct source *src, int *nsrc, int surface_w, int surfa
     }
     src[*nsrc].name = "android-auto";
     src[*nsrc].stream_file = env_s("ALTR_AA_STREAM_FILE", "/tmp/aa_cluster_stream");
+    src[*nsrc].canvas_file = NULL;
     src[*nsrc].port = env_i("ALTR_AA_TEE_PORT", 19821);
     src[*nsrc].view.stream_w = sw;
     src[*nsrc].view.stream_h = sh;

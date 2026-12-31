@@ -63,7 +63,7 @@ remove_marker() {
     done
 }
 
-# Android Auto density switches: cycle_dpi FILE STEP... goes stock (no file) -> each STEP -> stock.
+# Android Auto density and CarPlay scale switches: cycle_dpi FILE STEP... goes stock (no file) -> each STEP -> stock.
 # A value that is not a step (written by hand) goes back to stock. Sets $next.
 cycle_dpi() {
     dpi_file=$1
@@ -176,6 +176,8 @@ status_page() {
     echo "Android Auto MMI DPI for next connection: $dpi"
     dpi=$(cat "$RD/aa_cluster.dpi" 2>/dev/null) || dpi=stock
     echo "Android Auto cockpit DPI for next connection: $dpi"
+    picture=$(cat "$RD/mibr-carplay111-scale" 2>/dev/null) || picture=stock
+    echo "CarPlay cluster map picture for next connection: $picture"
     if aa_output_installed "$RD"; then
         mix=ON; measure=OFF
         [ ! -e "$RD/aa_upmix.off" ] || mix=OFF
@@ -477,6 +479,13 @@ case $ACT in
         # compass whatever the four switches above say; the small maps keep them.
         cluster_switch wideAll no "All map features (wide view only)"
         ;;
+    cluster_scale)
+        # The iPhone draws a larger picture and altscreen_render shrinks it into the same window.
+        # Read by the AltScreen hook when dio_manager starts, once per connection.
+        cycle_dpi /mnt/app/root/mibr-carplay111-scale "1792 672" "1920 720"
+        echo "CarPlay cluster map picture: $next. Reconnect the phone to apply."
+        echo "Stock is 1440 540. A larger picture shows more map with smaller text and icons."
+        ;;
     reacquire)
         # Test: re-send the cluster showUI in the running session, so iOS picks
         # which navigation app draws the VC map again (/tmp, consumed by the hook).
@@ -507,7 +516,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_park_mlan0|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_park_mlan0|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|cluster_scale|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac
