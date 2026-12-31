@@ -97,6 +97,10 @@ Keep the matching `-private` folder to yourself. It holds crash dumps and the or
 Run the full setup even if you already use 1.8. The **Install / update CarPlay** button in the 1.8
 menu skips the firmware check and doesn't add the new menu entries.
 
+If you use the experimental Android Auto UpMix package from 1.8 (`-aa-output8.zip`), stay on it for
+now or accept stereo in Android Auto. There is no 1.9 version of that package. CarPlay keeps its
+5.1.2 sound either way.
+
 The new features pass the host tests. Apart from the A4 B9 trial above, in-car testing is still
 pending, so please report what works and what doesn't. See the
 [full 1.9 changelog](https://github.com/kamgurgul/mib2q-carplay/blob/master/docs/release/CHANGELOG-1.9.md)

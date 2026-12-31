@@ -60,6 +60,8 @@ after `MHI2Q-2026-12-19` up to 2026-12-30. Host tests passed. In-car validation 
 - **[Saved logs without personal data](../deploy/install.md#-collect-logs).** Names, addresses, serial
   numbers and places become placeholders. Crash dumps and the rest go to `NNN-private/`.
 - **Rescue card in the release ZIP** under `extras/rescue-card/`. Prepare it before you install.
+- **No Android Auto UpMix package.** The experimental `-aa-output8` ZIP exists for 1.8 only. Installing
+  1.9 over it returns Android Auto to stereo and keeps CarPlay in 5.1.2.
 
 ## Wireless Android Auto
 

@@ -241,10 +241,12 @@ recovery still need verification.
 1. Start from a working standard installation with CarPlay 5.1.2 audio: GEM
    status shows `AUDIO_AMP_MODE=external_512`. Leave the Android Auto cluster
    map ON.
-2. Install `mib2q-carplay-1.8-aa-output8.zip` like a
+2. Install `mib2q-carplay-1.8-aa-output8.zip` from the
+   [1.8 release](https://github.com/kamgurgul/mib2q-carplay/releases/tag/v1.8) like a
    [normal release](../../README.md#install) and reboot. The installer refuses
    a unit whose receiver, driver, calibration, model or backups don't match.
    Installers older than 1.8 may reject the new driver receipt.
+   There is no 1.9 version. Installing the standard 1.9 package removes the UpMix.
 3. Park, set the volume low and connect over USB. The package turns on Natural
    UpMix by itself. Buffering and DSP add 4,096 frames (85.33 ms at 48 kHz).
 4. Check music, pause, seek, navigation prompts and reconnecting. Stop if

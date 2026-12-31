@@ -266,7 +266,6 @@ under **Assets**:
 | File | Download it? |
 | --- | --- |
 | `mib2q-carplay-<version>.zip` | **Yes.** This is the only file you need |
-| `mib2q-carplay-<version>-aa-output8.zip` | No, unless you want to try the experimental [5.1.2 UpMix for Android Auto](docs/android-auto/spatial-audio.md#install-and-remove-the-output-package) on a matching car |
 | `hw301_v….tar` | Only to flash an [HW301 dongle](docs/deploy/hw301-dongle.md) |
 | `….sha256`, `hw301_SHA256SUMS.txt` | Optional, to check a download |
 | **Source code** (zip, tar.gz) | No. It contains no built files and can't be installed |
