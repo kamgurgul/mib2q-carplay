@@ -110,6 +110,29 @@ static int lanes_of(const buf *step, char *text) {
     }
     return aa_nav_state_lanes(st.b, st.n, text);
 }
+static int maneuver_of(int type, int exitn, int angle, int out[3]) {
+    buf m = {{0}, 0}, step = {{0}, 0}, st = {{0}, 0};
+    if (type >= 0) tagv(&m, 1, (uint64_t)type);
+    if (exitn >= 0) tagv(&m, 2, (uint64_t)exitn);
+    if (angle >= 0) tagv(&m, 3, (uint64_t)angle);
+    tagb(&step, 1, &m);
+    tagb(&st, 1, &step);
+    tagb(&st, 1, &step);
+    return nav_state_maneuver(st.b, st.n, out);
+}
+static void maneuvers(void) {
+    int o[3];
+    /* the raw values survive although legacy_event() maps both 0 and unlisted types to event 0 */
+    assert(maneuver_of(0, -1, -1, o) && o[0] == 0 && o[1] == -1 && o[2] == -1);
+    assert(maneuver_of(43, -1, -1, o) && o[0] == 43 && o[1] == -1 && o[2] == -1);
+    assert(legacy_event(0) == 0 && legacy_event(51) == 0);
+    assert(maneuver_of(32, 3, -1, o) && o[0] == 32 && o[1] == 3 && o[2] == -1);
+    assert(maneuver_of(33, 2, 180, o) && o[0] == 33 && o[1] == 2 && o[2] == 180);
+    assert(maneuver_of(-1, -1, -1, o) && o[0] == -1);
+    assert(!nav_state_maneuver((const unsigned char *)"", 0, o));
+    /* truncated maneuver: no read past the end */
+    assert(nav_state_maneuver((const unsigned char *)"\x0a\x04\x0a\x02\x08\xff", 6, o) && o[0] == -1);
+}
 static void lanes(void) {
     char text[NAV_LANES_BODY], rec[NAV_LANES_REC];
     unsigned char out[512];
@@ -257,6 +280,25 @@ int main(void) {
     n = state(42, "Home", -1, -1, out, NULL);
     L = parse(out, n);
     assert(L.f[3] == 19 && L.f[2] == 2);
+    /* 5b. #131: separate roundabout entry (43 CW, 45 CCW) and exit (44, 46), ferries with a side (47..50) */
+    {
+        static const int want[8][2] = {{11, 1}, {12, 1}, {11, 2}, {12, 2}, {16, 1}, {16, 2}, {17, 1}, {17, 2}};
+        int t;
+        for (t = 43; t <= 50; t++) {
+            n = state((unsigned)t, "High St", -1, -1, out, NULL);
+            assert(n > 0);
+            L = parse(out, n);
+            assert(L.f[3] == want[t - 43][0] && L.f[2] == want[t - 43][1] && !L.has[5] && !L.has[6]);
+        }
+        /* an exit number the phone does send is kept */
+        n = state(43, "High St", 3, -1, out, NULL);
+        L = parse(out, n);
+        assert(L.f[3] == 11 && L.f[5] == 3 && !L.has[6]);
+        /* past the table: unknown, no side */
+        n = state(51, "High St", -1, -1, out, NULL);
+        L = parse(out, n);
+        assert(L.f[3] == 0 && L.f[2] == 3);
+    }
     /* 6. legacy is always shorter than the new body it replaces (in-place rewrite) */
     {
         unsigned char in2[512];
@@ -305,6 +347,7 @@ int main(void) {
         L = parse(exact, n);
         assert(L.f[2] == 0);
     }
+    maneuvers();
     lanes();
     puts("aa_navxlate_test: PASS navxlate 0x8006->0x8004 (turn, roundabout exit/angle, depart fallback road, "
          "destination side), "

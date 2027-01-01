@@ -175,9 +175,9 @@ Cluster geometry may need calibration on other cluster layouts.
 | Firmware train | Main unit | Vehicles (reports) | Tested |
 | --- | --- | --- | --- |
 | `MHI2Q_ER_AUG22_P5152` | MU1329 | Audi A5 (F5), the development unit | all features |
-| `MHI2Q_ER_AUG22_P5092` | MU1329 | Audi A4 (B9) 2017 [#35][#35-a4], 2018 [#44], 2019 [#26]; Audi A5 (F5/B9, 2017) [#35], A5 45 TFSI (Australia, 2019) [#128]; Audi Q5 (FY, 2018) [#54]; model not given [#5] | releases 1.1 to 1.4.1; CarPlay wired and wireless (Baseus, Carlinkit, AAWireless TWO+, Ottocast Mini), Android Auto wired and via AAWireless TWO+ or Ottocast Mini, both with the cluster map (Google Maps, Waze); wide and classic layouts, wheel map zoom, Waze ETA. On 1.3.1 the Android Auto cluster map freezes for about 90 s at a time ([#44]) and Waze ETA needs the switch toggled after a reconnect ([#35]); 1.4 fixes both. On 1.8, a Galaxy S25 Ultra worked with wired and built-in wireless Android Auto. Waze appeared on the cluster over USB, and light and dark map modes worked on both connections ([#128]) |
+| `MHI2Q_ER_AUG22_P5092` | MU1329 | Audi A4 (B9) 2017 [#35][#35-a4], 2018 [#44], 2019 [#26]; Audi A5 (F5/B9, 2017) [#35], A5 45 TFSI (Australia, 2019) [#128]; Audi Q5 (FY, 2018) [#54]; Audi S5 Cabriolet (B9, 2018) [#136]; model not given [#5] | releases 1.1 to 1.4.1; CarPlay wired and wireless (Baseus, Carlinkit, AAWireless TWO+, Ottocast Mini), Android Auto wired and via AAWireless TWO+ or Ottocast Mini, both with the cluster map (Google Maps, Waze); wide and classic layouts, wheel map zoom, Waze ETA. On 1.3.1 the Android Auto cluster map freezes for about 90 s at a time ([#44]) and Waze ETA needs the switch toggled after a reconnect ([#35]); 1.4 fixes both. On 1.8, a Galaxy S25 Ultra worked with wired and built-in wireless Android Auto. Waze appeared on the cluster over USB, and light and dark map modes worked on both connections ([#128]). On 1.9, a Galaxy S26 Ultra worked with built-in wireless Android Auto, the cluster map and HUD guidance in a car whose USB socket only charges ([#136]) |
 | `MHI2Q_US_AUG22_P5087` | MU1316 | Audi A5 Sportback (B9, US, 2018) [#21], [#39]; Audi Q7 (4M, US) 2018 [#27], [#43], 2019 [#64]; Audi S5 Sportback (B9, US, 2019) [#41]; Audi RS5 Sportback (B9, Canada, 2019) [#34], [#45] | releases 1.1 to 1.3.1; wired CarPlay and Android Auto, both with the cluster map (Apple Maps, Google Maps, Waze; the wide and classic layouts fit the cluster), turn card, VC, Sport layout and HUD arrows, long-press switch to the Audi map, Siri on short press, CarPlay-RGI menu. Waze map zoom does not resize the map, and Waze shows no speed limit on the cluster map with the switch ON (Apple Maps does, [#64]). On 1.3.1 Apple Maps without a route keeps falling back to the Audi map ([#39]); 1.4 fixes it |
-| `MHI2Q_JP_AUG22_P1017` | MU1017 | Audi S4 (B9, 2018) [#74] | release 1.5 plus the Android Auto profile that is built in from 1.6; Android Auto wired and via Ottocast Mini, both with the cluster map (Google Maps). CarPlay not reported |
+| `MHI2Q_JP_AUG22_P1017` | MU1017 | Audi S4 (B9, 2018) [#74], [#138] | release 1.5 plus the Android Auto profile that is built in from 1.6, and 1.8; Android Auto wired and via Ottocast Mini, both with the cluster map (Google Maps). Japanese TV drops frames after phone guidance until a reboot ([#138]); 1.10 has a fix to test. While the phone map is on the cockpit, TV still freezes. CarPlay not reported |
 
 ### Firmware check
 
@@ -213,6 +213,8 @@ pairing and the Virtual Cockpit map remain unverified. We haven't checked the P1
 [#74]: https://github.com/kamgurgul/mib2q-carplay/issues/74
 [#127]: https://github.com/kamgurgul/mib2q-carplay/issues/127
 [#128]: https://github.com/kamgurgul/mib2q-carplay/issues/128
+[#136]: https://github.com/kamgurgul/mib2q-carplay/issues/136
+[#138]: https://github.com/kamgurgul/mib2q-carplay/issues/138
 
 ## Tested wireless adapters
 
@@ -460,6 +462,7 @@ Its buttons run byte-identical copies of the M.I.B. mods, stored on the unit in
 | Small-map SafeAreas ON / OFF | toggle between three ViewAreas (wide + classic + sport) and a single wide one (next CarPlay connect) | no |
 | Re-request cluster map | re-send the cluster request in the running session so iOS picks the map app again (test) | no |
 | Installed version, audio and cluster video status | Show the version, audio input and output, peak counters, decoder, frame and key-frame counters, stream-111 counters, recent Android Auto events and enabled options | no |
+| Turn arrow on the Audi map ON / OFF | Under **Cluster_map**, from 1.10, CarPlay and Android Auto. Default ON. Select OFF if the TV picture drops frames during phone guidance ([#138]). Road names, distance and HUD stay, and the phone map keeps its arrow. Some cockpits may leave the arrow box empty. Reconnect the phone to apply. | no |
 | Pause cluster map while hidden ON / OFF | opt-in, experimental, CarPlay and Android Auto: the phone stops the cluster stream while the cockpit shows another tab or the Audi map, and resumes when the phone map is back (applies at the next view change) | no |
 | HW decoder ON / OFF | toggle hardware H.264 decode for the cluster video, CarPlay and Android Auto (default ON; next phone connect) | no |
 | HW decoder 2-min delayed start ON / OFF | CarPlay and Android Auto decode in software for the first 2 minutes after an MMI start, then switch to hardware (default OFF: hardware at once). Turn on if the MMI freezes when the phone connects right after a start | no |

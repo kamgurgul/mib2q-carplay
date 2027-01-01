@@ -198,7 +198,7 @@ status_page() {
     map=phone
     [ "$(cat "$RD/cluster_map_source" 2>/dev/null)" = audi ] && map=Audi
     echo "cluster map choice (long roller press): $map"
-    for m in carplay_rgd_per_route cluster_video.pause_hidden aa_voice_short.on aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
+    for m in carplay_rgd_per_route cluster_audi_arrow.off cluster_video.pause_hidden aa_voice_short.on aa_cluster.keyframe_refocus_off aa_cluster.daynight aa_cluster.turncard_off aa_cluster.off \
              aa_cluster.uiconfig_legacy aa_cluster.insets aa_cluster.wireless_1080p aa_cluster.720p \
              mibr-carplay111-view.animation mibr-carplay111-viewareas.single; do
         [ -e "$RD/$m" ] && echo "set: $RD/$m"
@@ -406,6 +406,15 @@ case $ACT in
             "Cluster map paused while the cockpit hides it (opt-in, test). The last picture stays until the phone map is back." \
             "Cluster map keeps streaming while hidden (default)."
         ;;
+    audi_arrow)
+        # Both phone types. The arrow over the Audi map needs the patch's own cluster context (80) and
+        # with it the cockpit video encoder, which shares the video core with the TV tuner (issue
+        # #138). OFF: the Audi map stays stock's during phone guidance. Road names, distance and
+        # HUD go on, and the phone map keeps its arrow. Java reads it at each phone connection.
+        marker_toggle /mnt/app/root/cluster_audi_arrow.off \
+            "Turn arrow on the Audi map OFF. Reconnect the phone to apply. TV stays smooth during phone guidance. The cockpit may leave the arrow box empty." \
+            "Turn arrow on the Audi map ON (default). Reconnect the phone to apply."
+        ;;
     aa_park_mlan0)
         marker_toggle /mnt/app/root/aa_wireless.park_mlan0_off \
             "Pause idle Wi-Fi client OFF. A paused client normally resumes in about 6 seconds." \
@@ -507,7 +516,7 @@ case $ACT in
         echo "DONE. CarPlay-RGI menu removed; it disappears after the next reboot."
         ;;
     *)
-        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_park_mlan0|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
+        echo "usage: run.sh install|uninstall|logs|lsd|aa_extract|dab_check|dab_clear|verbose|status|altscreen_on|altscreen_off|rgd_enable|rgd_disable|rgd_per_route|aa_cluster_on|aa_cluster_off|aa_main_dpi|aa_cluster_dpi|aa_daynight|aa_park_mlan0|aa_refocus|aa_upmix|aa_measure|aa_audio_probe|audi_arrow|pause_hidden|touchpad_dpad_on|touchpad_dpad_off|grid|safearea|safearea_reset|singleview|cluster_maneuver|cluster_eta|cluster_speed|cluster_compass|cluster_wide_all|reacquire|hwdec|hwdelay|noasm|siri_short|aa_voice_short|omxprobe|remove_menu"
         exit 2
         ;;
 esac

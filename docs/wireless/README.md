@@ -170,6 +170,19 @@ Look for `[aa-wifi] parked idle mlan0` and `[aa-wifi] restored mlan0` in
 `tmp/carplay_wireless.log`. Compare the `getlog` counters in `wireless/uap0_state.txt`
 between saves from the same boot.
 
+## Android Auto stays on "Connecting"
+
+If a newly paired phone shows *Connecting to Android Auto* but never connects, restart the MMI once:
+**GEM → M.I.B. → Reboot unit**. On an S5 Cabriolet with P5092 the phone connected right after that
+([#136](https://github.com/kamgurgul/mib2q-carplay/issues/136)). Also check that:
+
+- the MMI hotspot is on and its network name is visible
+- the phone's own hotspot is off
+- *Connection to personal hotspot* is off in the MMI
+
+Built-in wireless Android Auto doesn't use the USB port, so it also works in a car whose USB socket
+only charges.
+
 ## Several phones, and Wi-Fi that comes back
 
 From 1.9 (from luka-dev, in-car testing pending):

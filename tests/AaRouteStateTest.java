@@ -82,6 +82,22 @@ public final class AaRouteStateTest {
         check(est.anglePresent && est.angle == 135, "estimated exit 6 CW capped short of a U-turn");
         est = AaManeuverMap.map(AaManeuverMap.EV_ROUNDABOUT_ENTER_AND_EXIT, 1, 0, 0);
         check(!est.anglePresent && est.type == AaManeuverMap.MT_ENTER_ROUNDABOUT, "no exit, no angle");
+        /* Issue #131: Waze's separate entry and exit, no number and no angle: a roundabout, not "follow the road". */
+        for (int side = 1; side <= 2; side++) {
+            est = AaManeuverMap.map(AaManeuverMap.EV_ROUNDABOUT_ENTER, side, 0, 0);
+            check(
+                    est.type == AaManeuverMap.MT_ENTER_ROUNDABOUT
+                            && est.junctionType == AaManeuverMap.JUNCTION_ROUNDABOUT
+                            && !est.anglePresent
+                            && !est.soft,
+                    "roundabout entry, side " + side);
+            est = AaManeuverMap.map(AaManeuverMap.EV_ROUNDABOUT_EXIT, side, 0, 0);
+            check(
+                    est.type == AaManeuverMap.MT_EXIT_ROUNDABOUT
+                            && est.drivingSide
+                                    == (side == 1 ? AaManeuverMap.DRIVING_SIDE_LEFT : AaManeuverMap.DRIVING_SIDE_RIGHT),
+                    "roundabout exit, side " + side);
+        }
 
         /* Lanes from the gal hook record: straight (not highlighted), right (highlighted). */
         String rec = "SQ5L1 3\nlanes=2\n1,0|5,1\nend=3\n";

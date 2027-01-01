@@ -19,6 +19,9 @@ import java.util.List;
  * handed back, so the encoder ran at 30 fps on the shared video core until the next reboot (Japanese DTV dropped frames
  * after one Android Auto session, also with the cluster map off).
  *
+ * <p>Issue #138: a Virtual Cockpit's stock HMI never sets a rate, so the hand-back there leaves the encoder off. 1.6 to
+ * 1.9 set 10 fps, which kept it running until the next reboot. Also the opt-out that never takes ctx 80.
+ *
  * <p>Runs the real ScreenModule worker against a display manager that records every write. White-box: relies by
  * reflection on ScreenModule.mapPreference / stockCtxRequest / stockRateRequest and NavReadyMarker.started. Update this
  * test when any of them is renamed.
@@ -176,18 +179,18 @@ public final class ScreenClusterHandbackTest {
         expect("disconnect after a hand-back wrote terminal 1 again");
 
         /* Cluster video on a unit where stock never asked for anything this boot (the A4/A5-class
-         * cluster sets no rate at all): ctx 74 at stock's full 10 fps, never our 30. */
+         * cluster sets no rate at all): ctx 74 with the encoder off, neither 10 fps nor our 30. */
         staticField("stockCtxRequest", Integer.valueOf(-1));
         staticField("stockRateRequest", Integer.valueOf(-1));
         check(screen.start(fw), "screen start (video)");
         ScreenModule.setAltScreenActive(true);
         expect("take-over for the phone map video", "ctx 72", "ctx 81", "fps 30");
         screen.stop();
-        expect("hand-back at disconnect", "fps 0", "ctx 74", "fps 10");
+        expect("hand-back at disconnect", "fps 0", "ctx 74");
         check(!ScreenModule.ownsClusterTerminal(), "terminal 1 still owned after disconnect");
 
         /* Transient 81 -> 74 before the worker ever switches away from stock: ownership must be
-         * released without touching terminal 1 (no forced 10 fps write). */
+         * released without touching terminal 1 (no forced rate write). */
         Object lock = getStaticField("LOCK");
         check(screen.start(fw), "screen start (transient)");
         synchronized (lock) {
@@ -224,16 +227,47 @@ public final class ScreenClusterHandbackTest {
                     midBlocked[1] = !ScreenModule.admitStockRate(1);
                 };
         screen.stop();
-        expect(
-                "mid-handback stock writes replayed before release",
-                "fps 0",
-                "ctx 74",
-                "fps 10",
-                "fps 0",
-                "ctx 76",
-                "fps 1");
+        expect("mid-handback stock writes replayed before release", "fps 0", "ctx 74", "fps 0", "ctx 76", "fps 1");
         check(midBlocked[0] && midBlocked[1], "mid-handback stock writes were not held under ownsTerminal");
         waitUnowned("terminal 1 still owned after mid-handback replay");
+
+        /* #138, "Turn arrow on the Audi map" OFF: guidance over the Audi map never takes terminal 1 and the
+         * layers stay stock's. The phone map still gets its arrow, and its end leaves the encoder off. */
+        staticField("stockCtxRequest", Integer.valueOf(-1));
+        staticField("stockRateRequest", Integer.valueOf(-1));
+        File arrowOff = new File(dir, "cluster_audi_arrow.off");
+        System.setProperty("carplay.cluster.audiArrowOffFile", arrowOff.getPath());
+        check(arrowOff.createNewFile() || arrowOff.isFile(), "marker not created");
+        check(screen.start(fw), "screen start (arrow off)");
+        ScreenModule.setRouteGuidanceActive(true);
+        ScreenModule.setNavActive(true);
+        expect("guidance with the arrow off wrote terminal 1");
+        check(!ScreenModule.ownsClusterTerminal(), "guidance with the arrow off owns terminal 1");
+        check(!ScreenModule.isNavActive(), "the patch's maneuver layers shown over stock's context");
+        check(ScreenModule.isRouteGuidanceShown(), "route-info press lost with the arrow off");
+        check(VcMapViewGate.onStockGalState(null, true), "GAL state held back without a chosen Audi map");
+        ScreenModule.setAltScreenActive(true);
+        expect("phone map during guidance, arrow off", "ctx 72", "ctx 82", "fps 30");
+        check(ScreenModule.isNavActive(), "no maneuver layers over the phone map");
+        ScreenModule.onSteeringWheelLongPress();
+        expect("Audi map chosen during guidance, arrow off", "fps 0", "ctx 74");
+        check(!ScreenModule.isNavActive(), "maneuver layers kept after the phone map left");
+        check(!VcMapViewGate.onStockGalState(null, true), "mobile-device layout covered the chosen Audi map");
+        ScreenModule.setNavActive(false);
+        check(VcMapViewGate.onStockGalState(null, true), "GAL gate kept after the route");
+        ScreenModule.onSteeringWheelLongPress();
+        expect("phone map again, no route", "ctx 72", "ctx 81", "fps 30");
+        screen.stop();
+        expect("disconnect, arrow off", "fps 0", "ctx 74");
+        /* The switch is read at the next session start, not in a running one. */
+        check(arrowOff.delete(), "marker not removed");
+        check(!ScreenModule.isNavActive(), "navActive leaked past disconnect");
+        check(screen.start(fw), "screen start (arrow on again)");
+        ScreenModule.setNavActive(true);
+        expect("arrow back on", "ctx 72", "ctx 80", "fps 30");
+        screen.stop();
+        expect("disconnect, arrow on", "fps 0", "ctx 74");
+        ScreenModule.setRouteGuidanceActive(false);
 
         /* #122: a colour MOST display has a single map window and no VC KDK
          * backings. Exercise the worker without publishing to the unit's /tmp. */
@@ -287,7 +321,7 @@ public final class ScreenClusterHandbackTest {
 
         System.out.println(
                 "ScreenClusterHandbackTest: stock-only session writes nothing, take-over at "
-                        + "30 fps, stock's context/rate restored, 10 fps fallback, transient release, "
-                        + "mid-handback replay PASS");
+                        + "30 fps, stock's context/rate restored, encoder off when stock set no rate, transient "
+                        + "release, mid-handback replay, arrow off the Audi map, MOST PASS");
     }
 }
