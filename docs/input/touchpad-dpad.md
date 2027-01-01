@@ -39,6 +39,11 @@ emits a `KEY_DPAD_*` press+release pair and subtracts the threshold from that ac
   item; a slow drag needs more travel.
 - A long drag emits **multiple ticks** (traverse several list items in one gesture); a diagonal drag
   emits both X and Y ticks when both accumulators cross.
+- **256-unit pads** (issue #126): stock knows pads of 1024 and of 256 units
+  (`getSquareTouchPadResolution()`: 1024 for keyboard types 5 and 6, 256 for the rest). The thresholds
+  are for 1024, so the coordinates of a 256 pad are multiplied by 4. Until 1.9 a full swipe there
+  moved one item. A coordinate above 256 proves stock's answer wrong for the pad, and it is then
+  read unscaled until the next MMI start. Not tried in a car yet.
 - Entering single-finger anchors without emitting and resets the accumulators so prior drift doesn't
   leak in.
 

@@ -20,7 +20,12 @@ public class TouchpadController {
      * Linear interpolation between the two regimes based on the
      * instantaneous per-sample speed (units per 100 ms).
      * DEAD_ZONE=30 swallows tiny wiggles before the first tick fires;
-     * after arm, only the current adaptive threshold matters. */
+     * after arm, only the current adaptive threshold matters.
+     *
+     * Stock knows pads of 1024 and of 256 units (by keyboard type, see
+     * AbstractTerminalModeConfiguration.getSquareTouchPadResolution).  A 256
+     * pad is scaled to these units: unscaled, a full swipe earned one tick
+     * (issue #126). */
     private static final int DPAD_THRESHOLD_FAST = 150;
     private static final int DPAD_THRESHOLD_SLOW = 200;
     /* Speed axis is "touchpad units per 100 ms" (integer; no doubles in
@@ -29,6 +34,8 @@ public class TouchpadController {
     private static final int SPEED_FAST = 300; /* ≥ → full sweep */
     private static final int SPEED_SLOW = 100; /* ≤ → full precision */
     private static final int DPAD_DEAD_ZONE = 30;
+    private static final int FINE_RESOLUTION = 1024;
+    private static final int COARSE_RESOLUTION = 256;
 
     /* Key codes the TouchSink knows how to translate back to Audi Key
      * objects.  Values are intentionally not the internal getKeyId()
@@ -77,6 +84,8 @@ public class TouchpadController {
     private int accumDy = 0;
     private boolean dpadArmed = false; /* true after we've left DEAD_ZONE */
     private long lastSampleMs = 0; /* timestamp of prev one-finger sample */
+    private int padScale = 1; /* raw coordinate -> 1024-unit pad */
+    private boolean finePadSeen = false; /* a coordinate no 256 pad can send: stock's answer is wrong here */
 
     /* ============================================================
      * Wiring
@@ -117,7 +126,20 @@ public class TouchpadController {
      * Public API — called from DSI patch
      * ============================================================ */
 
-    public synchronized void onOneFinger(int tpX, int tpY) {
+    /** Finger-down: stock's resolution of this pad. Anything but the coarse pad keeps the raw coordinates. */
+    public synchronized void onGestureStart(int resolution) {
+        padScale = resolution == COARSE_RESOLUTION && !finePadSeen ? FINE_RESOLUTION / COARSE_RESOLUTION : 1;
+    }
+
+    public synchronized void onOneFinger(int rawX, int rawY) {
+        if (padScale != 1 && (rawX > COARSE_RESOLUTION || rawY > COARSE_RESOLUTION)) {
+            finePadSeen = true;
+            padScale = 1;
+            prevCount = 0; /* anchor again in raw units */
+            Log.w(TAG, "touchpad reports " + rawX + "/" + rawY + " on a 256-unit pad: coordinates not scaled");
+        }
+        int tpX = rawX * padScale;
+        int tpY = rawY * padScale;
         long now = System.currentTimeMillis();
 
         if (prevCount != 1) {

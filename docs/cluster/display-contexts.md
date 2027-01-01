@@ -69,13 +69,13 @@ so two switches can never race:
 ```mermaid
 stateDiagram-v2
     accTitle: Context switch worker states
-    accDescr: Entering ctx 80 from stock bounces through context 72 with a settle delay and sets 30 fps; leaving ctx 80 stops the encoder, switches to the context stock last asked for and sets stock's last rate, or 10 fps.
+    accDescr: Entering ctx 80 from stock bounces through context 72 with a settle delay and sets 30 fps; leaving ctx 80 stops the encoder, switches to the context stock last asked for and sets stock's last rate. Without one the encoder stays off.
 
     direction LR
     [*] --> Stock
     Stock --> Bounce72: enter ctx 80 (terminal 1 was stock's)
     Bounce72 --> Ctx80: settle 180ms, switchContext(80), setUpdateRate(30)
-    Ctx80 --> Stock: setUpdateRate(0) -> switchContext(stock's last) -> setUpdateRate(stock's last, else 10)
+    Ctx80 --> Stock: setUpdateRate(0) -> switchContext(stock's last) -> setUpdateRate(stock's last, else off)
 ```
 
 - `desiredCtx = (connected && navActive) ? 80 : 74` - pure function, worker converges to it
@@ -88,8 +88,19 @@ stateDiagram-v2
   `DisplayManagerMIB2High` hold back stock's `switchContext` / `setUpdateRate` on terminal 1. It
   records them (stock contexts < 80 only, because `setKDKVisible` re-sends the current context),
   and the hand-back applies the last ones. Stock asks for 10 / 1 / 0 fps
-  (`CombiMapController`); the A4/A5-class cockpit (KDK via displayables) asks for none, so the
-  hand-back falls back to 10.
+  (`CombiMapController.updateFrameRate`), but only when `sysConst(541) != 2`.
+- **No stock rate = encoder off** (issue #138). The A4/A5-class cockpit (KDK via displayables,
+  541 = 2) never sets a rate, and until a session takes terminal 1 `isoTX2` in `sloginfo_mmx`
+  shows no encoded frame at all (eight saves that cover the whole boot). So the hand-back there is
+  `setUpdateRate(0)`, context, and nothing more. 1.6 to 1.9 set 10 fps instead: the encoder then ran
+  until the next reboot (exactly 10.0 frames/s in save 035, also while no phone was connected)
+  and Japanese DTV kept dropping frames. A colour MOST cluster (541 = 1) keeps the 10 fps fallback.
+- **Turn arrow on the Audi map OFF** (`/mnt/app/root/cluster_audi_arrow.off`, GEM, read at every
+  session start): ctx 80 is never wanted, so guidance over the Audi map leaves terminal 1 to stock.
+  `isNavActive()` is then false until the phone map is up, which keeps the KDK layers stock's. BAP
+  guidance goes on. ctx 80 itself is what starves DTV on MU1017, at 10 fps as well as at 30 and
+  with the VC on another tab (car test in #138). 82 is still used over the phone map. On other cars
+  the VC may leave the arrow box empty ([native-arrows](native-arrows.md)), so the default is ON.
 - `navActive` is set by `RouteGuidance` on a successful BAP start ([rgd-activation](../rgd/rgd-activation.md)). On route end
   `setNavActive(false)` keeps it true (`navHidePending`) while `ClusterLayerController.isKdkVisible()`,
   i.e. while the VC is still fading its KDK out; `onVcKdkVisibility(false)` (FctID 44) then releases it.

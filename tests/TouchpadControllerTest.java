@@ -51,6 +51,32 @@ public final class TouchpadControllerTest {
         check(!first.keys.isEmpty(), "slow diagonal-drift swipe moved nothing");
         for (Integer key : first.keys)
             check(key.intValue() == TouchpadController.KEY_DPAD_UP, "drift emitted a sideways key " + key);
+        /* #126: the same physical swipe on a 256-unit pad earns what it earns on a 1024-unit one. */
+        int[] swipe = new int[2];
+        for (int pad = 0; pad < 2; pad++) {
+            int unit = pad == 0 ? 4 : 1;
+            input.onTouchEnd();
+            first.keys.clear();
+            input.onGestureStart(256 * unit);
+            input.onOneFinger(20 * unit, 128 * unit);
+            input.onOneFinger(240 * unit, 128 * unit);
+            swipe[pad] = first.keys.size();
+            for (Integer key : first.keys)
+                check(key.intValue() == TouchpadController.KEY_DPAD_RIGHT, "wrong direction on pad " + pad);
+        }
+        check(swipe[0] >= 4 && swipe[0] == swipe[1], "pads differ: 1024 -> " + swipe[0] + ", 256 -> " + swipe[1]);
+        /* Stock says 256, the pad sends more: raw coordinates, with no jump at the change of scale. */
+        input.onTouchEnd();
+        first.keys.clear();
+        input.onGestureStart(256);
+        input.onOneFinger(250, 100);
+        input.onOneFinger(260, 100);
+        check(first.keys.isEmpty(), "change of scale emitted a key");
+        input.onTouchEnd();
+        input.onGestureStart(256);
+        input.onOneFinger(100, 100);
+        input.onOneFinger(160, 100);
+        check(first.keys.isEmpty(), "a pad known to be fine was scaled again");
         int oldCount = first.keys.size();
         input.setTouchSink(null);
         input.onOneFinger(0, 0);
@@ -63,7 +89,7 @@ public final class TouchpadControllerTest {
         input.onTouchEnd();
         input.setTouchSink(null);
         System.out.println(
-                "TouchpadControllerTest: jitter, four directions, repeated ticks, sideways drift and sink reconnect"
-                        + " PASS");
+                "TouchpadControllerTest: jitter, four directions, repeated ticks, sideways drift, 256-unit pad and"
+                        + " sink reconnect PASS");
     }
 }

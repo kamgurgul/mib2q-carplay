@@ -26,6 +26,7 @@ logs|logs|Save logs to SD (+ verbose on)
 screen|Cluster_map
 altscreen_on|altscreen_on|Cluster video (AltScreen) ON
 altscreen_off|altscreen_off|Cluster video (AltScreen) OFF
+audi_arrow|audi_arrow|Turn arrow on the Audi map ON / OFF (toggle, CarPlay + Android Auto, next connect, default ON)
 cluster_maneuver|cluster_maneuver|Cluster map turn card ON / OFF (toggle, CarPlay, default ON)
 cluster_eta|cluster_eta|Cluster map ETA ON / OFF (toggle, CarPlay, default OFF)
 cluster_speed|cluster_speed|Cluster map speed limit ON / OFF (toggle, CarPlay, default OFF)

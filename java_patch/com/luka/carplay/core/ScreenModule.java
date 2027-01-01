@@ -13,7 +13,9 @@
  * that the main screen's decoders share) runs at 30 fps only on our contexts.  Until 1.6 the
  * first session start forced ctx 74 + 30 fps and never handed back, so the encoder ran at 30 fps
  * until the next reboot, also with the Android Auto cluster map off: Japanese DTV dropped frames
- * after one Android Auto session.  Stock never asks for more than 10 fps on terminal 1.
+ * after one Android Auto session.  Stock never asks for more than 10 fps on terminal 1, and on a
+ * Virtual Cockpit it asks for none: the encoder is off until we start it, so the hand-back turns
+ * it off again (issue #138; 1.6 to 1.9 left it at 10 fps, which kept the DTV frame drops).
  *
  * The context tables (dc[80]) are declared to the native compositor at init in
  * DisplayManagerMIB2High; getMappedInternalContext is identity on MIB2High, so
@@ -48,10 +50,13 @@ public final class ScreenModule implements Module {
     private static final long CONTEXT_RECONCILE_MS = 250L;
     private static final int CLUSTER_FPS =
             30; /* cluster encoder rate on OUR contexts; MOST/encoder may cap below this */
-    /* Hand-back rate when stock never set one this boot.  Stock CombiMapController's FPS_FULL, the
-     * highest rate stock ever asks for on terminal 1 (10/1/0).  On the A4/A5-class cluster
-     * (KDK via displayables) stock sets none at all, so the native default is unknown. */
+    /* Colour MOST cluster only: stock CombiMapController's FPS_FULL, the highest rate stock asks for
+     * on terminal 1 (10/1/0).  Our MOST picture runs at it, and it is the hand-back rate there when
+     * stock has not set one yet this boot.  See stockRate() for the Virtual Cockpit. */
     private static final int STOCK_CLUSTER_FPS = 10;
+    /* GEM "Turn arrow on the Audi map" OFF (issue #138): ctx 80 is never taken, so phone guidance over
+     * the Audi map leaves the cluster encoder alone.  Read at every session start. */
+    private static final String AUDI_ARROW_OFF_FILE = "/mnt/app/root/cluster_audi_arrow.off";
     private static final int KOMBI_TYPE_G24 = 4;
 
     private static final Object LOCK = new Object();
@@ -147,6 +152,8 @@ public final class ScreenModule implements Module {
     private static volatile boolean altScreenActive = false; /* altscreen_render live video */
     /* Retain the profile through stop() for the asynchronous stock hand-back. */
     private static volatile boolean mostMap;
+    /* False = no maneuver plane over the Audi map (AUDI_ARROW_OFF_FILE). Kept through stop() like mostMap. */
+    private static volatile boolean audiArrow = true;
     private static boolean navHidePending;
     /* Driver's long-press choice survives phone sessions and car restarts. Loaded once so
      * reconnecting while a save is pending cannot replace the latest choice with stale disk state. */
@@ -170,7 +177,7 @@ public final class ScreenModule implements Module {
             if (connected && isAltScreenShown()) {
                 /* The phone map is live. Only the VC can composite a maneuver over it. */
                 desiredCtx = navActive && !mostMap ? CTX_CLUSTER_VIDEO_NAV : CTX_CLUSTER_VIDEO;
-            } else if (connected && navActive && !mostMap) {
+            } else if (connected && navActive && !mostMap && audiArrow) {
                 desiredCtx = CTX_CLUSTER; /* stock map + maneuver overlay */
             } else {
                 desiredCtx = CTX_STOCK_CLUSTER;
@@ -180,13 +187,25 @@ public final class ScreenModule implements Module {
             publishHiddenLocked();
             LOCK.notifyAll();
         }
-        /* On MOST a saved Audi map can stay on stock throughout guidance, with
-         * no context switch to update the GAL gate at route end or disconnect. */
-        if (mostMap && !ownsTerminal) com.luka.carplay.aa.VcMapViewGate.onClusterVideoShown(keepMostMapVisible());
+        /* On MOST, or with the arrow off the Audi map, a saved Audi map can stay on stock throughout
+         * guidance, with no context switch to update the GAL gate at route end or disconnect. */
+        if ((mostMap || !audiArrow) && !ownsTerminal)
+            com.luka.carplay.aa.VcMapViewGate.onClusterVideoShown(keepAudiMapVisible());
     }
 
-    private static boolean keepMostMapVisible() {
-        return mostMap && connected && mapPreference.isStockMap() && (navActive || altScreenActive);
+    /** The driver's Audi map is on stock's own context during phone guidance, where ctx 80 would hold the GAL gate. */
+    private static boolean keepAudiMapVisible() {
+        if (!connected || !mapPreference.isStockMap()) return false;
+        return mostMap ? navActive || altScreenActive : !audiArrow && navActive;
+    }
+
+    private static boolean readAudiArrow() {
+        try {
+            return !new java.io.File(System.getProperty("carplay.cluster.audiArrowOffFile", AUDI_ARROW_OFF_FILE))
+                    .exists();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     /**
@@ -380,10 +399,11 @@ public final class ScreenModule implements Module {
 
     /**
      * The cluster-layer visibility gate read by CombiMapController. It follows the confirmed BAP presentation and,
-     * after route end, VC's own KDK withdrawal; never a stray stock KDK bit.
+     * after route end, VC's own KDK withdrawal; never a stray stock KDK bit. With the arrow switched off the Audi map,
+     * the layers stay stock's until the phone map is up.
      */
     public static boolean isNavActive() {
-        return navActive;
+        return navActive && (mostMap || audiArrow || isAltScreenShown());
     }
 
     /**
@@ -509,6 +529,7 @@ public final class ScreenModule implements Module {
             com.luka.carplay.cluster.ClusterLayerController.bind((IDisplayManagerKombiControl) d, TERMINAL_CLUSTER);
         }
 
+        boolean arrow = readAudiArrow();
         /* Publish the new session target before a new worker can observe currentCtx. */
         synchronized (LOCK) {
             /* A new DisplayManager (the first session, in practice the same object afterwards) is
@@ -523,6 +544,7 @@ public final class ScreenModule implements Module {
             }
             sessionOwner = owner;
             mostMap = most;
+            audiArrow = arrow;
             connected = true;
             navActive = false;
             routeGuidanceActive = false;
@@ -556,6 +578,7 @@ public final class ScreenModule implements Module {
                 TAG,
                 "ready (DisplayManager acquired, cluster stays stock's until needed, saved map: "
                         + (mapPreference.isStockMap() ? "Audi" : "phone")
+                        + (arrow ? "" : ", turn arrow on the Audi map OFF")
                         + ")");
         return true;
     }
@@ -665,9 +688,15 @@ public final class ScreenModule implements Module {
         return c >= 0 ? c : (mostMap ? CTX_BOUNCE : CTX_STOCK_CLUSTER);
     }
 
+    /**
+     * Stock's last rate. Without one: 0 on a Virtual Cockpit. Stock CombiMapController sets a rate only on a cluster
+     * whose KDK is not built from displayables (sysConst 541 != 2), and until a session takes terminal 1 the encoder
+     * sends no frame at all (eight saves that cover the whole boot). 10 fps there is a running encoder stock never
+     * started (issue #138).
+     */
     private static int stockRate() {
         int r = stockRateRequest;
-        return r >= 0 ? r : STOCK_CLUSTER_FPS;
+        return r >= 0 ? r : (mostMap ? STOCK_CLUSTER_FPS : 0);
     }
 
     /** Terminal 1 back to stock's last request: encoder stopped, stock's context, stock's rate. */
@@ -678,7 +707,7 @@ public final class ScreenModule implements Module {
         try {
             d.switchContext(ctx, TERMINAL_CLUSTER, null);
         } finally {
-            d.setUpdateRate(TERMINAL_CLUSTER, fps);
+            if (fps != 0) d.setUpdateRate(TERMINAL_CLUSTER, fps);
         }
         handedCtx = ctx;
         handedFps = fps;
@@ -690,13 +719,15 @@ public final class ScreenModule implements Module {
                         + " at "
                         + fps
                         + " fps"
-                        + (stockRateRequest >= 0 ? " (stock's)" : " (stock full rate)"));
+                        + (stockRateRequest >= 0
+                                ? " (stock's)"
+                                : fps == 0 ? " (stock set none: encoder off)" : " (stock full rate)"));
     }
 
     /**
      * Release ownsTerminal after a transient 80/81/82 desiredCtx reverted to stock before the worker ever wrote
-     * terminal 1. Replays only stock writes actually blocked during that window, without forcing setUpdateRate(10) when
-     * we never changed the rate.
+     * terminal 1. Replays only stock writes actually blocked during that window, without touching the rate when we
+     * never changed it.
      */
     private void releaseUnappliedOwnership(IDisplayManager d) {
         boolean released = false;
@@ -781,7 +812,7 @@ public final class ScreenModule implements Module {
                 /* Hand terminal 1 back to stock (issue #75): the context and rate stock last
                  * asked for, not ctx 74 at our 30 fps, which kept the cluster encoder at 30 fps
                  * on the shared video core until the next reboot. Stop before the switch as
-                 * before, and never leave terminal 1 parked at 0 fps (a frozen cockpit map).
+                 * before. 0 fps stays only where stock never started the encoder (stockRate()).
                  * Keep ownsTerminal held until handBack matches the latest stock request, so no
                  * blocked stock write can be lost or race with a second handBack(). */
                 while (true) {
@@ -818,7 +849,7 @@ public final class ScreenModule implements Module {
                     ctx == CTX_CLUSTER_VIDEO
                             || ctx == CTX_CLUSTER_VIDEO_NAV
                             || (mapPreference.isStockMap() && ctx != CTX_STOCK_CLUSTER)
-                            || keepMostMapVisible());
+                            || keepAudiMapVisible());
             Log.i(TAG, "cluster -> ctx " + ctx + " (active=" + clusterActive + ")");
         } catch (Throwable t) {
             Log.w(TAG, "switch(" + ctx + ") failed: " + t);

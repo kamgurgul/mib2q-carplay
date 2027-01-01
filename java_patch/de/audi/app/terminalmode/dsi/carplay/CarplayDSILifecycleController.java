@@ -1383,7 +1383,16 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
             /* Finger-down on the touchpad: pick up a GEM switch change from the next touch, not
              * the next CarPlay connection.  Never mid-gesture, so a drag keeps one path. */
             boolean padDown = padActive > 0;
-            if (padDown && !padTouching) TouchpadController.refreshEnabled();
+            if (padDown && !padTouching) {
+                TouchpadController.refreshEnabled();
+                int resolution = 0;
+                try {
+                    resolution = this.this$0.configuration.getTouchPadResolutionX();
+                } catch (Throwable t) {
+                    /* unknown pad: raw coordinates */
+                }
+                c.onGestureStart(resolution);
+            }
             padTouching = padDown;
             if (!screen.isEmpty()) {
                 Collections.sort(screen, new TouchXComparator());

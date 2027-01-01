@@ -75,6 +75,6 @@ numbering (decompiled switch FUN_00638d44): `0 KVS_Invalid, 1 KVS_RGI, 2 KVS_RGI
 
 `setUpdateRate(terminal 1, 30)` drives the encoder while ctx 80/81/82 is active. The hand-back
 stops it, switches to stock's last context and sets stock's last rate. With no stock rate this
-boot (the A4/A5-class cockpit never sets one) it sets 10, stock `CombiMapController`'s full rate,
-never 0 and not our 30. Until 1.6 it went back to 30 Hz, which kept the encoder on the shared video
-core at 30 fps until the next reboot (issue #75). See [display-contexts](display-contexts.md).
+boot (the A4/A5-class cockpit never sets one) the encoder stays off, as it was before the session.
+Until 1.6 it went back to 30 Hz and from 1.6 to 1.9 to 10, and both kept the encoder running on the
+shared video core until the next reboot (issues #75 and #138). See [display-contexts](display-contexts.md).

@@ -31,10 +31,14 @@ awk '
             if (screen != "\"Android_Auto_controls\"" || (getline label) != 1 || label !~ /CarPlay [+] Android Auto, default ON/) exit 1
             park++
         }
+        if ($NF ~ /\/audi_arrow[.]sh"$/) {
+            if (screen != "\"Cluster_map\"" || (getline label) != 1 || label !~ /default ON/) exit 1
+            arrow++
+        }
         rows++
         total++
     }
-    END { if (pages != 11 || main_buttons != 2 || total != 45 || dab != 2 || park != 1 || !rows) exit 1 }
+    END { if (pages != 11 || main_buttons != 2 || total != 46 || dab != 2 || park != 1 || arrow != 1 || !rows) exit 1 }
 ' "$MOD/carplay_menu/mib2q-carplay.esd" || fail generator "GEM categories or actions"
 # QNX fs-dos cannot stat "."/".." inside FAT card folders: no recursive copy/find from the card.
 grep -nE '^[^#]*(cp -R|cp -r|find )' "$MOD/custom.sh" && { echo "FAIL: recursive copy from the card in menu_install"; exit 1; }
@@ -212,6 +216,14 @@ for sh in $shells; do
         [ ! -f "$T/st/root/carplay_rgd_per_route" ] || actual=on
         [ "$state" = "$actual" ] || fail "$sh" "guidance switch expected $state"
     done
+    grep -q 'run.sh audi_arrow$' "$G/scripts/carplay/audi_arrow.sh" || fail "$sh" "Audi map arrow button"
+    for state in OFF ON OFF; do
+        "$sh" "$T/toggle.sh" audi_arrow > "$T/out" && grep -q "Audi map $state" "$T/out" \
+            || fail "$sh" "Audi map arrow switch expected $state"
+        actual=ON
+        [ ! -f "$T/st/root/cluster_audi_arrow.off" ] || actual=OFF
+        [ "$state" = "$actual" ] || fail "$sh" "Audi map arrow marker expected $state"
+    done
     printf 'state=decoding\nsource=carplay\ndecoder=hardware\nhw_off=none\nframes=42\n' > "$T/st/tmp/altscreen_render.status"
     : > "$T/st/root/cluster_video.pause_hidden"
     : > "$T/st/root/aa_cluster.turncard_off"
@@ -223,6 +235,7 @@ for sh in $shells; do
         && grep -q '^decoder=hardware' "$T/out" && grep -q 'no CarPlay cluster session' "$T/out" \
         && grep -q 'audio probe ON for next connection' "$T/out" \
         && grep -q 'set: .*carplay_rgd_per_route' "$T/out" \
+        && grep -q 'set: .*cluster_audi_arrow.off' "$T/out" \
         && grep -q 'set: .*cluster_video.pause_hidden' "$T/out" \
         && grep -q 'set: .*aa_cluster.turncard_off' "$T/out" \
         && grep -q 'set: .*aa_cluster.keyframe_refocus_off' "$T/out" \
