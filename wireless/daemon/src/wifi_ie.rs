@@ -462,9 +462,18 @@ pub fn parse_sta_macs(sta_list_output: &str) -> Vec<String> {
     macs
 }
 
-#[cfg(target_os = "nto")]
-fn deauth_connected_clients_on_qnx(binary: &str) -> Result<(), String> {
-    let output = match run_uaputl_command(binary, &["-i", "uap0", "sta_list"]) {
+// The iPhone DHCP refresh targets all stations on the shared hotspot. AA can
+// start during a station query or the fast-reassociation delay.
+#[cfg(any(test, target_os = "nto"))]
+fn deauth_connected_clients(
+    aa_active: impl Fn() -> bool,
+    mut run: impl FnMut(&[&str]) -> Result<String, String>,
+    wait: impl FnOnce(),
+) -> Result<(), String> {
+    if aa_active() {
+        return Ok(());
+    }
+    let output = match run(&["-i", "uap0", "sta_list"]) {
         Ok(out) => out,
         Err(error) if error.starts_with(CONTROL_STOPPED) => return Err(error),
         Err(error) => {
@@ -477,7 +486,10 @@ fn deauth_connected_clients_on_qnx(binary: &str) -> Result<(), String> {
         return Ok(());
     }
     for mac in &macs {
-        match run_uaputl_command(binary, &["-i", "uap0", "sta_deauth", mac]) {
+        if aa_active() {
+            return Ok(());
+        }
+        match run(&["-i", "uap0", "sta_deauth", mac]) {
             Ok(_) => eprintln!(
                 "[wifi-ie] deauth {mac} after InternetAccess became active so iPhone refreshes DHCP Option 3"
             ),
@@ -487,11 +499,17 @@ fn deauth_connected_clients_on_qnx(binary: &str) -> Result<(), String> {
     }
     // Wait long enough to break iOS's fast-reassoc / cached-lease shortcut, then
     // follow up once if any pre-uplink station re-joined without dropping DHCP.
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    if let Ok(recheck) = run_uaputl_command(binary, &["-i", "uap0", "sta_list"]) {
+    wait();
+    if aa_active() {
+        return Ok(());
+    }
+    if let Ok(recheck) = run(&["-i", "uap0", "sta_list"]) {
         for mac in parse_sta_macs(&recheck) {
             if macs.iter().any(|orig| orig.eq_ignore_ascii_case(&mac)) {
-                match run_uaputl_command(binary, &["-i", "uap0", "sta_deauth", &mac]) {
+                if aa_active() {
+                    return Ok(());
+                }
+                match run(&["-i", "uap0", "sta_deauth", &mac]) {
                     Ok(_) => eprintln!(
                         "[wifi-ie] follow-up deauth {mac} after fast-reassoc to force fresh DHCP lease"
                     ),
@@ -1533,7 +1551,11 @@ fn record_applied_internet_flag(
         &APPLIED_INTERNET_IE,
         applied_internet,
         wanted_internet,
-        || deauth_connected_clients_on_qnx(binary),
+        || deauth_connected_clients(
+            crate::aa_wireless::is_aa_session_active,
+            |args| run_uaputl_command(binary, args),
+            || std::thread::sleep(std::time::Duration::from_millis(1500)),
+        ),
     )
 }
 
@@ -2310,6 +2332,35 @@ MAC Address: invalid\n";
         assert_eq!(parse_uaputl_cfg_broadcast_ssid("BroadcastSSID = \"1\"\n"), Some(1));
         assert_eq!(parse_uaputl_cfg_broadcast_ssid("# BroadcastSSID=0\nSSID=\"Audi\"\n"), None);
         assert_eq!(parse_uaputl_cfg_broadcast_ssid("BroadcastSSID=invalid\n"), None);
+    }
+
+    #[test]
+    fn dhcp_refresh_stops_when_android_auto_takes_the_hotspot() {
+        use std::cell::Cell;
+        // AA already active, or starts during either query or the delay.
+        // With no AA, both passes still run for the returning station.
+        for (start, expected) in [(0, 0), (1, 0), (3, 1), (4, 1), (5, 2)] {
+            let step = Cell::new(0);
+            let mut kicks = 0;
+            deauth_connected_clients(
+                || step.get() >= start,
+                |args| {
+                    step.set(step.get() + 1);
+                    match args[2] {
+                        "sta_list" => Ok("MAC Address: 01:02:03:04:05:06".into()),
+                        "sta_deauth" => {
+                            kicks += 1;
+                            Ok(String::new())
+                        }
+                        _ => panic!("unexpected command"),
+                    }
+                },
+                || step.set(step.get() + 1),
+            )
+            .unwrap();
+            assert_eq!(kicks, expected, "AA active at step {start}");
+            assert_eq!(step.get(), start);
+        }
     }
 
     #[test]

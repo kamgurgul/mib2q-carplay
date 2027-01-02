@@ -23,6 +23,12 @@ recovers when it leaves the map. A lower frame rate didn't help.
 
 ## Android Auto
 
+- **Wireless reconnect after a Wi-Fi drop** ([#139](https://github.com/kamgurgul/mib2q-carplay/issues/139)).
+  If Bluetooth returns while Android Auto is timing out, the MMI can reuse that
+  connection to invite the same phone back once. The cause of the Wi-Fi loss is
+  still unknown. See the [wireless guide](../wireless/README.md#wireless-android-auto-drops-during-a-drive)
+  for log checks. The CarPlay internet refresh also skips disconnecting hotspot
+  clients during wireless Android Auto.
 - **Waze roundabouts** ([#131](https://github.com/kamgurgul/mib2q-carplay/issues/131)). Newer
   Android Auto apps can send entering and leaving a roundabout as separate maneuvers. These were
   unknown to the mod and showed as straight ahead. They now show as a roundabout, for left-hand and

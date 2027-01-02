@@ -148,13 +148,33 @@ seconds later. A fifth event started with Bluetooth and may be the reported manu
 The old `aa_wrapper.log` called the Android Auto process `dio_manager` on exit. Match its
 PID to the earlier `exec gal` line. The Wi-Fi events alone don't identify the cause.
 
+On the same car with 1.9 ([#139](https://github.com/kamgurgul/mib2q-carplay/issues/139)),
+all five drops started while the idle Wi-Fi client was paused. In `sloginfo_mmx.txt`,
+`MICRO_AP_EV_ID_STA_DEAUTH` (reason 1) and `MICRO_AP_EV_BSS_IDLE` preceded
+`gal closed` in `tmp/carplay_wireless.log` by about eight to ten seconds. The logs show
+one hotspot startup and repeated phone associations. They don't say which side
+initiated the disconnect.
+
+From 1.10, if the same phone reconnects over Bluetooth during the last ten seconds of
+the old session and GAL closes after at least five seconds without phone data, the
+daemon can invite it back once on that Bluetooth connection. This can save a second
+Bluetooth handshake. It doesn't prevent the original Wi-Fi loss. The daemon also
+skips the CarPlay DHCP refresh that disconnects hotspot clients while wireless
+Android Auto is active. *Car Wi-Fi Internet* was off in #139.
+
+To check a retry, enable verbose logging before the drive. After a drop, save logs
+when parked. In `tmp/carplay_wireless.log`, compare `last phone data` on the session
+end line with the Wi-Fi events above. Look for `retrying retained RFCOMM after stalled AAP`,
+then `WifiStartResponse` and `gal wireless transport attached`. Share only the numbered
+public folders. Leave out all `-private` folders.
+
 ### Pause idle Wi-Fi client
 
 **ON by default from 1.9.** The MMI's Wi-Fi client (`mlan0`) and hotspot (`uap0`) share a
 radio. During wireless CarPlay and native wireless Android Auto, the daemon pauses the unused
 client to reduce interference from network scans. This adapts
 [Luka's CarPlay change](https://github.com/luka-dev/mib2q-carplay-rgi/commit/b5e182afbe9c9c93a7a9207cb3fc879073192f77);
-one switch covers both. Its effect on the drops in #133 still needs in-car testing.
+one switch covers both. This setting alone didn't stop the drops in #139.
 
 The daemon waits for a running session (CarPlay streaming, or GAL) and a ready hotspot. It leaves the client alone if *Car Wi-Fi
 Internet* is on or the client has a network, SSID or IPv4 address. The hotspot stays on.
@@ -167,8 +187,8 @@ restores a client it paused about six seconds after you select OFF or end projec
 
 Check the setting on the GEM status page. After a drop, use **CarPlay-RGI → Save logs to SD**.
 Look for `[aa-wifi] parked idle mlan0` and `[aa-wifi] restored mlan0` in
-`tmp/carplay_wireless.log`. Compare the `getlog` counters in `wireless/uap0_state.txt`
-between saves from the same boot.
+`tmp/carplay_wireless.log`. Compare `wireless/uap0_netstat.txt` between saves from
+the same boot. Some units, including the P5092 in #139, report `getlog` as unsupported.
 
 ## Android Auto stays on "Connecting"
 

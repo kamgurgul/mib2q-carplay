@@ -72,6 +72,11 @@ fn phone_still_connected(stream: &TcpStream) -> bool {
 
 static WIRELESS_AA_ENABLED: AtomicBool = AtomicBool::new(true);
 static AA_TCP_SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
+// #139: GAL closed about eight seconds after the phone disappeared from uap0.
+// Only qualify a stalled stream after GAL closes. Never shorten its own timeout.
+const GAL_STALL_MIN: Duration = Duration::from_secs(5);
+const GAL_CLOSED: &str = "gal closed";
+static AA_STALLED_PEER: Mutex<Option<String>> = Mutex::new(None);
 // The TCP flag also covers SI admission and the USB mode check. Radio changes
 // must wait until GAL has actually attached to the wireless transport.
 pub(crate) static AA_RELAY_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -331,12 +336,12 @@ impl AaBtSession {
                 probe.last_line = line;
             }
         }
-        if is_aa_session_active() {
-            return;
-        }
         if self.peer_key.as_deref() == Some(key) {
             self.pending_start_since = None;
             self.reconnected_at = None;
+        }
+        if is_aa_session_active() {
+            return;
         }
         if let Ok(mut last) = self.last_peer.lock()
             && last.as_deref() == Some(key)
@@ -418,9 +423,9 @@ impl AaBtSession {
         }
     }
 
-    /// Save 035: Bluetooth came back during GAL's ping timeout. Once the old
-    /// session is gone, service a matching Java probe on the open channel
-    /// instead of waiting for a second RFCOMM connection in the same slot.
+    /// Bluetooth came back during GAL's ping timeout. Once TCP is gone,
+    /// reuse this channel once for a matching Java probe (save 035) or
+    /// a stalled relay (#139). A probe for another phone takes precedence.
     pub(crate) fn resume_probe(&mut self, probe: &mut AaProbeWatch, now_ms: u64) {
         if is_aa_session_active() {
             return;
@@ -429,16 +434,24 @@ impl AaBtSession {
         if now_ms.saturating_sub(at) > 10_000 || !is_wireless_aa_enabled() {
             return;
         }
-        let Some((line, mut mac)) = probe.unconsumed() else { return };
-        mac.reverse();
-        let key = aa_peer_key_from_sdk_address(mac);
-        if self.peer_key.as_ref() == Some(&key)
-            && self.last_peer.lock().is_ok_and(|last| last.as_ref() == Some(&key))
-        {
-            probe.last_line = line;
-            self.pending_start_since = Some(now_ms);
-            verbose_log!("[aa-bt] retrying pending probe on retained RFCOMM after AAP ended");
+        let Some(key) = self.peer_key.as_ref() else { return };
+        if !self.last_peer.lock().is_ok_and(|last| last.as_ref() == Some(key)) {
+            return;
         }
+        if let Some((line, mut mac)) = probe.unconsumed() {
+            mac.reverse();
+            if aa_peer_key_from_sdk_address(mac) != *key {
+                return;
+            }
+            probe.last_line = line;
+            verbose_log!("[aa-bt] retrying pending probe on retained RFCOMM after AAP ended");
+        } else if AA_STALLED_PEER.lock().is_ok_and(|mut peer| peer.take().as_ref() == Some(key)) {
+            // #139: the phone can reopen RFCOMM without a new Java probe.
+            verbose_log!("[aa-bt] retrying retained RFCOMM after stalled AAP");
+        } else {
+            return;
+        }
+        self.pending_start_since = Some(now_ms);
     }
 
     /// Keep a link during setup and throughout AAP. A retained idle channel
@@ -502,7 +515,7 @@ impl AaBtSession {
                     // Save 030: BT HFP/RFCOMM can drop and reconnect mid-session while
                     // AAP TCP stays live on Wi-Fi. Sending WifiStartRequest on the new
                     // RFCOMM channel causes the phone to tear down its active TCP session.
-                    self.reconnected_at = Some(now_ms);
+                    self.reconnected_at = (frame.data.len() == 6).then_some(now_ms);
                     verbose_log!(
                         "[aa-bt] RFCOMM connected gen={} while AAP TCP session is active; suppressing WifiStartRequest",
                         frame.generation
@@ -892,6 +905,18 @@ struct RelaySummary {
     reason: String,
     phone_to_gal: u64,
     gal_to_phone: u64,
+    phone_idle: Option<Duration>,
+}
+
+impl RelaySummary {
+    fn record_stall(&self, key: String) {
+        if self.reason == GAL_CLOSED
+            && self.phone_idle.is_some_and(|idle| idle >= GAL_STALL_MIN)
+            && let Ok(mut peer) = AA_STALLED_PEER.lock()
+        {
+            *peer = Some(key);
+        }
+    }
 }
 
 impl std::fmt::Display for RelaySummary {
@@ -900,7 +925,11 @@ impl std::fmt::Display for RelaySummary {
             f,
             "after {} ms, {}; phone->gal {} B, gal->phone {} B",
             self.ms, self.reason, self.phone_to_gal, self.gal_to_phone
-        )
+        )?;
+        if let Some(idle) = self.phone_idle {
+            write!(f, ", last phone data {} ms before close", idle.as_millis())?;
+        }
+        Ok(())
     }
 }
 
@@ -943,6 +972,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
                 reason: format!("phone write failed: {e}"),
                 phone_to_gal: 0,
                 gal_to_phone: 0,
+                phone_idle: None,
             };
         }
         gal_to_phone = gal_first.len() as u64;
@@ -964,6 +994,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
         .name("aa-relay-rx".into())
         .spawn(move || {
             let mut buf = vec![0u8; 65536];
+            let mut last_rx = None;
             let why = loop {
                 if done_rx.load(Ordering::Acquire) {
                     break None;
@@ -974,6 +1005,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
                 match (&*p_rx).read(&mut buf) {
                     Ok(0) => break Some("phone closed".to_string()),
                     Ok(n) => {
+                        last_rx = Some(Instant::now());
                         if let Err(e) = (&*g_tx).write_all(&buf[..n]) {
                             break Some(format!("gal write failed: {e}"));
                         }
@@ -989,6 +1021,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
             done_rx.store(true, Ordering::Release);
             let _ = g_tx.shutdown(std::net::Shutdown::Both);
             let _ = p_rx.shutdown(std::net::Shutdown::Both);
+            last_rx
         }) {
         Ok(h) => h,
         Err(err) => {
@@ -1000,6 +1033,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
                 reason: format!("relay thread failed: {err}"),
                 phone_to_gal: 0,
                 gal_to_phone,
+                phone_idle: None,
             };
         }
     };
@@ -1016,7 +1050,7 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
             break Some("wireless Android Auto switched off".to_string());
         }
         match (&*gal).read(&mut buf) {
-            Ok(0) => break Some("gal closed".to_string()),
+            Ok(0) => break Some(GAL_CLOSED.to_string()),
             Ok(n) => {
                 if let Err(e) = (&*phone).write_all(&buf[..n]) {
                     break Some(format!("phone write failed: {e}"));
@@ -1027,23 +1061,25 @@ fn relay_streams(phone: TcpStream, gal: TcpStream, gal_first: &[u8], stop: &Atom
             Err(e) => break Some(format!("gal read failed: {e}")),
         }
     };
+    let ended = Instant::now();
     if let Some(why) = why {
         first_reason(&reason, why);
     }
     done.store(true, Ordering::Release);
     let _ = phone.shutdown(std::net::Shutdown::Both);
     let _ = gal.shutdown(std::net::Shutdown::Both);
-    let _ = t.join();
+    let last_rx = t.join().ok().flatten();
     let reason = reason
         .lock()
         .ok()
         .and_then(|mut r| r.take())
         .unwrap_or_else(|| "ended".to_string());
     RelaySummary {
-        ms: started.elapsed().as_millis(),
+        ms: ended.duration_since(started).as_millis(),
         reason,
         phone_to_gal: phone_to_gal.load(Ordering::Relaxed),
         gal_to_phone,
+        phone_idle: last_rx.map(|at| ended.saturating_duration_since(at)),
     }
 }
 
@@ -1164,6 +1200,9 @@ fn bridge_loop(
         // The HMI can send its manual connect while SI admission is in progress.
         // The phone is already on TCP and must not receive another invitation.
         AA_TCP_SESSION_ACTIVE.store(true, Ordering::Release);
+        if let Ok(mut peer) = AA_STALLED_PEER.lock() {
+            *peer = None;
+        }
         #[cfg(unix)]
         let mut admission = match si_client.as_ref() {
             Some(client) if client.socket_path().exists() => {
@@ -1232,6 +1271,7 @@ fn bridge_loop(
                 AA_RELAY_ACTIVE.store(true, Ordering::Release);
                 let summary = relay_streams(phone_stream, gal, &first, &stop);
                 AA_RELAY_ACTIVE.store(false, Ordering::Release);
+                summary.record_stall(key);
                 eprintln!("[aa-wireless] AAP wireless session ended {summary}");
             }
             GalTransport::PhoneGone { checks } => {
@@ -1990,6 +2030,7 @@ mod tests {
     struct RestoreAaGlobals;
     impl Drop for RestoreAaGlobals {
         fn drop(&mut self) {
+            *AA_STALLED_PEER.lock().unwrap() = None;
             AA_TCP_SESSION_ACTIVE.store(false, Ordering::Release);
             set_wireless_aa_enabled(true);
         }
@@ -2018,6 +2059,76 @@ mod tests {
         std::fs::write(&path, "01:02:03:04:05:06 2000 2").unwrap();
         assert!(probe.pending());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn stalled_gal_retries_once_on_the_same_rfcomm_without_a_java_probe() {
+        let _guard = AA_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = RestoreAaGlobals;
+        set_wireless_aa_enabled(true);
+        let cfg = test_config();
+        let sdk = [6, 5, 4, 3, 2, 1];
+        let key = aa_peer_key_from_sdk_address(sdk);
+        let peer = Arc::new(Mutex::new(Some(key.clone())));
+        let mut session = AaBtSession::new(peer);
+        let path = std::env::temp_dir().join(format!("aa-no-probe-{}", std::process::id()));
+        let mut probe = AaProbeWatch::new(path);
+        let connected = BridgeFrame { kind: TYPE_CONNECTED, generation: 5, data: sdk.to_vec() };
+        let summary = RelaySummary {
+            ms: 294_719,
+            reason: GAL_CLOSED.into(),
+            phone_to_gal: 100,
+            gal_to_phone: 10,
+            phone_idle: Some(Duration::from_secs(8)),
+        };
+
+        // No fallback for normal teardown, a stale channel, another phone or a deletion.
+        for (reason, idle, age, other, forget) in [
+            ("phone closed", 8, 8, false, false),
+            (GAL_CLOSED, 1, 8, false, false),
+            (GAL_CLOSED, 8, 11, false, false),
+            (GAL_CLOSED, 8, 8, true, false),
+            (GAL_CLOSED, 8, 8, false, true),
+        ] {
+            *AA_STALLED_PEER.lock().unwrap() = None;
+            AA_TCP_SESSION_ACTIVE.store(true, Ordering::Release);
+            let mut frame = connected.clone();
+            if other {
+                frame.data[0] += 1;
+            }
+            session.handle_frame(frame, &cfg, 0);
+            if forget {
+                session.forget_peer(&key, &mut probe);
+            }
+            RelaySummary {
+                reason: reason.into(),
+                phone_idle: Some(Duration::from_secs(idle)),
+                ..summary
+            }
+            .record_stall(key.clone());
+            AA_TCP_SESSION_ACTIVE.store(false, Ordering::Release);
+            session.resume_probe(&mut probe, age * 1000);
+            session.poll_start(&cfg, age * 1000, || true);
+            assert!(session.next_outbound().is_none());
+        }
+
+        // #139: Bluetooth reconnects during the old GAL ping timeout.
+        *AA_STALLED_PEER.lock().unwrap() = None;
+        AA_TCP_SESSION_ACTIVE.store(true, Ordering::Release);
+        session.handle_frame(connected, &cfg, 640_521);
+        summary.record_stall(key);
+        session.resume_probe(&mut probe, 648_284);
+        session.poll_start(&cfg, 648_284, || true);
+        assert!(session.next_outbound().is_none());
+        AA_TCP_SESSION_ACTIVE.store(false, Ordering::Release);
+        session.resume_probe(&mut probe, 648_285);
+        session.poll_start(&cfg, 648_285, || true);
+        let invite = session.next_outbound().expect("reuse the retained channel");
+        assert_eq!(invite.generation, 5);
+        assert_eq!(invite.data, encode_wifi_start_request(&cfg.ip_address, AA_TCP_PORT));
+        session.resume_probe(&mut probe, 648_286);
+        session.poll_start(&cfg, 648_286, || true);
+        assert!(session.next_outbound().is_none());
     }
 
     #[test]
