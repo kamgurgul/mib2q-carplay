@@ -32,6 +32,7 @@ cluster_eta|cluster_eta|Cluster map ETA ON / OFF (toggle, CarPlay, default OFF)
 cluster_speed|cluster_speed|Cluster map speed limit ON / OFF (toggle, CarPlay, default OFF)
 cluster_compass|cluster_compass|Cluster map compass ON / OFF (toggle, CarPlay, default OFF)
 cluster_wide_all|cluster_wide_all|Cluster map all features on wide view ON / OFF (toggle, CarPlay, default OFF)
+cluster_scale|cluster_scale|CarPlay cluster map scale (stock / 1792x672 / 1920x720, next connect)
 screen|Route_guidance
 rgd_enable|rgd_enable|Route guidance ON
 rgd_disable|rgd_disable|Route guidance OFF

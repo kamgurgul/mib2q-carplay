@@ -193,6 +193,100 @@ static void test_night_mode(void) {
     t_release(alt);
 }
 
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    assert(f && fputs(text, f) >= 0 && fclose(f) == 0);
+}
+
+static void expect_safe(int view, int x, int y, int w, int h) {
+    int sx, sy, sw, sh;
+    load_safearea_config(view, &sx, &sy, &sw, &sh);
+    if (sx != x || sy != y || sw != w || sh != h)
+        fprintf(stderr, "view %d: safe %d,%d %dx%d, want %d,%d %dx%d\n", view, sx, sy, sw, sh, x, y, w, h);
+    assert(sx == x && sy == y && sw == w && sh == h);
+}
+
+static void expect_record(const char *path, const char *want) {
+    char b[32] = {0};
+    FILE *f;
+    assert(publish_canvas() == 0);
+    f = fopen(path, "r");
+    assert(f && fgets(b, sizeof(b), f));
+    fclose(f);
+    assert(!strcmp(b, want));
+}
+
+/* Cluster map scale: a larger picture keeps the built-in layout, SafeAreas included. */
+static void test_scale(const char *dir) {
+    static char scale[512], record[512], conf[512];
+    static const char *const bad[] = {"", "1920", "1920 1080\n", "2560 960\n", "1440 540\n", "x\n"};
+    size_t i;
+
+    snprintf(scale, sizeof(scale), "%s/scale", dir);
+    snprintf(record, sizeof(record), "%s/record", dir);
+    snprintf(conf, sizeof(conf), "%s/safearea.conf", dir);
+    unlink(scale);
+    unlink(conf);
+    g_scale_path = scale;
+    g_stream_record_path = record;
+    g_safearea_config_path = conf;
+
+    /* No file: exactly the built-in canvas and SafeAreas. */
+    g_width = 1440;
+    g_height = 540;
+    load_canvas_scale();
+    assert(!g_scaled && g_width == 1440 && g_height == 540);
+    expect_safe(0, 360, 87, 720, 270);
+    expect_safe(1, 520, 64, 400, 300);
+    expect_safe(2, 566, 64, 360, 300);
+    expect_record(record, "1440  540\n");
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        write_file(scale, bad[i]);
+        load_canvas_scale();
+        assert(!g_scaled && g_width == 1440 && g_height == 540);
+    }
+
+    /* The same areas of the cockpit at 4/3, on even pixels. */
+    write_file(scale, "1920 720\n");
+    load_canvas_scale();
+    assert(g_scaled && g_width == 1920 && g_height == 720);
+    expect_safe(0, 480, 116, 960, 360);
+    expect_safe(1, 694, 86, 532, 398);
+    expect_safe(2, 754, 86, 480, 398);
+    expect_record(record, "1920  720\n");
+
+    /* A calibration file keeps its cockpit coordinates. */
+    write_file(conf, "x=300\ny=60\nw=840\nh=300\n");
+    expect_safe(0, 400, 80, 1120, 400);
+    write_file(conf, "x=300\ny=60\nw=1200\nh=300\n"); /* wider than the cockpit: built-in */
+    expect_safe(0, 480, 116, 960, 360);
+    unlink(conf);
+
+    g_width = 1440;
+    g_height = 540;
+    write_file(scale, "1792 672\n");
+    load_canvas_scale();
+    assert(g_scaled && g_width == 1792 && g_height == 672);
+    expect_safe(0, 448, 108, 896, 336);
+
+    /* The renderer cannot be told: back to the size it expects. */
+    unlink(record);
+    snprintf(conf, sizeof(conf), "%s/missing/record", dir);
+    g_stream_record_path = conf;
+    assert(publish_canvas() == 0 && !g_scaled && g_width == 1440 && g_height == 540);
+    assert(g2_profile.width == 1440 && g2_profile.height == 540 && g2_profile.views[2].area.width == 1440);
+    g_stream_record_path = record;
+
+    /* A canvas set through the environment is left alone. */
+    g_width = 1010;
+    g_height = 376;
+    load_canvas_scale();
+    assert(!g_scaled && g_width == 1010 && g_height == 376);
+    unlink(scale);
+    unlink(record);
+}
+
 int main(int argc, char **argv) {
     char logpath[512];
     test_cf *alt, *params;
@@ -272,5 +366,7 @@ int main(int argc, char **argv) {
          "updateViewArea, layout before the session kept, single view unchanged PASS");
     test_night_mode();
     puts("AltScreen nightMode: /info, live UUID updates, showUI replay and reconnect PASS");
+    test_scale(argv[1]);
+    puts("AltScreen map scale: stock without a file, 1792x672 / 1920x720 with scaled SafeAreas PASS");
     return 0;
 }

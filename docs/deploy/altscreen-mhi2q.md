@@ -147,6 +147,24 @@ Calibration from the GEM **CarPlay-RGI** page:
 The hook logs what it advertised: `GEN2 ViewArea[n] wide|classic|sport area=... safe=...` and
 `gen2 view area -> n`.
 
+**Map scale.** iOS has no size setting for the cluster map, so the hook can ask for a larger picture
+and `altscreen_render` shrinks it into the same window: text and icons get smaller and more map fits.
+The GEM **CarPlay-RGI → Cluster_map** button *CarPlay cluster map scale* cycles
+`/mnt/app/root/mibr-carplay111-scale`:
+
+| file | picture | text and icons |
+| --- | --- | --- |
+| absent (default) | 1440×540, 1:1 | 100 % |
+| `1792 672` | 1792×672 | about 80 % |
+| `1920 720` | 1920×720 | 75 % |
+
+The hook reads the file when `dio_manager` starts (every connection), scales the built-in and `.conf`
+SafeAreas from the 1440×540 canvas, and publishes the size in `/tmp/carplay_cluster_stream`, which the
+renderer reads on each connection. Any other value is ignored. The two sizes are those of luka-dev's
+Cluster Scale (`79a0d72`). *Car-tested* on one A5 (MU1329, P5092, wired, Waze) with 1920×720: the
+iPhone sent 1920×720 and the hardware decoder and blitter took it. The main CarPlay screen and
+Android Auto (own DPI switch) keep their size.
+
 > [!WARNING]
 > Keep both advertised dimensions even (ideally multiples of 16). An odd height such as
 > 1440×455 makes the phone tear the session down instead of requesting stream 111.
@@ -182,7 +200,7 @@ Hook (`libaltscreen111_mhi2q.so`), env in the carplay child:
 | `ALTSCREEN111_ENABLED` | 1 | 0 = fully inert (stock CarPlay only) |
 | `ALTSCREEN111_ADVERTISE` | 1 | 0 = `/info` byte-for-byte stock (same as `/mnt/app/mibr-carplay111.noadvertise`, the GEM *Cluster video OFF*) |
 | `ALTSCREEN111_PORT` | 7100 | stream-111 port (§4); `/mnt/app/mibr-carplay111.port` wins |
-| `ALTSCREEN111_WIDTH` / `_HEIGHT` | 1440 / 540 | advertised secondary display |
+| `ALTSCREEN111_WIDTH` / `_HEIGHT` | 1440 / 540 | advertised secondary display (GEM *CarPlay cluster map scale*: `/mnt/app/root/mibr-carplay111-scale`, §3) |
 | `ALTSCREEN111_FPS` | 30 | advertised max frame rate (`/mnt/app/root/mibr-carplay111-fps` overrides, 5-60; MMI *Cluster Map Frame Rate* writes 60 or removes the file, and the Android Auto hook reads the same file from 1.5; above 30 at own risk, some MHI2Q builds crash at 60. The VC captures plane 99 on a fixed 33 ms timer in `videoencoderservice`, so more than 30 fps does not reach the cockpit; it only adds decode load) |
 | `ALTSCREEN111_WIDTH_MM` / `_HEIGHT_MM` | 290 / 108 | advertised physical size; iOS scales the cluster UI from it (`/mnt/app/root/mibr-carplay111-physical` with `w h` in mm overrides, e.g. `echo 320 120 > …` for the larger MIBSI geometry) |
 | `ALTSCREEN111_TEE_PORT` | 19820 | loopback Annex-B tee |

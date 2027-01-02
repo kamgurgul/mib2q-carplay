@@ -103,6 +103,8 @@ CarPlay or Android Auto automatically.
   (defaults: turn card ON, ETA OFF, speed limit OFF, compass OFF). *All features on wide
   view* shows all four on the wide cockpit view only; it re-sends the cluster request on every
   wide ↔ small switch, which makes Yanosik restart (keep it OFF with Yanosik).
+  *CarPlay cluster map scale* in GEM makes its text and icons smaller, so more map fits
+  ([details](docs/deploy/altscreen-mhi2q.md#3-safearea-and-viewareas)).
 - **Always Dark** in *CarPlay settings → Display and maps* requests night mode
   on the Virtual Cockpit map and the main CarPlay display together. Leave it off to follow
   the MMI day/night setting. Android Auto keeps its own setting.

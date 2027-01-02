@@ -539,6 +539,13 @@ grep -q "\"root/$aa_f\"" java_patch/com/luka/carplay/connectivity/CarPlaySetting
     || { echo "FAIL: frame rate file CarPlay '$cp_f', Android Auto '$aa_f', or not the MMI setting's"; exit 1; }
 echo "frame rate file $cp_f: both hooks and the MMI setting agree"
 
+printf '%-32s ' carplay_stream_record
+# The size CarPlay's hook asks the iPhone for is the one altscreen_render opens its decoder with.
+cp_r=$(sed -n 's/.*g_stream_record_path = "\([^"]*\)".*/\1/p' altscreen_hook/libaltscreen111_gen2.c)
+rd_r=$(sed -n 's/.*env_s("ALTR_CP_STREAM_FILE", "\([^"]*\)").*/\1/p' altscreen_render/main.c)
+[ -n "$cp_r" ] && [ "$cp_r" = "$rd_r" ] || { echo "FAIL: stream record hook '$cp_r', renderer '$rd_r'"; exit 1; }
+echo "stream record $cp_r: hook and renderer agree"
+
 printf '%-32s ' disconnect_freeze_contract
 # altscreen_render keeps window 99's last picture after a session ends until Java has
 # switched the cockpit back to the stock context: longer than Java's worst case.
